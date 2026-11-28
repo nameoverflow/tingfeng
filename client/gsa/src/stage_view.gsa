@@ -377,7 +377,11 @@ pub def renderMapStage(
     let effZoom = zoom * (if (isMobile) 0.72 else 1.0);
     let baseCenterY =
         if (isMobile) vy + vh * 0.49
-        else vy + maxFloat(160.0, vh - 196.0) * 0.54;
+        else {
+            let topPad = minFloat(118.0, vh * 0.18);
+            let botPad = minFloat(208.0, vh * 0.34);
+            vy + topPad + maxFloat(100.0, vh - topPad - botPad) * 0.50
+        };
     let centerX = vx + vw * 0.5 + m.cmCam.panX - m.cmCam.camX * effZoom;
     let centerY = baseCenterY + m.cmCam.panY - m.cmCam.camY * effZoom;
     let tSec = m.cmVp.vpClockMs / 1000.0;
@@ -798,7 +802,8 @@ pub def renderBattleStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: ClientMo
     // camera kick and zoom. Also fit low landscape viewports by height.
     let stageScale = minFloat(0.88, minFloat(w / 860.0, h / 372.0)) * scene.scCameraScale;
     let fitScale = stageScale * 0.88;
-    let groundY = oy + (if (isMobile) h * 0.62 else h * 0.61) + scene.scShakeY * fitScale;
+    let deskFrac = if (h < 680.0) maxFloat(0.55, 0.61 - (680.0 - h) * 0.00025) else 0.61;
+    let groundY = oy + (if (isMobile) h * 0.62 else h * deskFrac) + scene.scShakeY * fitScale;
 
     let pFig = scene.scPlayer;
     let eFig = scene.scEnemy;
@@ -1004,7 +1009,14 @@ pub def renderBattleStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: ClientMo
                 if (tl.tlKind != "effect_tick") {
                     let lbl = tl.tlLabel;
                     let bw = maxFloat(118.0, intToFloat(utf8CharCount(lbl)) * 18.5 + 40.0);
-                    let bannerY = maxFloat(oy + 18.0, 122.0);
+                    let hasTopEffs = match m.cmBattle.btSnap {
+                        Some(bs) -> !prelude.listIsEmpty(bs.bsPlayer.cbEffects) || !prelude.listIsEmpty(bs.bsEnemy.cbEffects),
+                        None -> false,
+                    };
+                    let bannerY = oy + (
+                        if (isMobile) (if (hasTopEffs) 142.0 else 122.0)
+                        else (if (hasTopEffs) 120.0 else 100.0)
+                    );
                     drawRect(dl, rect(ox + w * 0.5 - bw * 0.5, bannerY, bw, 34.0), 3.0, withAlpha(hexColor("#f7f1e3"), 0.95), hexColor("#a32c22"), 1.5);
                     drawText(dl, ox + w * 0.5, bannerY + 23.0, fontSerif(15.5, 700), AlignCenter, hexColor("#1e1a16"), "「" + lbl + "」")
                 } else ();
@@ -1058,15 +1070,13 @@ pub def viewPoseSheet(_vp: Rect, m: ClientModel): Element ClientMsg =
                     let idx = cellGet(idxCell);
                     let colIdx = idx % cols;
                     let rowIdx = idx / cols;
-                    if (72.0 + intToFloat(rowIdx) * cellH < h + 160.0) {
-                        let cx = r.rx + 20.0 + intToFloat(colIdx) * cellW + cellW * 0.5;
-                        let cy = r.ry + 72.0 + intToFloat(rowIdx) * cellH + 126.0;
-                        let pose = svgPose(m.cmPoseLib, pid, StyleSword);
-                        drawRect(dl, rect(cx - cellW * 0.46, cy - 118.0, cellW * 0.92, 150.0), 3.0, withAlpha(hexColor("#f6f0e2"), 0.96), hexColor("#c8bca4"), 1.1);
-                        drawLine(dl, cx - cellW * 0.36, cy, cx + cellW * 0.36, cy, 1.2, withAlpha(hexColor("#6e6354"), 0.55), false);
-                        drawInkActor(dl, cx, cy, 0.58, 0.0, hexColor("#1e2320"), hexColor("#f6f0e2"), 0.0, 1.0, pose, WeaponJian, ProfileFemale, m.cmVp.vpLookStyle, (0.0, 0.0), (0.0, 0.0), 0.0);
-                        drawText(dl, cx, cy + 22.0, fontSans(11.5, 600), AlignCenter, hexColor("#3d352c"), pid)
-                    } else ();
+                    let cx = r.rx + 20.0 + intToFloat(colIdx) * cellW + cellW * 0.5;
+                    let cy = r.ry + 72.0 + intToFloat(rowIdx) * cellH + 126.0;
+                    let pose = svgPose(m.cmPoseLib, pid, StyleSword);
+                    drawRect(dl, rect(cx - cellW * 0.46, cy - 118.0, cellW * 0.92, 150.0), 3.0, withAlpha(hexColor("#f6f0e2"), 0.96), hexColor("#c8bca4"), 1.1);
+                    drawLine(dl, cx - cellW * 0.36, cy, cx + cellW * 0.36, cy, 1.2, withAlpha(hexColor("#6e6354"), 0.55), false);
+                    drawInkActor(dl, cx, cy, 0.58, 0.0, hexColor("#1e2320"), hexColor("#f6f0e2"), 0.0, 1.0, pose, WeaponJian, ProfileFemale, m.cmVp.vpLookStyle, (0.0, 0.0), (0.0, 0.0), 0.0);
+                    drawText(dl, cx, cy + 22.0, fontSans(11.5, 600), AlignCenter, hexColor("#3d352c"), pid);
                     cellSet(idxCell, idx + 1);
                     cellSet(cur, rest)
                 },

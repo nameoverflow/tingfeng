@@ -124,12 +124,58 @@ function playTingfengSfx(kind) {
 
 function createTingfengNet({ writeStr, invokeWasm, getExports }) {
   const bridgePrefix = "/api/bridge";
+  let netGen = 0;
   let ws = null;
   let bridgeSession = null;
   let bridgeAborter = null;
+  let activeFallbackTimer = null;
 
-  async function startHttpBridgeLoop(sessionId) {
-    while (bridgeSession === sessionId) {
+  function closeHttpBridge(sid, useBeacon = false) {
+    if (!sid) return;
+    const body = JSON.stringify({ sessionId: sid });
+    if (useBeacon && typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+      try {
+        navigator.sendBeacon(`${bridgePrefix}/close`, new Blob([body], { type: "application/json" }));
+        return;
+      } catch (_) {}
+    }
+    fetch(`${bridgePrefix}/close`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      keepalive: true,
+    }).catch(() => {});
+  }
+
+  function teardownTransport(useBeacon = false) {
+    if (activeFallbackTimer !== null) {
+      clearTimeout(activeFallbackTimer);
+      activeFallbackTimer = null;
+    }
+    if (ws) {
+      try { ws.close(); } catch (_) {}
+      ws = null;
+    }
+    if (bridgeAborter) {
+      try { bridgeAborter.abort(); } catch (_) {}
+      bridgeAborter = null;
+    }
+    if (bridgeSession) {
+      const sid = bridgeSession;
+      bridgeSession = null;
+      closeHttpBridge(sid, useBeacon);
+    }
+  }
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", () => {
+      netGen++;
+      teardownTransport(true);
+    });
+  }
+
+  async function startHttpBridgeLoop(gen, sessionId) {
+    while (gen === netGen && bridgeSession === sessionId) {
       try {
         bridgeAborter = new AbortController();
         const res = await fetch(`${bridgePrefix}/poll`, {
@@ -138,28 +184,38 @@ function createTingfengNet({ writeStr, invokeWasm, getExports }) {
           body: JSON.stringify({ sessionId }),
           signal: bridgeAborter.signal,
         });
-        if (!res.ok) break;
+        if (gen !== netGen || bridgeSession !== sessionId) break;
+        if (!res.ok) {
+          bridgeSession = null;
+          const exports = getExports();
+          if (exports?.tf_on_net_close) invokeWasm(() => exports.tf_on_net_close());
+          break;
+        }
         const { messages, closed } = await res.json();
+        if (gen !== netGen || bridgeSession !== sessionId) break;
         const exports = getExports();
         for (const m of messages || []) {
+          if (gen !== netGen || bridgeSession !== sessionId) break;
           if (exports?.tf_on_net_message) {
             invokeWasm(() => exports.tf_on_net_message(writeStr(m)));
           }
         }
         if (closed) {
-          bridgeSession = null;
-          if (exports?.tf_on_net_close) invokeWasm(() => exports.tf_on_net_close());
+          if (gen === netGen && bridgeSession === sessionId) {
+            bridgeSession = null;
+            if (exports?.tf_on_net_close) invokeWasm(() => exports.tf_on_net_close());
+          }
           break;
         }
       } catch (e) {
-        if (e.name === "AbortError") break;
+        if (e.name === "AbortError" || gen !== netGen || bridgeSession !== sessionId) break;
         await new Promise((r) => setTimeout(r, 250));
       }
     }
   }
 
-  async function openHttpBridge(mode, user, token) {
-    const exports = getExports();
+  async function openHttpBridge(gen, mode, user, token) {
+    if (gen !== netGen) return;
     try {
       const res = await fetch(`${bridgePrefix}/open`, {
         method: "POST",
@@ -168,67 +224,85 @@ function createTingfengNet({ writeStr, invokeWasm, getExports }) {
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const { sessionId } = await res.json();
+      if (gen !== netGen) {
+        closeHttpBridge(sessionId);
+        return;
+      }
       bridgeSession = sessionId;
+      const exports = getExports();
       if (exports?.tf_on_net_open) {
         invokeWasm(() => exports.tf_on_net_open(writeStr(mode), writeStr(user), writeStr(token)));
       }
-      startHttpBridgeLoop(sessionId);
+      if (gen === netGen && bridgeSession === sessionId) {
+        startHttpBridgeLoop(gen, sessionId);
+      }
     } catch (_) {
-      if (exports?.tf_on_net_close) invokeWasm(() => exports.tf_on_net_close());
+      const exports = getExports();
+      if (gen === netGen && exports?.tf_on_net_close) {
+        invokeWasm(() => exports.tf_on_net_close());
+      }
     }
   }
 
   function connectNet(mode, user, token) {
-    if (ws) { try { ws.close(); } catch (_) {} ws = null; }
-    if (bridgeAborter) { try { bridgeAborter.abort(); } catch (_) {} }
-    bridgeSession = null;
+    const gen = ++netGen;
+    teardownTransport(false);
 
     const targetUrl = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
     let settled = false;
     const fallbackTimer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        if (ws) { try { ws.close(); } catch (_) {} ws = null; }
-        openHttpBridge(mode, user, token);
-      }
+      if (activeFallbackTimer === fallbackTimer) activeFallbackTimer = null;
+      if (gen !== netGen || settled) return;
+      settled = true;
+      if (ws) { try { ws.close(); } catch (_) {} ws = null; }
+      openHttpBridge(gen, mode, user, token);
     }, 950);
+    activeFallbackTimer = fallbackTimer;
 
     try {
       const sock = new WebSocket(targetUrl);
       ws = sock;
       sock.addEventListener("open", () => {
+        if (gen !== netGen || ws !== sock) {
+          try { sock.close(); } catch (_) {}
+          return;
+        }
         if (settled) return;
         settled = true;
         clearTimeout(fallbackTimer);
+        if (activeFallbackTimer === fallbackTimer) activeFallbackTimer = null;
         const exports = getExports();
         if (exports?.tf_on_net_open) {
           invokeWasm(() => exports.tf_on_net_open(writeStr(mode), writeStr(user), writeStr(token)));
         }
       });
       sock.addEventListener("message", (ev) => {
+        if (gen !== netGen || ws !== sock) return;
         const exports = getExports();
         if (typeof ev.data === "string" && exports?.tf_on_net_message) {
           invokeWasm(() => exports.tf_on_net_message(writeStr(ev.data)));
         }
       });
       sock.addEventListener("error", () => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(fallbackTimer);
-          ws = null;
-          openHttpBridge(mode, user, token);
-        }
+        if (gen !== netGen || ws !== sock || settled) return;
+        settled = true;
+        clearTimeout(fallbackTimer);
+        if (activeFallbackTimer === fallbackTimer) activeFallbackTimer = null;
+        ws = null;
+        openHttpBridge(gen, mode, user, token);
       });
       sock.addEventListener("close", () => {
+        if (gen !== netGen || ws !== sock) return;
         const exports = getExports();
-        if (settled && ws === sock && exports?.tf_on_net_close) {
+        if (settled && exports?.tf_on_net_close) {
           ws = null;
           invokeWasm(() => exports.tf_on_net_close());
         }
       });
     } catch (_) {
       clearTimeout(fallbackTimer);
-      openHttpBridge(mode, user, token);
+      if (activeFallbackTimer === fallbackTimer) activeFallbackTimer = null;
+      if (gen === netGen) openHttpBridge(gen, mode, user, token);
     }
   }
 
@@ -236,6 +310,7 @@ function createTingfengNet({ writeStr, invokeWasm, getExports }) {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(payload);
     } else if (bridgeSession) {
+      const gen = netGen;
       const sid = bridgeSession;
       fetch(`${bridgePrefix}/send`, {
         method: "POST",
@@ -244,6 +319,7 @@ function createTingfengNet({ writeStr, invokeWasm, getExports }) {
       })
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
+          if (gen !== netGen || bridgeSession !== sid) return;
           const exports = getExports();
           if (data?.messages?.length && exports?.tf_on_net_message) {
             for (const m of data.messages) {
@@ -347,7 +423,22 @@ async function boot() {
   ]);
 
   if (pageKind === "poses") {
-    canvas.style.minHeight = "1420px";
+    let poseCount = 0;
+    try {
+      const poseData = JSON.parse(poseTxt);
+      poseCount = Object.keys(poseData?.poses || {}).length;
+    } catch (_) {}
+    const stageWrap = document.getElementById("stage-wrap");
+    const syncPoseSheetHeight = () => {
+      const vw = Math.max(320, document.documentElement.clientWidth || window.innerWidth || 1024);
+      const cols = Math.max(2, Math.floor((vw - 40) / 176));
+      const rows = Math.ceil(poseCount / cols);
+      const minH = Math.max(1420, 110 + rows * 168);
+      if (stageWrap) stageWrap.style.minHeight = `${minH}px`;
+      canvas.style.minHeight = `${minH}px`;
+    };
+    syncPoseSheetHeight();
+    window.addEventListener("resize", syncPoseSheetHeight);
   }
 
   cremaApp = await mountCremaApp({
