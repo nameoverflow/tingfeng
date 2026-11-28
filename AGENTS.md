@@ -3,7 +3,7 @@
 ## Project and task routing
 
 听风录（Tingfeng）— a Wuxia MUD with a pure-Geisha WebSocket server (`server/src/`), YAML game content (`resources/scripts/`), and a
-pure-Geisha Wasm Canvas2D web client (`client/gsa/`). Player persistence uses JSON saves (`saves/`).
+pure-Geisha Wasm Canvas2D web client (`client/gsa/`). Player and account persistence uses SQLite WAL (`saves/tingfeng.sqlite` via `PersistActor`, with automatic legacy `.json`/`.auth.json` import).
 
 Read the documentation relevant to the change; a full documentation pass is
 not required. [docs/README.md](docs/README.md) indexes the rest.

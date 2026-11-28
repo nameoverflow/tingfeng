@@ -5,9 +5,9 @@ use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.codec.{
     Value, DecodeErr,
-    Encode, encode, object, array, (:=),
+    Encode, encode, object, array, (:=), i64Val,
     Decoder, (|>), (<|>),
-    succeed, int, str, oneOf, at, atOpt, req, opt, withDefault, tagged
+    succeed, int, str, bool, oneOf, at, atOpt, req, opt, withDefault, tagged
 }
 use std.json.{toJson, decodeString}
 use ordmap.OrdMap
@@ -116,7 +116,12 @@ pub data NetEvent {
         username: String,
         password: String,
         creation: Option CharacterCreationChoice,
+        authMode: Option String,
+        token: Option String,
+        remember: Bool,
+        replaceSession: Bool,
     },
+    Logout,
     Disconnect,
     NetPlayerAction(PlayerAction),
 }
@@ -126,11 +131,24 @@ pub def decodeNetEvent(): Decoder NetEvent =
         ("RequestCharacterCreationConfig", succeed(RequestCharacterCreationConfig)),
         (
             "Login",
-            succeed((u) -> (p) -> (c) -> Login { username: u, password: p, creation: c })
+            succeed((u) -> (p) -> (c) -> (am) -> (tk) -> (rem) -> (rep) -> Login {
+                username: u,
+                password: p,
+                creation: c,
+                authMode: am,
+                token: tk,
+                remember: rem,
+                replaceSession: rep,
+            })
                 |> req("username", str)
-                |> req("password", str)
+                |> withDefault("password", str, "")
                 |> opt("creation", decodeCharacterCreationChoice())
+                |> opt("auth_mode", str)
+                |> opt("token", str)
+                |> withDefault("remember", bool, false)
+                |> withDefault("replace_session", bool, false)
         ),
+        ("Logout", succeed(Logout)),
         ("Disconnect", succeed(Disconnect)),
         ("NetPlayerAction", at("contents", decodePlayerAction()) |> mapD((a) -> NetPlayerAction(a))),
     ])
@@ -797,6 +815,9 @@ pub data ActionResp {
     ArtsMsg(List ArtSummary),
     RewardMsg(List RewardSummary),
     CharacterCreationConfigMsg(CharacterCreationConfig),
+    AuthSessionMsg(String, String, Int64),
+    SaveSyncMsg(Int64, Option String),
+    SessionReplacedMsg,
     SystemMsg(SystemMessage),
     ErrorMsg(ErrorSummary),
 }
@@ -851,6 +872,19 @@ instance Encode ActionResp {
             taggedEnvelope("RewardMsg", encode(rewards)),
         CharacterCreationConfigMsg(cfg) ->
             taggedEnvelope("CharacterCreationConfigMsg", encode(cfg)),
+        AuthSessionMsg(user, tok, expMs) ->
+            taggedEnvelope("AuthSessionMsg", object([
+                "username"    := user,
+                "token"       := tok,
+                "expiresAtMs" := i64Val(expMs),
+            ])),
+        SaveSyncMsg(lastMs, msgKey) ->
+            taggedEnvelope("SaveSyncMsg", object([
+                "lastSavedAtMs" := i64Val(lastMs),
+                "messageKey"    := msgKey,
+            ])),
+        SessionReplacedMsg ->
+            taggedEnvelope("SessionReplacedMsg", object(Nil)),
         SystemMsg(sys) ->
             taggedEnvelope("SystemMsg", encode(sys)),
         ErrorMsg(err) ->

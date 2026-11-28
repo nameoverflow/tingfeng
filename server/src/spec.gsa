@@ -4,13 +4,18 @@
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.list.{listLen, listAppend, listMap, listFilter, listAll, listAny}
-use std.str.intToStr
-use std.codec.{(|>)}
+use std.str.{intToStr, i64ToStr}
+use std.codec.{(|>), at, str}
+use std.json.decodeString
 use std.rand.fromIntSeed
 use std.sync.{atomicNew, atomicStore}
 use std.task.{spawn, sleepMs}
+use sys.fs.{fileExists, isDir, mkdirAll, writeFile, removeFile}
 use sys.net.{TcpStream, tcpListen, tcpLocalPort, tcpCloseListener}
 use net.ws.{WsConn, WsText, wsConnect, wsSendText, wsRecv, wsClose}
+use sqlite.{
+    openReadOnly, closeDb, queryRows, rowsCount, rowAt, rowGet, sqlText, schemaVersion
+}
 use fp.{
     Ord, ordEq,
     Functor, fmap, Applicative, pure, Monad, (>>=), (*>>),
@@ -103,10 +108,15 @@ use gameplay.{
 }
 use database.{
     saveWithVersion, decodePlayerSaveJson,
-    loadPlayerSave, savePlayerState, deletePlayerSave, applyPlayerSaveToGameState
+    loadPlayerSave, savePlayerState, deletePlayerSave, applyPlayerSaveToGameState,
+    playerSavePath, accountAuthPath, serverDbPath,
+    newAccountAuth, verifyAccountPassword,
+    openServerDb, spawnPersistActor, persistEnqueueSaves, persistFlushPendingSync,
+    persistLoadLoginBundle, persistDeletePlayerSync, persistMetrics, persistCheckpointAndClose,
+    loadAccountAuth
 }
 use hub.{
-    spawnDaemon, spawnServerHub, serveOnListener
+    spawnDaemon, spawnServerHub, stopServerHub, serveOnListener
 }
 
 // ============================================================================
@@ -1380,11 +1390,304 @@ def testWebSocketActorHubLoopback(tr: TestRunner, baseGs: GameState): Void = {
                 Ok(Some(sv)) -> assertThat(tr, sv.savePlayerId == "ws_hero" && sv.saveVersion == 6, "WS disconnect save mismatch"),
                 _ -> assertThat(tr, false, "WS disconnect did not persist player save"),
             };
-            deletePlayerSave(wsSaveDir, "ws_hero");
             atomicStore(running, 0);
-            tcpCloseListener(listener)
+            tcpCloseListener(listener);
+            stopServerHub(hub);
+            deletePlayerSave(wsSaveDir, "ws_hero")
         },
     }
+}
+
+def testAuthSessionAndPersistence(tr: TestRunner, baseGs: GameState): Void = {
+    let authSaveDir = "server/build/test-auth-saves";
+    deletePlayerSave(authSaveDir, "auth_hero");
+    match tcpListen("127.0.0.1", 0) {
+        Err(e) -> assertThat(tr, false, "tcpListen(0) failed: " + e),
+        Ok(listener) -> {
+            let port = tcpLocalPort(listener);
+            let running = atomicNew(1);
+            let hub = spawnServerHub(baseGs, "resources/scripts", authSaveDir, false);
+            let _ = spawnDaemon(() -> serveOnListener(listener, hub, "resources/scripts", running));
+            sleepMs(20);
+
+            // 1. Login to non-existent account with auth_mode="login" -> account_not_found
+            match wsConnect("127.0.0.1", port, "/") {
+                Ok(c0) -> {
+                    let _ = wsSendText(c0, "{\"tag\":\"Login\",\"username\":\"auth_hero\",\"password\":\"pass1234\",\"auth_mode\":\"login\"}");
+                    let gotErr = recvWsTextContaining(c0, 3, "account_not_found");
+                    assertThat(tr, match gotErr { Some(_) -> true, None -> false }, "login unknown account should return account_not_found");
+                    wsClose(c0)
+                },
+                Err(e) -> assertThat(tr, false, "c0 connect failed: " + e),
+            };
+
+            // 2. Register with short password -> password_too_short
+            match wsConnect("127.0.0.1", port, "/") {
+                Ok(c1) -> {
+                    let _ = wsSendText(c1, "{\"tag\":\"Login\",\"username\":\"auth_hero\",\"password\":\"12\",\"auth_mode\":\"register\"}");
+                    let gotErr = recvWsTextContaining(c1, 3, "password_too_short");
+                    assertThat(tr, match gotErr { Some(_) -> true, None -> false }, "short password should return password_too_short");
+                    wsClose(c1)
+                },
+                Err(e) -> assertThat(tr, false, "c1 connect failed: " + e),
+            };
+
+            // 3. Register valid account with remember=true -> receives AuthSessionMsg & SaveSyncMsg
+            let issuedTok = cellNew("");
+            match wsConnect("127.0.0.1", port, "/") {
+                Ok(c2) -> {
+                    let _ = wsSendText(c2, "{\"tag\":\"Login\",\"username\":\"auth_hero\",\"password\":\"secret123\",\"auth_mode\":\"register\",\"remember\":true}");
+                    let gotAuth = recvWsTextContaining(c2, 10, "\"AuthSessionMsg\"");
+                    match gotAuth {
+                        Some(msg) -> match decodeString(at("contents", at("token", str)), msg) {
+                            Ok(tok) -> cellSet(issuedTok, tok),
+                            Err(_) -> assertThat(tr, false, "failed to decode AuthSessionMsg token"),
+                        },
+                        None -> assertThat(tr, false, "register with remember=true missing AuthSessionMsg"),
+                    };
+                    let gotSave = recvWsTextContaining(c2, 10, "\"SaveSyncMsg\"");
+                    assertThat(tr, match gotSave { Some(_) -> true, None -> false }, "missing initial SaveSyncMsg");
+
+                    // Duplicate register -> account_already_exists
+                    match wsConnect("127.0.0.1", port, "/") {
+                        Ok(cDupReg) -> {
+                            let _ = wsSendText(cDupReg, "{\"tag\":\"Login\",\"username\":\"auth_hero\",\"password\":\"secret123\",\"auth_mode\":\"register\"}");
+                            let gotDupErr = recvWsTextContaining(cDupReg, 3, "account_already_exists");
+                            assertThat(tr, match gotDupErr { Some(_) -> true, None -> false }, "duplicate register should return account_already_exists");
+                            wsClose(cDupReg)
+                        },
+                        Err(e) -> assertThat(tr, false, "cDupReg failed: " + e),
+                    };
+
+                    // Token login replaces active session & sends SessionReplacedMsg to c2
+                    let tokStr = cellGet(issuedTok);
+                    assertThat(tr, strLen(tokStr) > 10, "issued token should be non-empty");
+                    match wsConnect("127.0.0.1", port, "/") {
+                        Ok(cTok) -> {
+                            let _ = wsSendText(cTok, "{\"tag\":\"Login\",\"username\":\"auth_hero\",\"password\":\"\",\"auth_mode\":\"token\",\"token\":\"" + tokStr + "\"}");
+                            let gotTokSync = recvWsTextContaining(cTok, 10, "\"AuthSessionMsg\"");
+                            assertThat(tr, match gotTokSync { Some(_) -> true, None -> false }, "token login failed to issue refreshed AuthSessionMsg");
+
+                            let gotReplaced = recvWsTextContaining(c2, 5, "\"SessionReplacedMsg\"");
+                            assertThat(tr, match gotReplaced { Some(_) -> true, None -> false }, "old session did not receive SessionReplacedMsg");
+
+                            // Explicit save action returns SaveSyncMsg with save_success
+                            let _ = wsSendText(cTok, "{\"tag\":\"NetPlayerAction\",\"contents\":{\"other\":\"save\"}}");
+                            let gotManualSave = recvWsTextContaining(cTok, 15, "save_success");
+                            assertThat(tr, match gotManualSave { Some(_) -> true, None -> false }, "explicit save did not return save_success");
+
+                            // Logout invalidates session token
+                            let _ = wsSendText(cTok, "{\"tag\":\"Logout\"}");
+                            sleepMs(50);
+                            wsClose(cTok)
+                        },
+                        Err(e) -> assertThat(tr, false, "cTok failed: " + e),
+                    };
+                    wsClose(c2)
+                },
+                Err(e) -> assertThat(tr, false, "c2 connect failed: " + e),
+            };
+
+            // 4. Wrong password rejected, and old token after Logout rejected with session_expired
+            match wsConnect("127.0.0.1", port, "/") {
+                Ok(cBadPw) -> {
+                    let _ = wsSendText(cBadPw, "{\"tag\":\"Login\",\"username\":\"auth_hero\",\"password\":\"wrongpass\",\"auth_mode\":\"login\"}");
+                    let gotBadPw = recvWsTextContaining(cBadPw, 3, "invalid_credentials");
+                    assertThat(tr, match gotBadPw { Some(_) -> true, None -> false }, "wrong password should return invalid_credentials");
+                    wsClose(cBadPw)
+                },
+                Err(e) -> assertThat(tr, false, "cBadPw failed: " + e),
+            };
+            match wsConnect("127.0.0.1", port, "/") {
+                Ok(cOldTok) -> {
+                    let _ = wsSendText(cOldTok, "{\"tag\":\"Login\",\"username\":\"auth_hero\",\"password\":\"\",\"auth_mode\":\"token\",\"token\":\"" + cellGet(issuedTok) + "\"}");
+                    let gotExp = recvWsTextContaining(cOldTok, 3, "session_expired");
+                    assertThat(tr, match gotExp { Some(_) -> true, None -> false }, "logged-out token should return session_expired");
+                    wsClose(cOldTok)
+                },
+                Err(e) -> assertThat(tr, false, "cOldTok failed: " + e),
+            };
+
+            atomicStore(running, 0);
+            tcpCloseListener(listener);
+            stopServerHub(hub);
+            deletePlayerSave(authSaveDir, "auth_hero")
+        },
+    }
+}
+
+def removeSqliteDbFiles(saveDir: String): Void = {
+    let base = serverDbPath(saveDir);
+    let _ = removeFile(base);
+    let _ = removeFile(base + "-wal");
+    let _ = removeFile(base + "-shm");
+    ()
+}
+
+def testSqlitePersistenceAndPersistActor(tr: TestRunner, baseGs: GameState): Void = {
+    let sqlDir = "server/build/test-sqlite-saves";
+    removeSqliteDbFiles(sqlDir);
+    deletePlayerSave(sqlDir, "legacy_hero");
+    deletePlayerSave(sqlDir, "coal_a");
+    deletePlayerSave(sqlDir, "coal_b");
+    if (!isDir(sqlDir)) {
+        let _ = mkdirAll(sqlDir);
+        ()
+    } else ();
+
+    // 1. SQLite WAL mode + versioned schema migration (`accounts` & `players`)
+    match openServerDb(sqlDir) {
+        Err(e) -> assertThat(tr, false, "openServerDb failed: " + e),
+        Ok(db) -> {
+            assertThat(tr, fileExists(serverDbPath(sqlDir)), "tingfeng.sqlite file was not created");
+            match queryRows(db, "PRAGMA journal_mode", []) {
+                Ok(rs) -> {
+                    let jm = if (rowsCount(rs) > 0) match rowAt(rs, 0) {
+                        Ok(r) -> match rowGet(r, "journal_mode") { Ok(v) -> v, Err(_) -> "" },
+                        Err(_) -> "",
+                    } else "";
+                    assertThat(tr, jm == "wal", "expected PRAGMA journal_mode = wal, got: " + jm)
+                },
+                Err(_) -> assertThat(tr, false, "PRAGMA journal_mode query failed"),
+            };
+            match schemaVersion(db) {
+                Ok(ver) -> assertThat(tr, ver == intToI64(1), "expected SQLite schema version 1, got " + i64ToStr(ver)),
+                Err(_) -> assertThat(tr, false, "schemaVersion query failed"),
+            };
+            closeDb(db)
+        },
+    };
+
+    // 2. Legacy `<pid>.json` + `<pid>.auth.json` auto-import via `PersistActor`
+    let legacySaveJson = "{\"version\":6,\"player_id\":\"legacy_hero\",\"position\":[\"kaifeng_city\",[1,0]],\"money\":777,\"potential\":42,\"combat_exp\":88}";
+    let _ = writeFile(playerSavePath(sqlDir, "legacy_hero"), legacySaveJson);
+    let legacyAuth = newAccountAuth("legacy_hero", "legacyPass99");
+    let legacyAuthJson = "{\"player_id\":\"legacy_hero\",\"salt\":\"" + legacyAuth.authSalt + "\",\"password_hash\":\"" + legacyAuth.authPasswordHash + "\",\"token_hash\":null,\"token_expires_at_ms\":0,\"last_login_ms\":0}";
+    let _ = writeFile(accountAuthPath(sqlDir, "legacy_hero"), legacyAuthJson);
+
+    match spawnPersistActor(sqlDir) {
+        Err(e) -> assertThat(tr, false, "spawnPersistActor failed: " + e),
+        Ok(persist) -> {
+            let (svRes, authRes) = persistLoadLoginBundle(persist, "legacy_hero");
+            match svRes {
+                Ok(Some(sv)) -> assertThat(tr, sv.saveMoney == 777 && sv.savePotential == 42, "legacy JSON import values mismatch"),
+                _ -> assertThat(tr, false, "persistLoadLoginBundle failed to import legacy player JSON"),
+            };
+            match authRes {
+                Ok(Some(a)) -> assertThat(tr, verifyAccountPassword(a, "legacyPass99"), "legacy auth JSON import failed password check"),
+                _ -> assertThat(tr, false, "persistLoadLoginBundle failed to import legacy auth JSON"),
+            };
+
+            // 3. Async batch coalescing: 7 updates for 2 players coalesce to 2 pending rows, committed in 1 tx
+            let mkCoal = (pid: String, gold: Int) ->
+                match decodePlayerSaveJson("{\"version\":6,\"player_id\":\"" + pid + "\",\"position\":[\"kaifeng_city\",[0,1]],\"money\":" + intToStr(gold) + "}") {
+                    Ok(s) -> s,
+                    Err(e) -> abortSpec("mkCoal failed: " + e),
+                };
+            persistEnqueueSaves(persist, [
+                mkCoal("coal_a", 100),
+                mkCoal("coal_b", 10),
+                mkCoal("coal_a", 250),
+                mkCoal("coal_b", 20),
+                mkCoal("coal_a", 500),
+                mkCoal("coal_b", 30)
+            ]);
+            let (pendingBefore, txBefore, rowsBefore) = persistMetrics(persist);
+            assertThat(tr, pendingBefore == 2, "expected 2 coalesced pending saves, got " + intToStr(pendingBefore));
+
+            match persistFlushPendingSync(persist) {
+                Ok(flushed) -> assertThat(tr, flushed == 2, "expected 2 flushed rows, got " + intToStr(flushed)),
+                Err(e) -> assertThat(tr, false, "persistFlushPendingSync failed: " + e),
+            };
+            let (pendingAfter, txAfter, rowsAfter) = persistMetrics(persist);
+            assertThat(tr, pendingAfter == 0 && txAfter == txBefore + 1 && rowsAfter == rowsBefore + 2, "PersistActor flush metrics mismatch");
+
+            // 4. Delete cleans both `players` & `accounts`, then WAL checkpoint & close
+            persistDeletePlayerSync(persist, "legacy_hero");
+            persistCheckpointAndClose(persist);
+
+            match openReadOnly(serverDbPath(sqlDir)) {
+                Err(_) -> assertThat(tr, false, "openReadOnly after checkpoint failed"),
+                Ok(roDb) -> {
+                    let qLegP = queryRows(roDb, "SELECT COUNT(*) AS cnt FROM players WHERE player_id = ?", [sqlText("legacy_hero")]);
+                    let qLegA = queryRows(roDb, "SELECT COUNT(*) AS cnt FROM accounts WHERE player_id = ?", [sqlText("legacy_hero")]);
+                    let qCoalA = queryRows(roDb, "SELECT money, map_id, pos_x, pos_y FROM players WHERE player_id = ?", [sqlText("coal_a")]);
+                    let rowIntOr = (res, col: String) -> match res {
+                        Ok(rs) -> if (rowsCount(rs) > 0) match rowAt(rs, 0) {
+                            Ok(r) -> match rowGet(r, col) { Ok(v) -> v, Err(_) -> -1 },
+                            Err(_) -> -1,
+                        } else -1,
+                        Err(_) -> -1,
+                    };
+                    assertThat(tr, rowIntOr(qLegP, "cnt") == 0 && rowIntOr(qLegA, "cnt") == 0, "deleted legacy_hero still present in SQLite tables");
+                    assertThat(tr, rowIntOr(qCoalA, "money") == 500, "latest coalesced coal_a money != 500 after checkpoint");
+                    closeDb(roDb)
+                },
+            };
+            match loadPlayerSave(sqlDir, "coal_b") {
+                Ok(Some(sb)) -> assertThat(tr, sb.saveMoney == 30, "coalesced coal_b money != 30"),
+                _ -> assertThat(tr, false, "loadPlayerSave(coal_b) failed"),
+            };
+            match loadAccountAuth(sqlDir, "legacy_hero") {
+                Ok(None) -> (),
+                _ -> assertThat(tr, false, "deleted legacy_hero auth still readable"),
+            }
+        },
+    };
+
+    // 5. Dev reset (`__dev_reset` with `devMode=true`) + 2 concurrent WS clients durability
+    let devSqlDir = "server/build/test-sqlite-dev-saves";
+    removeSqliteDbFiles(devSqlDir);
+    match tcpListen("127.0.0.1", 0) {
+        Err(e) -> assertThat(tr, false, "dev tcpListen(0) failed: " + e),
+        Ok(listener) -> {
+            let port = tcpLocalPort(listener);
+            let running = atomicNew(1);
+            let hub = spawnServerHub(baseGs, "resources/scripts", devSqlDir, true);
+            let _ = spawnDaemon(() -> serveOnListener(listener, hub, "resources/scripts", running));
+            sleepMs(20);
+
+            match (wsConnect("127.0.0.1", port, "/"), wsConnect("127.0.0.1", port, "/")) {
+                (Ok(ca), Ok(cb)) -> {
+                    let _ = wsSendText(ca, "{\"tag\":\"Login\",\"username\":\"con_a\",\"password\":\"pw_aaa\",\"auth_mode\":\"register\"}");
+                    let _ = wsSendText(cb, "{\"tag\":\"Login\",\"username\":\"con_b\",\"password\":\"pw_bbb\",\"auth_mode\":\"register\"}");
+                    let _ = recvWsTextContaining(ca, 10, "\"MapOverviewMsg\"");
+                    let _ = recvWsTextContaining(cb, 10, "\"MapOverviewMsg\"");
+                    let _ = wsSendText(ca, "{\"tag\":\"Disconnect\"}");
+                    let _ = wsSendText(cb, "{\"tag\":\"Disconnect\"}");
+                    sleepMs(50);
+                    wsClose(ca);
+                    wsClose(cb)
+                },
+                _ -> assertThat(tr, false, "concurrent WS connect failed"),
+            };
+
+            // Reset `con_a` via `__dev_reset` in devMode=true -> clears old SQLite row & creates fresh character
+            match wsConnect("127.0.0.1", port, "/") {
+                Ok(cRst) -> {
+                    let _ = wsSendText(cRst, "{\"tag\":\"Login\",\"username\":\"con_a\",\"password\":\"__dev_reset\"}");
+                    let gotResetMap = recvWsTextContaining(cRst, 10, "\"MapOverviewMsg\"");
+                    assertThat(tr, match gotResetMap { Some(m) -> strContains(m, "weiyuan_road"), None -> false }, "__dev_reset did not respawn starter map");
+                    let _ = wsSendText(cRst, "{\"tag\":\"Disconnect\"}");
+                    sleepMs(50);
+                    wsClose(cRst)
+                },
+                Err(e) -> assertThat(tr, false, "dev reset connect failed: " + e),
+            };
+
+            atomicStore(running, 0);
+            tcpCloseListener(listener);
+            stopServerHub(hub);
+            assertThat(
+                tr,
+                match loadPlayerSave(devSqlDir, "con_a") { Ok(Some(_)) -> true, _ -> false }
+                    && match loadPlayerSave(devSqlDir, "con_b") { Ok(Some(_)) -> true, _ -> false },
+                "concurrent WS saves missing in SQLite after stopServerHub"
+            );
+            removeSqliteDbFiles(devSqlDir)
+        },
+    };
+    removeSqliteDbFiles(sqlDir)
 }
 
 pub def runAllTests(): Bool = {
@@ -1409,6 +1712,8 @@ pub def runAllTests(): Bool = {
             runTest(tr, "Weiyuan chapter narrative pacing & player-isolated story battles", (r) -> testWeiyuanAndStoryIsolation(r, baseGs));
             runTest(tr, "Teacher flags, room variants, repeatable jobs, shop/equipment & v6 saves", (r) -> testKaifengRegionalAndEconomy(r, baseGs));
             runTest(tr, "Live WebSocket + Actor Hub loopback protocol & persistence", (r) -> testWebSocketActorHubLoopback(r, baseGs));
+            runTest(tr, "Auth password verification, session token persistence & manual save", (r) -> testAuthSessionAndPersistence(r, baseGs));
+            runTest(tr, "SQLite WAL schema, legacy JSON auto-import & PersistActor coalescing", (r) -> testSqlitePersistenceAndPersistActor(r, baseGs));
 
             let failCount = listLen(cellGet(tr.failures));
             if (failCount == 0) {

@@ -1,0 +1,8 @@
+name = "tingfeng_server"
+version = "0.2.0"
+src_dir = "src"
+entry = "src/mod.gsa"
+
+[deps]
+net = { git = "github.com/geisha-lang/net.gsa", version = "0.1.0" }
+sqlite = { git = "github.com/geisha-lang/sqlite.gsa", version = "0.1.0" }

@@ -109,4 +109,4 @@ Warning: GHC install hook exited with code: 3.
 
 ## 保存目录
 
-玩家存档写入 [saves/](../saves)，文件名来自 sanitize 后的玩家 id。测试存档写入 `.stack-work/test-saves`。
+玩家与账号存档写入 [saves/tingfeng.sqlite](../saves/tingfeng.sqlite)（SQLite WAL 模式，首次读取时自动兼容导入旧版 `<player>.json` / `<player>.auth.json`）。测试存档写入 `server/build/test-*`。

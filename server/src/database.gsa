@@ -1,17 +1,28 @@
-// Player Persistence (`PlayerSave` v6 JSON Codec, Legacy `prepared`/Profile Fallback,
-// Equipped Slot Resolution, and Room Occupancy Restoration) (`database`).
+// Player & Account Persistence (`PlayerSave` v6 JSON Codec, SQLite WAL Storage with
+// Schema Migrations, Legacy JSON Auto-Import, and Async Batch-Coalescing `PersistActor`) (`database`).
 
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.buf.{bufNew, bufPushByte, bufToString}
 use std.path.pathJoin
-use sys.fs.{fileExists, mkdirAll, isDir, readFile, writeFile, removeFile}
+use std.str.{intToStr, i64ToStr, i64ToHex16}
+use std.actor.{Actor, actorSpawn, actorAsk, actorSend, actorStop}
+use sys.fs.{fileExists, mkdirAll, isDir, readFile, removeFile}
+use sys.time.{nowMs, monotonicNanos}
 use std.codec.{
     Value, VNull, formatErr,
-    Encode, encode, object, (:=),
-    Decoder, (|>), succeed, int, str, list, opt, req, withDefault
+    Encode, encode, object, (:=), i64Val,
+    Decoder, (|>), succeed, int, i64, str, list, opt, req, withDefault
 }
 use std.json.{toJson, decodeString}
+use sqlite.{
+    Db, Stmt, StepRow, StepDone,
+    openDb, closeDb, execSimple, withStmt, stmtReset, stmtBindAll, stmtStep, walCheckpoint,
+    execSql, queryRows, withTx,
+    SqlErr, SqlVal, SqlNull, SqlText, sqlInt, sqlI64, sqlText, formatSqlErr,
+    rowsCount, rowAt, rowGetVal, rowGet,
+    migration, migrate
+}
 use fp.{
     Semigroup, (<+>),
     Functor, fmap,
@@ -19,7 +30,8 @@ use fp.{
 }
 use ordmap.{
     OrdMap,
-    mapEmpty, mapLookup, mapMember, mapInsert, mapUpdate, mapFilterWithKey, mapMap, mapMapMaybeWithKey, mapKeys
+    mapEmpty, mapSize, mapLookup, mapMember, mapInsert, mapDelete, mapUpdate, mapFilterWithKey, mapMap, mapMapMaybeWithKey, mapKeys, mapToAscList,
+    setDelete, setInsert
 }
 use entity.{
     EquipSlot, equipSlotEq, equipSlotToText, equipSlotFromText,
@@ -38,7 +50,6 @@ use world.{lookupWorldRoom, worldMapsL}
 use state.{
     GameState, gsWorldL, gsPlayersL, gsStoriesL, updateMapRoomInWorld
 }
-use ordmap.{setDelete, setInsert}
 
 pub def currentPlayerSaveVersion(): Int = 6
 
@@ -260,7 +271,7 @@ instance Encode PlayerSave {
     ])
 }
 
-// Preserve ASCII alphanumeric, `-`, `_`, `.`, AND valid non-ASCII UTF-8 bytes (CJK player names!)
+// Preserve ASCII alphanumeric, `-`, `_`, `.`, AND valid non-ASCII UTF-8 bytes (CJK player names) for legacy JSON import.
 pub def sanitizePlayerId(pid: String): String = {
     let n = strLen(pid);
     let b = bufNew();
@@ -284,23 +295,11 @@ pub def sanitizePlayerId(pid: String): String = {
 pub def playerSavePath(saveDir: String, pid: String): String =
     pathJoin(saveDir, sanitizePlayerId(pid) + ".json")
 
-pub def loadPlayerSave(saveDir: String, pid: String): Result (Option PlayerSave) String = {
-    let path = playerSavePath(saveDir, pid);
-    if (!fileExists(path)) Ok(None)
-    else {
-        let content = readFile(path)?;
-        let save = decodePlayerSaveJson(content)?;
-        Ok(Some(save))
-    }
-}
+pub def accountAuthPath(saveDir: String, pid: String): String =
+    pathJoin(saveDir, sanitizePlayerId(pid) + ".auth.json")
 
-pub def savePlayerSave(saveDir: String, save: PlayerSave): Result Void String = {
-    if (!isDir(saveDir)) {
-        let _ = mkdirAll(saveDir);
-        ()
-    } else ();
-    writeFile(playerSavePath(saveDir, save.savePlayerId), toJson(save))
-}
+pub def serverDbPath(saveDir: String): String =
+    pathJoin(saveDir, "tingfeng.sqlite")
 
 pub def playerSaveFromGameState(pid: String, gs: GameState): Option PlayerSave =
     match mapLookup(gs.players, pid) {
@@ -335,36 +334,6 @@ pub def playerSaveFromGameState(pid: String, gs: GameState): Option PlayerSave =
             })
         },
     }
-
-pub def savePlayerState(saveDir: String, pid: String, gs: GameState): Void =
-    match playerSaveFromGameState(pid, gs) {
-        None -> (),
-        Some(save) -> {
-            let _ = savePlayerSave(saveDir, save);
-            ()
-        },
-    }
-
-pub def saveAllPlayerSaves(saveDir: String, gs: GameState): Void = {
-    let cur = cellNew(mapKeys(gs.players));
-    while (match cellGet(cur) { Nil -> false, _ -> true }) {
-        match cellGet(cur) {
-            Cons(pid, rest) -> {
-                savePlayerState(saveDir, pid, gs);
-                cellSet(cur, rest)
-            },
-            Nil -> (),
-        }
-    }
-}
-
-pub def deletePlayerSave(saveDir: String, pid: String): Void = {
-    let path = playerSavePath(saveDir, pid);
-    if (fileExists(path)) {
-        let _ = removeFile(path);
-        ()
-    } else ()
-}
 
 def removePlayerFromAllRooms(pid: String, gs: GameState): GameState = {
     let newMaps = mapMap(gs.world.maps, (mp) ->
@@ -473,4 +442,695 @@ pub def applyPlayerSaveToGameState(save: PlayerSave, gs: GameState): GameState =
         |> overF(gsStoriesL(), (m) -> mapInsert(m, pid, restoredStory));
 
     restoreSavedPosition(pid, restoredPos, gsWithFields)
+}
+
+// ============================================================================
+// Account Authentication (`AccountAuth`) & Password / Session Token Hashing
+// ============================================================================
+
+pub data AccountAuth {
+    MkAccountAuth {
+        authPlayerId: String,
+        authSalt: String,
+        authPasswordHash: String,
+        authTokenHash: Option String,
+        authTokenExpiresAtMs: Int64,
+        authLastLoginMs: Int64,
+    },
+}
+
+def i64Pair(hi: Int, lo: Int): Int64 =
+    (intToI64(hi) << 32) | (intToI64(lo) & intToI64(-1))
+
+pub def pureHash256Hex(input: String): String = {
+    let s0 = cellNew(i64Pair(-873475397, -1931297963));
+    let s1 = cellNew(i64Pair(1481765933, 1966037277));
+    let s2 = cellNew(i64Pair(-1640531527, 2135587861));
+    let s3 = cellNew(i64Pair(-1028477387, 1326939543));
+    let p1 = i64Pair(256, 435);
+    let p2 = i64Pair(-1798253437, 1397214459);
+    let n = strLen(input);
+    let i = cellNew(0);
+    while (cellGet(i) < n) {
+        let b = intToI64((strByteAt(input, cellGet(i)) & 255) + 1);
+        let idx = intToI64(cellGet(i) + 1);
+        let v0 = (cellGet(s0) ^ (b + idx)) * p1;
+        let v1 = (cellGet(s1) ^ ((v0 >>> 27) + b)) * p2;
+        let v2 = (cellGet(s2) ^ ((v1 >>> 31) + v0)) * p1;
+        let v3 = (cellGet(s3) ^ ((v2 >>> 29) + v1)) * p2;
+        cellSet(s0, v0 ^ (v3 >>> 33));
+        cellSet(s1, v1 ^ (v0 >>> 23));
+        cellSet(s2, v2 ^ (v1 >>> 19));
+        cellSet(s3, v3 ^ (v2 >>> 29));
+        cellSet(i, cellGet(i) + 1)
+    };
+    let r = cellNew(0);
+    while (cellGet(r) < 16) {
+        let v0 = (cellGet(s0) ^ (cellGet(s0) >>> 30)) * p2;
+        let v1 = (cellGet(s1) ^ (v0 >>> 27)) * p1;
+        let v2 = (cellGet(s2) ^ (v1 >>> 31)) * p2;
+        let v3 = (cellGet(s3) ^ (v2 >>> 29)) * p1;
+        cellSet(s0, v0 ^ v3);
+        cellSet(s1, v1 ^ v0);
+        cellSet(s2, v2 ^ v1);
+        cellSet(s3, v3 ^ v2);
+        cellSet(r, cellGet(r) + 1)
+    };
+    i64ToHex16(cellGet(s0)) + i64ToHex16(cellGet(s1)) + i64ToHex16(cellGet(s2)) + i64ToHex16(cellGet(s3))
+}
+
+pub def makeRandomHex(tag: String, pid: String): String =
+    pureHash256Hex(tag + ":" + pid + ":" + i64ToStr(nowMs()) + ":" + i64ToStr(monotonicNanos()))
+
+pub def hashPassword(salt: String, password: String): String =
+    pureHash256Hex("tingfeng:pw:v1:" + salt + ":" + password)
+
+pub def newAccountAuth(pid: String, password: String): AccountAuth = {
+    let salt = makeRandomHex("salt", pid);
+    MkAccountAuth {
+        authPlayerId: pid,
+        authSalt: salt,
+        authPasswordHash: hashPassword(salt, password),
+        authTokenHash: None,
+        authTokenExpiresAtMs: intToI64(0),
+        authLastLoginMs: nowMs(),
+    }
+}
+
+pub def verifyAccountPassword(auth: AccountAuth, password: String): Bool =
+    auth.authPasswordHash == hashPassword(auth.authSalt, password)
+
+pub def issueAccountSessionToken(auth: AccountAuth, now: Int64): (String, AccountAuth) = {
+    let token = makeRandomHex("tok", auth.authPlayerId);
+    let sevenDaysMs = intToI64(7 * 24 * 3600 * 1000);
+    let updated = MkAccountAuth {
+        authPlayerId: auth.authPlayerId,
+        authSalt: auth.authSalt,
+        authPasswordHash: auth.authPasswordHash,
+        authTokenHash: Some(pureHash256Hex(token)),
+        authTokenExpiresAtMs: now + sevenDaysMs,
+        authLastLoginMs: now,
+    };
+    (token, updated)
+}
+
+pub def clearAccountSessionToken(auth: AccountAuth): AccountAuth =
+    MkAccountAuth {
+        authPlayerId: auth.authPlayerId,
+        authSalt: auth.authSalt,
+        authPasswordHash: auth.authPasswordHash,
+        authTokenHash: None,
+        authTokenExpiresAtMs: intToI64(0),
+        authLastLoginMs: auth.authLastLoginMs,
+    }
+
+pub def touchAccountLogin(auth: AccountAuth, now: Int64): AccountAuth =
+    MkAccountAuth {
+        authPlayerId: auth.authPlayerId,
+        authSalt: auth.authSalt,
+        authPasswordHash: auth.authPasswordHash,
+        authTokenHash: auth.authTokenHash,
+        authTokenExpiresAtMs: auth.authTokenExpiresAtMs,
+        authLastLoginMs: now,
+    }
+
+pub def verifyAccountSessionToken(auth: AccountAuth, token: String, now: Int64): Bool =
+    match auth.authTokenHash {
+        Some(h) -> strLen(token) > 0 && h == pureHash256Hex(token) && auth.authTokenExpiresAtMs > now,
+        None -> false,
+    }
+
+def decodeAccountAuth(): Decoder AccountAuth =
+    succeed((pid) -> (salt) -> (pwHash) -> (tokHash) -> (exp) -> (lastLogin) -> MkAccountAuth {
+        authPlayerId: pid,
+        authSalt: salt,
+        authPasswordHash: pwHash,
+        authTokenHash: tokHash,
+        authTokenExpiresAtMs: exp,
+        authLastLoginMs: lastLogin,
+    })
+        |> req("player_id", str)
+        |> req("salt", str)
+        |> req("password_hash", str)
+        |> opt("token_hash", str)
+        |> withDefault("token_expires_at_ms", i64, intToI64(0))
+        |> withDefault("last_login_ms", i64, intToI64(0))
+
+// ============================================================================
+// SQLite WAL Database Schema, Parameterized Persistence & Legacy JSON Import
+// ============================================================================
+
+def serverSchemaMigrations() = [
+    migration(1, "tingfeng_initial_schema", [
+        "CREATE TABLE IF NOT EXISTS accounts (
+            player_id TEXT PRIMARY KEY,
+            salt TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            token_hash TEXT,
+            token_expires_at_ms BIGINT NOT NULL DEFAULT 0,
+            last_login_ms BIGINT NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'active',
+            updated_at_ms BIGINT NOT NULL
+        )",
+        "CREATE TABLE IF NOT EXISTS players (
+            player_id TEXT PRIMARY KEY,
+            version INTEGER NOT NULL,
+            map_id TEXT NOT NULL,
+            pos_x INTEGER NOT NULL,
+            pos_y INTEGER NOT NULL,
+            combat_exp BIGINT NOT NULL,
+            money BIGINT NOT NULL,
+            potential BIGINT NOT NULL,
+            save_json TEXT NOT NULL,
+            updated_at_ms BIGINT NOT NULL
+        )",
+        "CREATE INDEX IF NOT EXISTS idx_players_combat_exp ON players(combat_exp DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_accounts_token_hash ON accounts(token_hash)"
+    ])
+]
+
+pub def openServerDb(saveDir: String): Result Db String = {
+    let dirOk = if (!isDir(saveDir)) mkdirAll(saveDir) else Ok(());
+    match dirOk {
+        Err(e) -> Err("Failed to create saveDir '" + saveDir + "': " + e),
+        Ok(_) -> {
+            let path = serverDbPath(saveDir);
+            match openDb(path) {
+                Err(e) -> Err("openDb('" + path + "'): " + formatSqlErr(e)),
+                Ok(db) -> match execSimple(db, "PRAGMA synchronous = NORMAL") {
+                    Err(e) -> {
+                        closeDb(db);
+                        Err("PRAGMA synchronous: " + formatSqlErr(e))
+                    },
+                    Ok(_) -> match migrate(db, serverSchemaMigrations()) {
+                        Err(e) -> {
+                            closeDb(db);
+                            Err("SQLite migration failed: " + formatSqlErr(e))
+                        },
+                        Ok(_) -> Ok(db),
+                    },
+                },
+            }
+        },
+    }
+}
+
+def withServerDb(saveDir: String, body: Db -> Result a String): Result a String = {
+    let db = openServerDb(saveDir)?;
+    let res = body(db);
+    closeDb(db);
+    res
+}
+
+def upsertPlayerSql(): String =
+    "INSERT INTO players (player_id, version, map_id, pos_x, pos_y, combat_exp, money, potential, save_json, updated_at_ms) "
+        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        + "ON CONFLICT(player_id) DO UPDATE SET "
+        + "version = excluded.version, map_id = excluded.map_id, pos_x = excluded.pos_x, pos_y = excluded.pos_y, "
+        + "combat_exp = excluded.combat_exp, money = excluded.money, potential = excluded.potential, "
+        + "save_json = excluded.save_json, updated_at_ms = excluded.updated_at_ms"
+
+def playerSaveParams(save: PlayerSave, ts: Int64): List SqlVal = {
+    let (mapId, posX, posY) = match save.savePosition {
+        Some((mid, (px, py))) -> (mid, px, py),
+        None -> ("", 0, 0),
+    };
+    [
+        sqlText(save.savePlayerId),
+        sqlInt(save.saveVersion),
+        sqlText(mapId),
+        sqlInt(posX),
+        sqlInt(posY),
+        sqlI64(intToI64(save.saveCombatExp)),
+        sqlI64(intToI64(save.saveMoney)),
+        sqlI64(intToI64(save.savePotential)),
+        sqlText(toJson(save)),
+        sqlI64(ts),
+    ]
+}
+
+def stepStmtDone(st: Stmt): Result Void SqlErr =
+    match stmtStep(st) {
+        Err(e) -> Err(e),
+        Ok(StepDone) -> Ok(()),
+        Ok(StepRow) -> stepStmtDone(st),
+    }
+
+pub def savePlayerBatchDb(db: Db, saves: List PlayerSave): Result Int String =
+    match saves {
+        Nil -> Ok(0),
+        _ -> {
+            let ts = nowMs();
+            match withTx(db, () ->
+                withStmt(db, upsertPlayerSql(), (st) -> {
+                    let count = cellNew(0);
+                    let cur = cellNew(saves);
+                    let errCell: Cell (Option SqlErr) = cellNew(None);
+                    while (match cellGet(cur) { Nil -> false, _ -> match cellGet(errCell) { None -> true, Some(_) -> false } }) {
+                        match cellGet(cur) {
+                            Cons(s, rest) -> {
+                                match stmtReset(st) {
+                                    Err(e) -> cellSet(errCell, Some(e)),
+                                    Ok(_) -> match stmtBindAll(st, playerSaveParams(s, ts)) {
+                                        Err(e) -> cellSet(errCell, Some(e)),
+                                        Ok(_) -> match stepStmtDone(st) {
+                                            Err(e) -> cellSet(errCell, Some(e)),
+                                            Ok(_) -> cellSet(count, cellGet(count) + 1),
+                                        },
+                                    },
+                                };
+                                cellSet(cur, rest)
+                            },
+                            Nil -> (),
+                        }
+                    };
+                    match cellGet(errCell) {
+                        Some(e) -> Err(e),
+                        None -> Ok(cellGet(count)),
+                    }
+                })
+            ) {
+                Ok(n) -> Ok(n),
+                Err(e) -> Err(formatSqlErr(e)),
+            }
+        },
+    }
+
+def upsertAccountSql(): String =
+    "INSERT INTO accounts (player_id, salt, password_hash, token_hash, token_expires_at_ms, last_login_ms, status, updated_at_ms) "
+        + "VALUES (?, ?, ?, ?, ?, ?, 'active', ?) "
+        + "ON CONFLICT(player_id) DO UPDATE SET "
+        + "salt = excluded.salt, password_hash = excluded.password_hash, "
+        + "token_hash = excluded.token_hash, token_expires_at_ms = excluded.token_expires_at_ms, "
+        + "last_login_ms = excluded.last_login_ms, updated_at_ms = excluded.updated_at_ms"
+
+pub def saveAccountAuthDb(db: Db, auth: AccountAuth): Result Void String = {
+    let tokVal = match auth.authTokenHash {
+        Some(h) -> sqlText(h),
+        None -> SqlNull,
+    };
+    let params = [
+        sqlText(auth.authPlayerId),
+        sqlText(auth.authSalt),
+        sqlText(auth.authPasswordHash),
+        tokVal,
+        sqlI64(auth.authTokenExpiresAtMs),
+        sqlI64(auth.authLastLoginMs),
+        sqlI64(nowMs()),
+    ];
+    match execSql(db, upsertAccountSql(), params) {
+        Ok(_) -> Ok(()),
+        Err(e) -> Err(formatSqlErr(e)),
+    }
+}
+
+pub def clearAccountTokenDb(db: Db, pid: String): Result Void String =
+    match execSql(
+        db,
+        "UPDATE accounts SET token_hash = NULL, token_expires_at_ms = 0, updated_at_ms = ? WHERE player_id = ?",
+        [sqlI64(nowMs()), sqlText(pid)]
+    ) {
+        Ok(_) -> Ok(()),
+        Err(e) -> Err(formatSqlErr(e)),
+    }
+
+def loadPlayerSaveFromDbOnly(db: Db, pid: String): Result (Option PlayerSave) String =
+    match queryRows(db, "SELECT save_json FROM players WHERE player_id = ?", [sqlText(pid)]) {
+        Err(e) -> Err(formatSqlErr(e)),
+        Ok(rs) ->
+            if (rowsCount(rs) == 0) Ok(None)
+            else {
+                match rowAt(rs, 0) {
+                    Err(e) -> Err(formatSqlErr(e)),
+                    Ok(row) -> match rowGet(row, "save_json") {
+                        Err(e) -> Err(formatSqlErr(e)),
+                        Ok(rawJson) -> {
+                            let save = decodePlayerSaveJson(rawJson)?;
+                            Ok(Some(save))
+                        },
+                    },
+                }
+            },
+    }
+
+def loadAccountAuthFromDbOnly(db: Db, pid: String): Result (Option AccountAuth) String =
+    match queryRows(
+        db,
+        "SELECT player_id, salt, password_hash, token_hash, token_expires_at_ms, last_login_ms FROM accounts WHERE player_id = ?",
+        [sqlText(pid)]
+    ) {
+        Err(e) -> Err(formatSqlErr(e)),
+        Ok(rs) ->
+            if (rowsCount(rs) == 0) Ok(None)
+            else match rowAt(rs, 0) {
+                Err(e) -> Err(formatSqlErr(e)),
+                Ok(row) -> {
+                    let rPid: Result String SqlErr = rowGet(row, "player_id");
+                    let rSalt: Result String SqlErr = rowGet(row, "salt");
+                    let rPw: Result String SqlErr = rowGet(row, "password_hash");
+                    let rTok: Result SqlVal SqlErr = rowGetVal(row, "token_hash");
+                    let rExp: Result Int64 SqlErr = rowGet(row, "token_expires_at_ms");
+                    let rLast: Result Int64 SqlErr = rowGet(row, "last_login_ms");
+                    match (rPid, rSalt, rPw, rTok, rExp, rLast) {
+                        (Ok(p), Ok(sa), Ok(pw), Ok(tv), Ok(ex), Ok(la)) -> {
+                            let tokOpt = match tv {
+                                SqlNull -> None,
+                                SqlText(ts) -> if (strLen(ts) > 0) Some(ts) else None,
+                                _ -> None,
+                            };
+                            Ok(Some(MkAccountAuth {
+                                authPlayerId: p,
+                                authSalt: sa,
+                                authPasswordHash: pw,
+                                authTokenHash: tokOpt,
+                                authTokenExpiresAtMs: ex,
+                                authLastLoginMs: la,
+                            }))
+                        },
+                        _ -> Err("Failed to decode account row from SQLite"),
+                    }
+                },
+            },
+    }
+
+def loadPlayerSaveWithLegacyDb(db: Db, saveDir: String, pid: String): Result (Option PlayerSave) String =
+    match loadPlayerSaveFromDbOnly(db, pid) {
+        Err(e) -> Err(e),
+        Ok(Some(s)) -> Ok(Some(s)),
+        Ok(None) -> {
+            let legacyPath = playerSavePath(saveDir, pid);
+            if (!fileExists(legacyPath)) Ok(None)
+            else {
+                let content = readFile(legacyPath)?;
+                let save = decodePlayerSaveJson(content)?;
+                let _ = savePlayerBatchDb(db, [save]);
+                Ok(Some(save))
+            }
+        },
+    }
+
+def loadAccountAuthWithLegacyDb(db: Db, saveDir: String, pid: String): Result (Option AccountAuth) String =
+    match loadAccountAuthFromDbOnly(db, pid) {
+        Err(e) -> Err(e),
+        Ok(Some(a)) -> Ok(Some(a)),
+        Ok(None) -> {
+            let legacyPath = accountAuthPath(saveDir, pid);
+            if (!fileExists(legacyPath)) Ok(None)
+            else {
+                let content = readFile(legacyPath)?;
+                match decodeString(decodeAccountAuth(), content) {
+                    Ok(a) -> {
+                        let _ = saveAccountAuthDb(db, a);
+                        Ok(Some(a))
+                    },
+                    Err(e) -> Err(formatErr(e)),
+                }
+            }
+        },
+    }
+
+def cleanupLegacyFiles(saveDir: String, pid: String): Void = {
+    let sp = playerSavePath(saveDir, pid);
+    if (fileExists(sp)) {
+        let _ = removeFile(sp);
+        ()
+    } else ();
+    let ap = accountAuthPath(saveDir, pid);
+    if (fileExists(ap)) {
+        let _ = removeFile(ap);
+        ()
+    } else ()
+}
+
+def deletePlayerDataDb(db: Db, saveDir: String, pid: String): Result Void String = {
+    let res = withTx(db, () -> {
+        let _ = execSql(db, "DELETE FROM players WHERE player_id = ?", [sqlText(pid)])?;
+        let _ = execSql(db, "DELETE FROM accounts WHERE player_id = ?", [sqlText(pid)])?;
+        Ok(())
+    });
+    cleanupLegacyFiles(saveDir, pid);
+    match res {
+        Ok(_) -> Ok(()),
+        Err(e) -> Err(formatSqlErr(e)),
+    }
+}
+
+// ============================================================================
+// Asynchronous Coalescing `PersistActor` (Zero-Blocking Hub Disk Persistence)
+// ============================================================================
+
+pub data PersistState {
+    MkPersistState {
+        psSaveDir: String,
+        psDb: Cell (Option Db),
+        psInitErr: Cell (Option String),
+        psPendingSaves: Cell (OrdMap String PlayerSave),
+        psFlushedTxCount: Cell Int,
+        psTotalSavedRows: Cell Int,
+    },
+}
+
+def extractBatchValues(pairs: List (String, PlayerSave)): List PlayerSave =
+    match pairs {
+        Nil -> Nil,
+        Cons((_, sv), rest) -> Cons(sv, extractBatchValues(rest)),
+    }
+
+def collectPendingSaves(pending: Cell (OrdMap String PlayerSave)): List PlayerSave = {
+    let snap = cellGet(pending);
+    cellSet(pending, mapEmpty());
+    extractBatchValues(mapToAscList(snap))
+}
+
+def restoreFailedBatch(pending: Cell (OrdMap String PlayerSave), batch: List PlayerSave): Void = {
+    let cur = cellNew(batch);
+    while (match cellGet(cur) { Nil -> false, _ -> true }) {
+        match cellGet(cur) {
+            Cons(sv, rest) -> {
+                let m = cellGet(pending);
+                if (!mapMember(m, sv.savePlayerId)) {
+                    cellSet(pending, mapInsert(m, sv.savePlayerId, sv))
+                } else ();
+                cellSet(cur, rest)
+            },
+            Nil -> (),
+        }
+    }
+}
+
+def flushPendingInActor(ps: PersistState): Result Int String =
+    match cellGet(ps.psDb) {
+        None -> Err("PersistActor DB is not open"),
+        Some(db) -> {
+            let batch = collectPendingSaves(ps.psPendingSaves);
+            match batch {
+                Nil -> Ok(0),
+                _ -> match savePlayerBatchDb(db, batch) {
+                    Ok(n) -> {
+                        cellSet(ps.psFlushedTxCount, cellGet(ps.psFlushedTxCount) + 1);
+                        cellSet(ps.psTotalSavedRows, cellGet(ps.psTotalSavedRows) + n);
+                        Ok(n)
+                    },
+                    Err(e) -> {
+                        restoreFailedBatch(ps.psPendingSaves, batch);
+                        Err(e)
+                    },
+                },
+            }
+        },
+    }
+
+pub def spawnPersistActor(saveDir: String): Result (Actor PersistState) String = {
+    let actor = actorSpawn(() -> {
+        let (dbOpt, errOpt) = match openServerDb(saveDir) {
+            Ok(db) -> (Some(db), None),
+            Err(e) -> (None, Some(e)),
+        };
+        MkPersistState {
+            psSaveDir: saveDir,
+            psDb: cellNew(dbOpt),
+            psInitErr: cellNew(errOpt),
+            psPendingSaves: cellNew(mapEmpty()),
+            psFlushedTxCount: cellNew(0),
+            psTotalSavedRows: cellNew(0),
+        }
+    });
+    match actorAsk(actor, (ps) -> cellGet(ps.psInitErr)) {
+        Some(err) -> {
+            actorStop(actor);
+            Err(err)
+        },
+        None -> Ok(actor),
+    }
+}
+
+/// Non-blocking enqueue from `HubState`: coalesces dirty player snapshots in memory (O(log n) per player).
+pub def persistEnqueueSaves(persist: Actor PersistState, saves: List PlayerSave): Void =
+    match saves {
+        Nil -> (),
+        _ -> actorSend(persist, (ps) -> {
+            let cur = cellNew(saves);
+            while (match cellGet(cur) { Nil -> false, _ -> true }) {
+                match cellGet(cur) {
+                    Cons(s, rest) -> {
+                        cellSet(ps.psPendingSaves, mapInsert(cellGet(ps.psPendingSaves), s.savePlayerId, s));
+                        cellSet(cur, rest)
+                    },
+                    Nil -> (),
+                }
+            }
+        }),
+    }
+
+/// Non-blocking periodic batch flush triggered by the server ticker.
+pub def persistFlushPendingAsync(persist: Actor PersistState): Void =
+    actorSend(persist, (ps) -> {
+        let _ = flushPendingInActor(ps);
+        ()
+    })
+
+/// Synchronous flush barrier returning the number of rows committed in one WAL transaction.
+pub def persistFlushPendingSync(persist: Actor PersistState): Result Int String =
+    actorAsk(persist, (ps) -> flushPendingInActor(ps))
+
+/// Coalesces `save` and immediately commits all pending dirty snapshots before returning.
+pub def persistFlushSaveOneSync(persist: Actor PersistState, save: PlayerSave): Result Int64 String =
+    actorAsk(persist, (ps) -> {
+        cellSet(ps.psPendingSaves, mapInsert(cellGet(ps.psPendingSaves), save.savePlayerId, save));
+        let _ = flushPendingInActor(ps)?;
+        Ok(nowMs())
+    })
+
+/// Flushes pending writes first so reconnect/login never observes stale disk state, then loads save + auth.
+pub def persistLoadLoginBundle(
+    persist: Actor PersistState,
+    pid: String
+): (Result (Option PlayerSave) String, Result (Option AccountAuth) String) =
+    actorAsk(persist, (ps) -> {
+        let _ = flushPendingInActor(ps);
+        match cellGet(ps.psDb) {
+            None -> (Err("PersistActor DB is not open"), Err("PersistActor DB is not open")),
+            Some(db) -> (
+                loadPlayerSaveWithLegacyDb(db, ps.psSaveDir, pid),
+                loadAccountAuthWithLegacyDb(db, ps.psSaveDir, pid)
+            ),
+        }
+    })
+
+pub def persistSaveAccountAuthSync(persist: Actor PersistState, auth: AccountAuth): Result Void String =
+    actorAsk(persist, (ps) -> match cellGet(ps.psDb) {
+        None -> Err("PersistActor DB is not open"),
+        Some(db) -> saveAccountAuthDb(db, auth),
+    })
+
+pub def persistClearAccountTokenSync(persist: Actor PersistState, pid: String): Void =
+    actorAsk(persist, (ps) -> match cellGet(ps.psDb) {
+        None -> (),
+        Some(db) -> {
+            let _ = clearAccountTokenDb(db, pid);
+            ()
+        },
+    })
+
+pub def persistDeletePlayerSync(persist: Actor PersistState, pid: String): Void =
+    actorAsk(persist, (ps) -> {
+        cellSet(ps.psPendingSaves, mapDelete(cellGet(ps.psPendingSaves), pid));
+        match cellGet(ps.psDb) {
+            None -> cleanupLegacyFiles(ps.psSaveDir, pid),
+            Some(db) -> {
+                let _ = deletePlayerDataDb(db, ps.psSaveDir, pid);
+                ()
+            },
+        }
+    })
+
+/// Observable metrics `(pendingCount, flushedTxCount, totalSavedRows)` for tests & diagnostics.
+pub def persistMetrics(persist: Actor PersistState): (Int, Int, Int) =
+    actorAsk(persist, (ps) -> (
+        mapSize(cellGet(ps.psPendingSaves)),
+        cellGet(ps.psFlushedTxCount),
+        cellGet(ps.psTotalSavedRows)
+    ))
+
+/// Flushes any remaining dirty snapshots, runs `WAL` checkpoint(TRUNCATE), closes SQLite DB, and stops actor.
+pub def persistCheckpointAndClose(persist: Actor PersistState): Void = {
+    let _ = actorAsk(persist, (ps) -> {
+        let _ = flushPendingInActor(ps);
+        match cellGet(ps.psDb) {
+            None -> (),
+            Some(db) -> {
+                let _ = walCheckpoint(db);
+                closeDb(db);
+                cellSet(ps.psDb, None)
+            },
+        }
+    });
+    actorStop(persist)
+}
+
+// ============================================================================
+// Standalone Convenience Wrappers (Backed by `tingfeng.sqlite` WAL)
+// ============================================================================
+
+pub def loadPlayerSave(saveDir: String, pid: String): Result (Option PlayerSave) String =
+    withServerDb(saveDir, (db) -> loadPlayerSaveWithLegacyDb(db, saveDir, pid))
+
+pub def savePlayerSave(saveDir: String, save: PlayerSave): Result Void String =
+    withServerDb(saveDir, (db) -> {
+        let _ = savePlayerBatchDb(db, [save])?;
+        Ok(())
+    })
+
+pub def savePlayerState(saveDir: String, pid: String, gs: GameState): Void =
+    match playerSaveFromGameState(pid, gs) {
+        None -> (),
+        Some(save) -> {
+            let _ = savePlayerSave(saveDir, save);
+            ()
+        },
+    }
+
+pub def saveAllPlayerSaves(saveDir: String, gs: GameState): Void = {
+    let acc = cellNew(Nil);
+    let cur = cellNew(mapKeys(gs.players));
+    while (match cellGet(cur) { Nil -> false, _ -> true }) {
+        match cellGet(cur) {
+            Cons(pid, rest) -> {
+                match playerSaveFromGameState(pid, gs) {
+                    Some(s) -> cellSet(acc, Cons(s, cellGet(acc))),
+                    None -> (),
+                };
+                cellSet(cur, rest)
+            },
+            Nil -> (),
+        }
+    };
+    let _ = withServerDb(saveDir, (db) -> {
+        let _ = savePlayerBatchDb(db, cellGet(acc))?;
+        Ok(())
+    });
+    ()
+}
+
+pub def deletePlayerSave(saveDir: String, pid: String): Void = {
+    let _ = withServerDb(saveDir, (db) -> deletePlayerDataDb(db, saveDir, pid));
+    ()
+}
+
+pub def loadAccountAuth(saveDir: String, pid: String): Result (Option AccountAuth) String =
+    withServerDb(saveDir, (db) -> loadAccountAuthWithLegacyDb(db, saveDir, pid))
+
+pub def saveAccountAuth(saveDir: String, auth: AccountAuth): Result Void String =
+    withServerDb(saveDir, (db) -> saveAccountAuthDb(db, auth))
+
+pub def deleteAccountAuth(saveDir: String, pid: String): Void = {
+    let _ = withServerDb(saveDir, (db) -> match execSql(db, "DELETE FROM accounts WHERE player_id = ?", [sqlText(pid)]) {
+        Ok(_) -> Ok(()),
+        Err(e) -> Err(formatSqlErr(e)),
+    });
+    let ap = accountAuthPath(saveDir, pid);
+    if (fileExists(ap)) {
+        let _ = removeFile(ap);
+        ()
+    } else ()
 }

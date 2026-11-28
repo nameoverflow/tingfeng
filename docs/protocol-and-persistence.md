@@ -30,7 +30,7 @@ server 监听：
 }
 ```
 
-只有 server 以 `MUD_DEV_MODE=1` / `true` / `TRUE` 启动时，才接受这个重置请求。重置会删除该玩家的 JSON 存档，清理内存里的玩家、战斗、剧情状态和房间占位，然后按 `default_player.yaml` 创建同名新角色。正常模式下会返回：
+只有 server 以 `MUD_DEV_MODE=1` / `true` / `TRUE` 启动时，才接受这个重置请求。重置会删除 SQLite（及遗留 JSON）中该玩家的存档与账号记录，清理内存里的玩家、战斗、剧情状态和房间占位，然后按 `default_player.yaml` 创建同名新角色。正常模式下会返回：
 
 ```json
 {"tag":"ErrorMsg","contents":{"errorSummaryCode":"dev_mode_required","errorSummaryParams":{}}}
@@ -243,26 +243,27 @@ client 根据 `systemMessageKey` / `errorSummaryCode` 和参数做本地化。�
 加载流程：
 
 1. server 使用 `default_player.yaml` 创建玩家。
-2. 如果 `saves/<player>.json` 存在，覆盖 story/position/inventory/money/potential/combat_exp/desc/profile/innate/HP/Qi/Jing/arts/enabled。
+2. `PersistActor` 先刷盘待写入队列，再从 `saves/tingfeng.sqlite`（`players` / `accounts` 表）读取玩家与账号记录；若表中尚无记录且遗留 `saves/<player>.json` / `saves/<player>.auth.json` 存在，则自动导入 SQLite 并生效。
 3. 位置存在且仍指向有效房间时，同步修正新旧房间的玩家占位；旧存档没有位置时保留默认出生点。
 
 dev reset 登录流程：
 
 1. client 发送 `Login.password = "__dev_reset"`。
 2. server 检查 `MUD_DEV_MODE`。
-3. 删除 `saves/<player>.json`。
+3. 通过 `PersistActor` 删除 `saves/tingfeng.sqlite` 中 `players`/`accounts` 对应该玩家的记录（并清理遗留 `.json`/`.auth.json`）。
 4. 如果该玩家正在战斗，先释放被锁定的 NPC encounter。
 5. 清理内存中的玩家、battle、story 和所有房间内的该玩家占位。
 6. 用 `default_player.yaml` 创建同名玩家，不再加载旧存档。
 
-保存时机：
+保存与持久化管线（SQLite WAL + `PersistActor`）：
 
-- `runAndResponse` 执行出非空响应后调用 `saveAllPlayerSaves`。
-- 玩家断线时释放被锁定的 NPC encounter、清除 battle、把状态置为 normal，并保存该玩家。
+- 服务端运行期间使用独立 `Actor PersistState`（单一写连接，SQLite WAL 模式，`sql.migrate` 版本化 schema `players` 与 `accounts` 表）。
+- 游戏主循环 `HubState` 执行动作或 tick 后只收集 `dirtyPlayers` 快照，通过异步非阻塞 `persistEnqueueSaves` 投递给 `PersistActor`，按 `player_id` 在内存中去重合并（coalescing），不阻塞房间/战斗处理。
+- 定时每 2 秒触发一次异步批量事务落盘（单事务复用预编译 `INSERT ... ON CONFLICT DO UPDATE`），在显式手动存档（`{"other":"save"}`）、玩家断线、登出及服务关闭时执行同步屏障落盘与 WAL checkpoint。
 
 ## 当前未保存内容
 
-当前没有完整数据库系统。以下内容不是持久化目标，或只以世界配置为准：
+以下内容属于运行态或静态世界配置，不存入数据库：
 
 - 进行中的 battle 不保存。
 - NPC 全局战斗锁、HP/Qi 运行态、死亡状态和复活倒计时不保存。
