@@ -300,10 +300,7 @@ def viewBattleSkills(m: ClientModel, isMob: Bool): Element ClientMsg = {
             }
         };
         let availRowW = if (isMob) maxFloat(btnW, m.cmVp.vpWidth - 20.0) else minFloat(760.0, m.cmVp.vpWidth - 32.0);
-        let maxCols = maxInt(1, floorInt((availRowW + 8.0) / (btnW + 8.0)));
-        let usedCols = minInt(listLen(evals), maxCols);
-        let rowW = intToFloat(usedCols) * btnW + intToFloat(maxInt(0, usedCols - 1)) * 8.0;
-        wrapRow([wFixed(rowW), gap(8.0)], 6.0, std.list.listRev(cellGet(cardsRev)))
+        wrapRow([wFixed(availRowW), alignX(AlignMid), gap(8.0)], 6.0, std.list.listRev(cellGet(cardsRev)))
     }
 }
 

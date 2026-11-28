@@ -4,6 +4,6 @@ version = 2
 [[pkg]]
 name = "crema"
 url = "github.com/geisha-lang/crema"
-version = "0.2.0"
-rev = "1ef711693fe5a9e1186a44caf6831acb96d27355"
-sha256 = "36b48d9976672e4247536ab4219475db3551d9bc8da130dba729b6a91f3936e7"
+version = "0.3.0"
+rev = "13bbeb573f15176995f8b5151eab43024308037c"
+sha256 = "de4c7770796182f7d56aed7c87abd1d95deb7a506ebe3e991386416d12849308"

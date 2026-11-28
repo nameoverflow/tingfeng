@@ -1719,7 +1719,18 @@ pub def stepClientFrame(rawDtMs: Float, rawW: Float, rawH: Float, m0: ClientMode
         }
     );
 
-    let finalM = if (bannerChanged || flashEnded || tickSyncDue || camMoving) markDirty(mOut) else mOut;
+    let timelineActive = optIsSome(mAfterTl.cmBattle.btActiveTimeline) && !mAfterTl.cmLab.labPaused;
+    let trailMoving = pTrail1 != fxA.fxPlayerHpTrail || eTrail1 != fxA.fxEnemyHpTrail;
+    let apMoving = pAp1 != fxA.fxPlayerApAnim || eAp1 != fxA.fxEnemyApAnim;
+    let flashActive = fxA.fxPlayerHitFlashMs > 0.0 || fxA.fxEnemyHitFlashMs > 0.0 || flashEnded;
+    let bannerActive = optIsSome(wvA.wvTransitionBanner) || bannerChanged;
+    let particlesActive = !listIsEmpty(fxA.fxParticles) || !listIsEmpty(liveParts);
+    let shockActive = fxA.fxShockPower > 0.05 && fxA.fxShockAge < 0.44;
+    let frameAnim =
+        timelineActive || trailMoving || apMoving || flashActive
+            || bannerActive || particlesActive || shockActive
+            || tickSyncDue || camMoving;
+    let finalM = if (frameAnim) markDirty(mOut) else mOut;
     (finalM, cmds)
 }
 

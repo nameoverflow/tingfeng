@@ -6,9 +6,9 @@ use std.result.{Ok, Err}
 use std.list.{listAppend, listMap}
 use crema.gfx.{Rect, maxFloat}
 use crema.app.{
-    Cmd, CmdNone, CmdScrollTo, CmdScrollToBottom, CmdBlurIme, cmdBatch, cmdPerform,
+    Cmd, CmdNone, CmdScrollTo, CmdScrollToBottom, CmdBlurIme, cmdBatch, cmdPerform, cmdRedraw,
     AppConfig, MkAppConfig, Runtime,
-    runtimeCreate, rtModel, rtDispatch, rtStepFrame,
+    runtimeCreate, rtModel, rtDispatch, rtStepFrame, rtSetTickAutoDirty,
     rtPointerMove, rtPointerClick, rtPointerDrag, rtScrollWheel,
     rtTextInput, rtTextSubmit, rtBlurInput, rtKeyDown, rtIsPinnedBottom
 }
@@ -25,7 +25,7 @@ use state.{
     ClientCmd, CmdSendWs, CmdConnectWs, CmdOpenConfigWs, CmdSetCursor,
     CmdPlaySfx, CmdSaveLocal, CmdFocusInput, CmdBlurInput,
     AuthState, MkAuthState, WorldView, MkWorldView, BattleStateView, MkBattleStateView,
-    ClientModel, withAuth, withWorld, withBattle, markDirty,
+    ClientModel, withAuth, withWorld, withBattle, markDirty, clearDirty,
     initClientModel, stepClientFrame, applyServerMessage, setDocumentHidden,
     panCameraBy, zoomCameraBy, handleTextInput, handleTextSubmit,
     handleKeyDown, handleUiAction, handleLabCommand, buildLabStateJson
@@ -91,7 +91,7 @@ def translateCmdList(cs: List ClientCmd): Cmd ClientMsg = match cs {
     _ -> cmdBatch(listMap(cs, translateClientCmd)),
 }
 
-def updateTingfeng(msg: ClientMsg, m0: ClientModel): (ClientModel, Cmd ClientMsg) = match msg {
+def updateTingfengInner(msg: ClientMsg, m0: ClientModel): (ClientModel, Cmd ClientMsg) = match msg {
     MsgUi(kind, a1, a2) -> {
         let (m1, cs) = handleUiAction(kind, a1, a2, m0);
         let scrollCmd =
@@ -247,9 +247,19 @@ def updateTingfeng(msg: ClientMsg, m0: ClientModel): (ClientModel, Cmd ClientMsg
     },
 }
 
+def updateTingfeng(msg: ClientMsg, m0: ClientModel): (ClientModel, Cmd ClientMsg) = {
+    let (m1, cmd) = updateTingfengInner(msg, m0);
+    // `crema.app.rtDispatch` already sets `rtDirty = true` after `appUpdate`.
+    // Clear model-side `uiDirty` here so the next `tickTingfeng` frame only emits
+    // `cmdRedraw()` when per-frame simulation actually advances visuals.
+    (clearDirty(m1), cmd)
+}
+
 def tickTingfeng(dtMs: Float, vp: Rect, m0: ClientModel): (ClientModel, Cmd ClientMsg) = {
     let (m1, cs) = stepClientFrame(dtMs, vp.rw, vp.rh, m0);
-    (m1, translateCmdList(cs))
+    let baseCmd = translateCmdList(cs);
+    if (m1.cmUi.uiDirty) (clearDirty(m1), cmdBatch([baseCmd, cmdRedraw()]))
+    else (m1, baseCmd)
 }
 
 def buildAppConfig(poseLib: PoseLibrary, cat: ActionCatalog): AppConfig ClientModel ClientMsg = MkAppConfig {
@@ -306,17 +316,15 @@ pub def crema_init(w: Float, h: Float): Void =
         Some((poseLib, cat)) -> {
             let cfg = buildAppConfig(poseLib, cat);
             let rt = runtimeCreate(cfg, maxFloat(320.0, w), maxFloat(220.0, h), envHost());
+            rtSetTickAutoDirty(rt, false);
             cellSet(runtimeRef, Some(rt))
         },
     }
 
-pub def crema_step_frame(dtMs: Float, w: Float, h: Float): Void =
+pub def crema_step_frame(dtMs: Float, w: Float, h: Float): Bool =
     match cellGet(runtimeRef) {
-        Some(rt) -> {
-            let _ = rtStepFrame(rt, dtMs, w, h);
-            ()
-        },
-        None -> (),
+        Some(rt) -> rtStepFrame(rt, dtMs, w, h),
+        None -> false,
     }
 
 pub def crema_pointer_move(x: Float, y: Float): Void =
