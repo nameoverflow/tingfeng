@@ -5,7 +5,7 @@
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.list.{listLen, listMap}
-use std.str.{intToStr, floatToStr, strStartsWith}
+use std.str.{intToStr, floatToStr}
 use sys.fs.{readFile, fileExists}
 use sys.env.{argCount, argAt}
 use sys.io.eprintLn
@@ -40,16 +40,15 @@ def ensure(msg: String, ok: Bool): Result Void String =
     else Err(msg)
 
 pub def runPortraitSpec(rootDir: String): Result Void String = {
-    let names = ["A", "B", "C", "D"];
+    let names = ["A", "B", "C"];
     let scores = [0, 2, 4, 6, 8, 10];
     let genders = ["female", "male"];
 
     ensure("odd scores round up", portraitScoreFile("female", 1, "A") == portraitScoreFile("female", 2, "A"))?;
     ensure("score clamps at zero", portraitScoreFile("male", -2, "B") == portraitScoreFile("male", 0, "B"))?;
     ensure("score clamps at ten", portraitScoreFile("male", 12, "B") == portraitScoreFile("male", 10, "B"))?;
-    ensure("high scores use the updated portrait set", strStartsWith(portraitScoreFile("female", 8, "A"), "beauty-v9-"))?;
-    ensure("middle scores keep the existing portrait set", strStartsWith(portraitScoreFile("female", 6, "A"), "beauty-v8-"))?;
-    ensure("trimmed names select the same portrait", portraitScoreFile("female", 6, " 阿青 ") == portraitScoreFile("female", 6, "阿青"))?;
+    ensure("middle scores use the sole variant", portraitScoreFile("female", 6, "A") == "beauty-v10-female-06-01")?;
+    ensure("trimmed names select the same portrait", portraitScoreFile("female", 8, " 阿青 ") == portraitScoreFile("female", 8, "阿青"))?;
     ensure("unknown gender uses the former male-looking low-score fallback", portraitScoreFile("unknown", 2, "A") == portraitScoreFile("male", 2, "A"))?;
     ensure("unknown gender uses the former female-looking high-score fallback", portraitScoreFile("unknown", 7, "A") == portraitScoreFile("female", 8, "A"))?;
 
@@ -64,7 +63,7 @@ pub def runPortraitSpec(rootDir: String): Result Void String = {
     ensure("random unisex name non-empty", strLen(rn4) > 0)?;
 
     let portraitDir =
-        if (fileExists(rootDir + "/client/public/portraits/beauty-v8-female-06-01.png"))
+        if (fileExists(rootDir + "/client/public/portraits/beauty-v10-female-06-01.webp"))
             rootDir + "/client/public/portraits/"
         else rootDir + "/public/portraits/";
 
@@ -78,14 +77,15 @@ pub def runPortraitSpec(rootDir: String): Result Void String = {
                     match cellGet(sCur) {
                         Cons(score, sRest) -> {
                             let ids = setFromList(listMap(names, (nm) -> portraitScoreFile(gender, score, nm)));
-                            if (setSize(ids) != 4) {
-                                cellSet(errOpt, Some("four names cover all four variants (" + gender + ", " + intToStr(score) + ")"))
+                            let expectedCount = if (score >= 8) 3 else 1;
+                            if (setSize(ids) != expectedCount) {
+                                cellSet(errOpt, Some("wrong number of variants for " + gender + ", " + intToStr(score)))
                             } else {
                                 let pCur = cellNew(setToAscList(ids));
                                 while (match cellGet(pCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
                                     match cellGet(pCur) {
                                         Cons(pid, pRest) -> {
-                                            let fpath = portraitDir + pid + ".png";
+                                            let fpath = portraitDir + pid + ".webp";
                                             if (!fileExists(fpath)) {
                                                 cellSet(errOpt, Some("missing portrait: " + fpath))
                                             } else ();
@@ -109,7 +109,7 @@ pub def runPortraitSpec(rootDir: String): Result Void String = {
     match cellGet(errOpt) {
         Some(e) -> Err(e),
         None -> {
-            printLn("Portrait selection: stable name mapping, score boundaries, fallback and 48 assets passed");
+            printLn("Portrait selection: stable name mapping, score boundaries, fallback and 20 assets passed");
             Ok(())
         },
     }
