@@ -16,13 +16,13 @@ use crema.host.envHost
 use prelude.utf8Trim
 use protocol.{
     CreationChoice, PlayerAction, ActGo,
-    encodeLogin, encodeRequestCreationConfig, encodePlayerAction, decodeServerMsg
+    encodeAuthLogin, encodeLogin, encodeRequestCreationConfig, encodePlayerAction, decodeServerMsg
 }
 use pose.{PoseLibrary, parsePoseLibrary}
 use catalog.{ActionCatalog, parseActionCatalog}
 use state.{
     AppPage, PageGame, PageBattleLab, PagePoseSheet, pageEq,
-    ClientCmd, CmdSendWs, CmdConnectWs, CmdOpenConfigWs, CmdSetCursor,
+    ClientCmd, CmdSendWs, CmdConnectWs, CmdCloseWs, CmdOpenConfigWs, CmdSetCursor,
     CmdPlaySfx, CmdSaveLocal, CmdFocusInput, CmdBlurInput,
     AuthState, MkAuthState, WorldView, MkWorldView, BattleStateView, MkBattleStateView,
     ClientModel, withAuth, withWorld, withBattle, markDirty, clearDirty,
@@ -32,7 +32,7 @@ use state.{
 }
 use theme.{
     ClientMsg, MsgUi, MsgGoExit, MsgPanMap, MsgZoomWheel,
-    MsgInputLogin, MsgSubmitLogin, MsgInputSay, MsgSubmitSay,
+    MsgInputLogin, MsgSubmitLogin, MsgInputPassword, MsgSubmitPassword, MsgInputSay, MsgSubmitSay,
     MsgLab, MsgLabScrub, MsgKeyDown,
     MsgNetOpen, MsgNetMessage, MsgNetClose, MsgSetHidden,
     tingfengTheme
@@ -47,6 +47,7 @@ extern "tf_host_play_sfx" def tfHostPlaySfx(sfxId: String): Void
 extern "tf_host_save_local" def tfHostSaveLocal(key: String, val: String): Void
 extern "tf_host_send_net" def tfHostSendNet(payload: String): Void
 extern "tf_host_connect_net" def tfHostConnectNet(mode: String, user: String, pass: String): Void
+extern "tf_host_close_net" def tfHostCloseNet(): Void
 
 // ============================================================================
 // Persistent Global Crema Runtime & Seeded Assets
@@ -79,6 +80,7 @@ def translateClientCmd(c: ClientCmd): Cmd ClientMsg = match c {
         cellSet(activeWsModeRef, modeStr);
         cmdPerform(() -> tfHostConnectNet(modeStr, u, p))
     },
+    CmdCloseWs -> cmdPerform(() -> tfHostCloseNet()),
     CmdSetCursor(_) -> CmdNone,
     CmdPlaySfx(sfx) -> cmdPerform(() -> tfHostPlaySfx(sfx)),
     CmdSaveLocal(k, v) -> cmdPerform(() -> tfHostSaveLocal(k, v)),
@@ -112,6 +114,11 @@ def updateTingfengInner(msg: ClientMsg, m0: ClientModel): (ClientModel, Cmd Clie
     MsgInputLogin(val) -> (handleTextInput("login", val, m0), CmdNone),
     MsgSubmitLogin -> {
         let (m1, cs) = handleTextSubmit("login", m0);
+        (m1, translateCmdList(cs))
+    },
+    MsgInputPassword(val) -> (handleTextInput("password", val, m0), CmdNone),
+    MsgSubmitPassword -> {
+        let (m1, cs) = handleTextSubmit("password", m0);
         (m1, translateCmdList(cs))
     },
     MsgInputSay(val) -> (handleTextInput("say", val, m0), CmdNone),
@@ -148,6 +155,11 @@ def updateTingfengInner(msg: ClientMsg, m0: ClientModel): (ClientModel, Cmd Clie
                     auConnected: true,
                     auConnecting: false,
                     auUsername: u,
+                    auPassword: au0.auPassword,
+                    auRememberMe: au0.auRememberMe,
+                    auSessionToken: au0.auSessionToken,
+                    auAuthMode: au0.auAuthMode,
+                    auSessionReplaced: false,
                     auLastError: au0.auLastError,
                     auLoginMode: au0.auLoginMode,
                     auCreateStep: au0.auCreateStep,
@@ -169,7 +181,16 @@ def updateTingfengInner(msg: ClientMsg, m0: ClientModel): (ClientModel, Cmd Clie
                     wvTransitionBanner: wv0.wvTransitionBanner,
                 }
             ));
-            (m1, cmdPerform(() -> tfHostSendNet(encodeLogin(u, pass, mChoice))))
+            let payload = encodeAuthLogin(
+                u,
+                pass,
+                au0.auAuthMode,
+                au0.auSessionToken,
+                au0.auRememberMe,
+                au0.auAuthMode == "token",
+                mChoice
+            );
+            (m1, cmdPerform(() -> tfHostSendNet(payload)))
         }
     },
     MsgNetMessage(raw) -> match decodeServerMsg(raw) {
@@ -193,6 +214,11 @@ def updateTingfengInner(msg: ClientMsg, m0: ClientModel): (ClientModel, Cmd Clie
                         auConnected: au0.auConnected,
                         auConnecting: false,
                         auUsername: au0.auUsername,
+                        auPassword: au0.auPassword,
+                        auRememberMe: au0.auRememberMe,
+                        auSessionToken: au0.auSessionToken,
+                        auAuthMode: au0.auAuthMode,
+                        auSessionReplaced: au0.auSessionReplaced,
                         auLastError: cfgErr,
                         auLoginMode: au0.auLoginMode,
                         auCreateStep: au0.auCreateStep,
@@ -217,6 +243,11 @@ def updateTingfengInner(msg: ClientMsg, m0: ClientModel): (ClientModel, Cmd Clie
                     auConnected: false,
                     auConnecting: false,
                     auUsername: au0.auUsername,
+                    auPassword: au0.auPassword,
+                    auRememberMe: au0.auRememberMe,
+                    auSessionToken: au0.auSessionToken,
+                    auAuthMode: au0.auAuthMode,
+                    auSessionReplaced: au0.auSessionReplaced,
                     auLastError: errMsg,
                     auLoginMode: au0.auLoginMode,
                     auCreateStep: au0.auCreateStep,

@@ -193,7 +193,15 @@ pub data CreationChoice {
     },
 }
 
-pub def encodeLogin(user: String, pass: String, mChoice: Option CreationChoice): String = {
+pub def encodeAuthLogin(
+    user: String,
+    pass: String,
+    authMode: String,
+    token: String,
+    remember: Bool,
+    replaceSession: Bool,
+    mChoice: Option CreationChoice
+): String = {
     let creationVal = match mChoice {
         None -> VNull,
         Some(cc) -> object([
@@ -203,13 +211,25 @@ pub def encodeLogin(user: String, pass: String, mChoice: Option CreationChoice):
             "childhood2" := cc.ccChildhood2,
         ]),
     };
+    let modeVal = if (strLen(authMode) > 0) VStr(authMode) else VNull;
+    let tokVal = if (strLen(token) > 0) VStr(token) else VNull;
     stringify(object([
         "tag" := "Login",
         "username" := user,
         "password" := pass,
+        "auth_mode" := modeVal,
+        "token" := tokVal,
+        "remember" := remember,
+        "replace_session" := replaceSession,
         "creation" := creationVal,
     ]))
 }
+
+pub def encodeLogin(user: String, pass: String, mChoice: Option CreationChoice): String =
+    encodeAuthLogin(user, pass, "", "", false, false, mChoice)
+
+pub def encodeLogout(): String =
+    stringify(object(["tag" := "Logout"]))
 
 pub def encodeRequestCreationConfig(): String =
     stringify(object(["tag" := "RequestCharacterCreationConfig"]))
@@ -540,6 +560,9 @@ pub data ServerMsg {
     SmQuests(List QuestItem),
     SmReward(List RewardInfo),
     SmCreationConfig(CreationConfig),
+    SmAuthSession(String, String, Float),
+    SmSaveSync(Float, Option String),
+    SmSessionReplaced,
     SmSystem(String, OrdMap String String),
     SmError(String, OrdMap String String),
     SmIgnored(String),
@@ -1078,6 +1101,16 @@ def decodeByTag(tag: String, c: Value): ServerMsg = match (tag, c) {
     ("QuestLogMsg", VArr(qs)) -> SmQuests(listFilterMap(qs, decQuest)),
     ("RewardMsg", VArr(rs)) -> SmReward(listFilterMap(rs, decReward)),
     ("CharacterCreationConfigMsg", VObj(fs)) -> SmCreationConfig(decCreationConfig(fs)),
+    ("AuthSessionMsg", VObj(fs)) -> SmAuthSession(
+        fStrOr(fs, "username", ""),
+        fStrOr(fs, "token", ""),
+        fFloatOr(fs, "expiresAtMs", 0.0)
+    ),
+    ("SaveSyncMsg", VObj(fs)) -> SmSaveSync(
+        fFloatOr(fs, "lastSavedAtMs", 0.0),
+        fStr(fs, "messageKey")
+    ),
+    ("SessionReplacedMsg", _) -> SmSessionReplaced,
     ("SystemMsg", VObj(fs)) -> SmSystem(
         fStrOr(fs, "systemMessageKey", ""),
         match vLookup(fs, "systemMessageParams") { Some(pv) -> decStrMap(pv), None -> mapEmpty() }

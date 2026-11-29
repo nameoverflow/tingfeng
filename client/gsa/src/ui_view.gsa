@@ -40,7 +40,7 @@ use state.{
 }
 use theme.{
     ClientMsg, MsgUi, MsgPanMap, MsgZoomWheel,
-    MsgInputLogin, MsgSubmitLogin, MsgInputSay, MsgSubmitSay,
+    MsgInputLogin, MsgSubmitLogin, MsgInputPassword, MsgSubmitPassword, MsgInputSay, MsgSubmitSay,
     MsgLab, MsgLabScrub,
     BtnTone, ToneDefault, TonePrimary, ToneDanger, ToneJade, ToneGhost, ToneActive,
     plaqueCard, woodBtn, vitalBar, sealPill
@@ -389,25 +389,49 @@ def viewBattleLab(th: Theme, vp: Rect, m: ClientModel): Element ClientMsg = {
 
 def viewLoginBody(th: Theme, m: ClientModel, zh: Bool): Element ClientMsg = {
     let uTxt = m.cmAuth.auUsername;
+    let pTxt = m.cmAuth.auPassword;
     let passFlag = if (m.cmAuth.auDevReset) "reset" else "";
     let goLbl = if (m.cmAuth.auConnecting) (if (zh) "入世中…" else "Joining…") else (if (zh) "踏入江湖" else "Enter");
     col([wGrow(1.0), gap(10.0)], [
         heading(th, 19.0, if (zh) "重入江湖" else "Return to Jianghu"),
         paragraph(
             fontSans(12.5, 400), 18.0, hexColor("#5c5346"),
-            if (zh) "输入角色名号续接存档，或切换至「创建角色」定制身世与先天根骨。"
-            else "Enter your character name to continue your journey."
+            if (zh) "输入角色名号与密码续接存档，或切换至「创建角色」注册新账号。"
+            else "Enter your character name and password to continue."
+        ),
+        textInput(
+            th, "login", [wGrow(1.0), hFixed(36.0)],
+            if (zh) "点击输入角色名号…" else "Character Name…",
+            uTxt,
+            (v) -> MsgInputLogin(v),
+            Some(MsgSubmitLogin)
         ),
         row([wGrow(1.0), gap(8.0), alignY(AlignMid)], [
             textInput(
-                th, "login", [wGrow(1.0), hFixed(36.0)],
-                if (zh) "点击输入角色名号…" else "Character Name…",
-                uTxt,
-                (v) -> MsgInputLogin(v),
-                Some(MsgSubmitLogin)
+                th, "password", [wGrow(1.0), hFixed(36.0)],
+                if (zh) "输入登录密码（至少4位）…" else "Password (4+ chars)…",
+                pTxt,
+                (v) -> MsgInputPassword(v),
+                Some(MsgSubmitPassword)
             ),
             woodBtn("btn-login-go", [wFixed(96.0)], 36.0, 13.0, TonePrimary, m.cmAuth.auConnecting, goLbl, MsgUi("login_submit", uTxt, passFlag))
         ]),
+        interactive(
+            "chk-remember-me",
+            [padXY(2.0, 4.0)],
+            [],
+            Some(MsgUi("toggle_remember_me", "", "")),
+            row([gap(8.0), alignY(AlignMid)], [
+                box([
+                    fixedSize(16.0, 16.0),
+                    bg(if (m.cmAuth.auRememberMe) hexColor("#2b594b") else hexColor("#fcf9f2")),
+                    border(1.1, hexColor("#8b7f6e")),
+                    rounded(2.0),
+                    centerContent()
+                ], if (m.cmAuth.auRememberMe) textAligned(fontSans(11.0, 700), AlignCenter, hexColor("#f7f1e3"), "✓") else emptyEl()),
+                label(fontSans(12.0, 400), hexColor("#5c5346"), if (zh) "保持登录状态（7日内免密自动登录）" else "Keep me logged in (7 days)")
+            ])
+        ),
         interactive(
             "chk-dev-reset",
             [padXY(2.0, 4.0)],
@@ -482,6 +506,13 @@ def viewCreateBody(th: Theme, m: ClientModel, zh: Bool): Element ClientMsg =
                             ),
                             woodBtn("cstep-next", [wFixed(84.0)], 36.0, 12.5, TonePrimary, false, if (zh) "下一步" else "Next", MsgUi("create_step", "1", ""))
                         ]),
+                        textInput(
+                            th, "password", [wGrow(1.0), hFixed(36.0)],
+                            if (zh) "设置登录密码（至少4位）…" else "Set password (4+ chars)…",
+                            m.cmAuth.auPassword,
+                            (v) -> MsgInputPassword(v),
+                            Some(MsgSubmitPassword)
+                        ),
                         row([wGrow(1.0), gap(6.0), alignY(AlignMid)], [
                             woodBtn("btn-rand-any", [wGrow(1.0)], 30.0, 12.0, ToneJade, false, if (zh) "随机取名" else "Random", MsgUi("random_name", "any", "")),
                             woodBtn("btn-rand-male", [wFixed(64.0)], 30.0, 12.0, ToneDefault, false, if (zh) "男名" else "Male", MsgUi("random_name", "male", "")),
@@ -681,6 +712,8 @@ def viewDesktopHeader(th: Theme, m: ClientModel): Element ClientMsg = {
         growSpacer(),
         woodBtn("hdr-arts", [wFixed(58.0)], 30.0, 12.5, if (m.cmUi.uiDesktopDrawer == "arts") ToneActive else ToneGhost, false, if (zh) "武学" else "Arts", MsgUi("desktop_drawer", "arts", "")),
         woodBtn("hdr-quests", [], 30.0, 12.5, if (m.cmUi.uiDesktopDrawer == "quests") ToneActive else ToneGhost, false, questLbl, MsgUi("desktop_drawer", "quests", "")),
+        woodBtn("hdr-save", [wFixed(52.0)], 30.0, 12.0, ToneJade, false, if (zh) "存档" else "Save", MsgUi("save_now", "", "")),
+        woodBtn("hdr-logout", [wFixed(52.0)], 30.0, 12.0, ToneGhost, false, if (zh) "登出" else "Exit", MsgUi("logout", "", "")),
         woodBtn("hdr-loc", [wFixed(38.0)], 30.0, 11.5, ToneGhost, false, if (zh) "EN" else "中", MsgUi("toggle_locale", "", ""))
     ])
 }
@@ -1021,6 +1054,26 @@ def viewCharDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
             else col([wGrow(1.0), gap(6.0)], [
                 label(fontSans(11.5, 700), hexColor("#6e6354"), if (zh) "当前状态" else "Effects"),
                 viewEffectPills(pEffs)
+            ]),
+            col([
+                wGrow(1.0), pad(10.0), gap(8.0),
+                bg(hexColor("#efe7d4")), border(1.0, hexColor("#c5b9a0")), rounded(3.0)
+            ], [
+                row([wGrow(1.0), alignY(AlignMid)], [
+                    label(fontSans(11.5, 700), hexColor("#6e6354"), if (zh) "账号与存档" else "Account & Save"),
+                    growSpacer(),
+                    label(fontSans(11.0, 500), hexColor("#2b594b"),
+                        if (strLen(m.cmAuth.auSessionToken) > 0) (if (zh) "已保持登录" else "Session Saved")
+                        else (if (zh) "单次登录" else "Session Only"))
+                ]),
+                match m.cmHero.hsSaveNotice {
+                    Some(msg) -> label(fontSans(11.5, 500), hexColor("#2b594b"), msg),
+                    None -> emptyEl(),
+                },
+                row([wGrow(1.0), gap(8.0)], [
+                    woodBtn("chr-save", [wGrow(1.0)], 30.0, 12.0, ToneJade, false, if (zh) "立即存档" else "Save Now", MsgUi("save_now", "", "")),
+                    woodBtn("chr-logout", [wGrow(1.0)], 30.0, 12.0, ToneGhost, false, if (zh) "退出登录" else "Log Out", MsgUi("logout", "", ""))
+                ])
             ])
         ])
     }

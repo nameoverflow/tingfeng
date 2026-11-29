@@ -12,11 +12,14 @@ const PUBLIC_DIR = fs.existsSync(path.join(CLIENT_DIR, "dist/wasm/tingfeng.wasm"
   ? path.join(CLIENT_DIR, "dist")
   : path.join(CLIENT_DIR, "public");
 
-// Parse --port flag (used by Playwright webServer) or $PORT env
+// Parse --port / --host flags (used by Playwright webServer & dev-test.sh) or $PORT / $HOST env
+let hostArg = process.env.HOST || "127.0.0.1";
 let portArg = parseInt(process.env.PORT || "8080", 10);
 for (let i = 2; i < process.argv.length; i++) {
   if (process.argv[i] === "--port" && process.argv[i + 1]) {
     portArg = parseInt(process.argv[i + 1], 10);
+  } else if (process.argv[i] === "--host" && process.argv[i + 1]) {
+    hostArg = process.argv[i + 1];
   }
 }
 const GAME_WS_PORT = parseInt(process.env.GAME_WS_PORT || "9160", 10);
@@ -245,6 +248,6 @@ server.on("upgrade", (req, clientSocket, head) => {
   clientSocket.on("error", () => upstream.destroy());
 });
 
-server.listen(portArg, "127.0.0.1", () => {
-  console.log(`Tingfeng Pure-Geisha Wasm client listening on http://127.0.0.1:${portArg}`);
+server.listen(portArg, hostArg, () => {
+  console.log(`Tingfeng Pure-Geisha Wasm client listening on http://${hostArg}:${portArg}`);
 });

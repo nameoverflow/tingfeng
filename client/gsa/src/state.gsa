@@ -36,8 +36,8 @@ use protocol.{
     ServerMsg, SmMove, SmView, SmMapOverview, SmAttack, SmCombatEvent, SmCombatSettlement,
     SmBattleState, SmActiveSkillFailure, SmDialogue, SmStory, SmStorySequence, SmStoryDelay,
     SmStoryTransition, SmSay, SmUseItem, SmPlayerStats, SmInventory, SmArts, SmQuests,
-    SmReward, SmCreationConfig, SmSystem, SmError, SmIgnored,
-    encodePlayerAction
+    SmReward, SmCreationConfig, SmAuthSession, SmSaveSync, SmSessionReplaced, SmSystem, SmError, SmIgnored,
+    encodePlayerAction, encodeLogout
 }
 use pose.{
     CombatStyle, StyleFist, StyleSword, combatStyleText, parseCombatStyle,
@@ -135,6 +135,7 @@ pub data ScrollZone {
 pub data ClientCmd {
     CmdSendWs(String),
     CmdConnectWs(String, String, Option CreationChoice),
+    CmdCloseWs,
     CmdOpenConfigWs,
     CmdSetCursor(String),
     CmdPlaySfx(String),
@@ -185,6 +186,11 @@ pub data AuthState {
         auConnected: Bool,
         auConnecting: Bool,
         auUsername: String,
+        auPassword: String,
+        auRememberMe: Bool,
+        auSessionToken: String,
+        auAuthMode: String,
+        auSessionReplaced: Bool,
         auLastError: Option String,
         auLoginMode: String,
         auCreateStep: Int,
@@ -219,6 +225,8 @@ pub data HeroSheets {
         hsInventory: List InvItem,
         hsArts: List ArtInfo,
         hsQuests: List QuestItem,
+        hsLastSavedAtMs: Float,
+        hsSaveNotice: Option String,
     },
 }
 
@@ -535,6 +543,11 @@ pub def initClientModel(
         auConnected: !pageEq(page, PageGame),
         auConnecting: false,
         auUsername: "",
+        auPassword: "",
+        auRememberMe: true,
+        auSessionToken: "",
+        auAuthMode: "",
+        auSessionReplaced: false,
         auLastError: None,
         auLoginMode: "login",
         auCreateStep: 0,
@@ -563,6 +576,8 @@ pub def initClientModel(
         hsInventory: Nil,
         hsArts: Nil,
         hsQuests: Nil,
+        hsLastSavedAtMs: 0.0,
+        hsSaveNotice: None,
     },
     cmCam: MkCameraState {
         camX: 0.0, camY: 0.0,
@@ -1069,7 +1084,10 @@ def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
             let au = m0.cmAuth;
             put(markDirty(withAuth(m0, MkAuthState {
                 auConnected: au.auConnected, auConnecting: au.auConnecting,
-                auUsername: au.auUsername, auLastError: au.auLastError,
+                auUsername: au.auUsername, auPassword: au.auPassword,
+                auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
+                auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
+                auLastError: au.auLastError,
                 auLoginMode: au.auLoginMode, auCreateStep: au.auCreateStep,
                 auCreationCfg: Some(cfg),
                 auCreateChoice: MkCreationChoice {
@@ -1139,7 +1157,10 @@ def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
                     }),
                     MkAuthState {
                         auConnected: true, auConnecting: false,
-                        auUsername: au0.auUsername, auLastError: None,
+                        auUsername: au0.auUsername, auPassword: au0.auPassword,
+                        auRememberMe: au0.auRememberMe, auSessionToken: au0.auSessionToken,
+                        auAuthMode: au0.auAuthMode, auSessionReplaced: false,
+                        auLastError: None,
                         auLoginMode: au0.auLoginMode, auCreateStep: au0.auCreateStep,
                         auCreationCfg: au0.auCreationCfg, auCreateChoice: au0.auCreateChoice,
                         auDevReset: au0.auDevReset,
@@ -1408,10 +1429,15 @@ def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
                         hsInventory: hs0.hsInventory,
                         hsArts: hs0.hsArts,
                         hsQuests: hs0.hsQuests,
+                        hsLastSavedAtMs: hs0.hsLastSavedAtMs,
+                        hsSaveNotice: hs0.hsSaveNotice,
                     }),
                     MkAuthState {
                         auConnected: true, auConnecting: false,
-                        auUsername: au0.auUsername, auLastError: au0.auLastError,
+                        auUsername: au0.auUsername, auPassword: au0.auPassword,
+                        auRememberMe: au0.auRememberMe, auSessionToken: au0.auSessionToken,
+                        auAuthMode: au0.auAuthMode, auSessionReplaced: false,
+                        auLastError: au0.auLastError,
                         auLoginMode: au0.auLoginMode, auCreateStep: au0.auCreateStep,
                         auCreationCfg: au0.auCreationCfg, auCreateChoice: au0.auCreateChoice,
                         auDevReset: au0.auDevReset,
@@ -1438,6 +1464,7 @@ def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
             put(markDirty(withHero(m0, MkHeroSheets {
                 hsStats: hs0.hsStats, hsStatsSyncedAtMs: hs0.hsStatsSyncedAtMs, hsBusySyncedAtMs: hs0.hsBusySyncedAtMs,
                 hsMoney: money, hsInventory: items, hsArts: hs0.hsArts, hsQuests: hs0.hsQuests,
+                hsLastSavedAtMs: hs0.hsLastSavedAtMs, hsSaveNotice: hs0.hsSaveNotice,
             })))
         },
         SmArts(arts) -> {
@@ -1445,6 +1472,7 @@ def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
             put(markDirty(withHero(m0, MkHeroSheets {
                 hsStats: hs0.hsStats, hsStatsSyncedAtMs: hs0.hsStatsSyncedAtMs, hsBusySyncedAtMs: hs0.hsBusySyncedAtMs,
                 hsMoney: hs0.hsMoney, hsInventory: hs0.hsInventory, hsArts: arts, hsQuests: hs0.hsQuests,
+                hsLastSavedAtMs: hs0.hsLastSavedAtMs, hsSaveNotice: hs0.hsSaveNotice,
             })))
         },
         SmQuests(qs) -> {
@@ -1452,6 +1480,7 @@ def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
             put(markDirty(withHero(m0, MkHeroSheets {
                 hsStats: hs0.hsStats, hsStatsSyncedAtMs: hs0.hsStatsSyncedAtMs, hsBusySyncedAtMs: hs0.hsBusySyncedAtMs,
                 hsMoney: hs0.hsMoney, hsInventory: hs0.hsInventory, hsArts: hs0.hsArts, hsQuests: qs,
+                hsLastSavedAtMs: hs0.hsLastSavedAtMs, hsSaveNotice: hs0.hsSaveNotice,
             })))
         },
         SmReward(rs) -> {
@@ -1459,19 +1488,87 @@ def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
             let txt = (if (isZh(m0.cmVp.vpLocale)) "获得奖励：" else "Reward: ") + strJoin(parts, "、");
             put(pushLog("reward", txt, m0))
         },
+        SmAuthSession(user, tok, _) -> {
+            let au0 = m0.cmAuth;
+            let nextTok = if (au0.auRememberMe) tok else "";
+            let m1 = markDirty(withAuth(m0, MkAuthState {
+                auConnected: au0.auConnected, auConnecting: au0.auConnecting,
+                auUsername: if (strLen(user) > 0) user else au0.auUsername,
+                auPassword: "",
+                auRememberMe: au0.auRememberMe,
+                auSessionToken: nextTok,
+                auAuthMode: au0.auAuthMode,
+                auSessionReplaced: false,
+                auLastError: None,
+                auLoginMode: au0.auLoginMode, auCreateStep: au0.auCreateStep,
+                auCreationCfg: au0.auCreationCfg, auCreateChoice: au0.auCreateChoice,
+                auDevReset: au0.auDevReset,
+            }));
+            put(m1) *>>
+            (if (au0.auRememberMe && strLen(tok) > 0) {
+                emitCmds([
+                    CmdSaveLocal("tingfeng.sessionUser", if (strLen(user) > 0) user else au0.auUsername),
+                    CmdSaveLocal("tingfeng.sessionToken", tok),
+                ])
+            } else {
+                emitCmds([CmdSaveLocal("tingfeng.sessionToken", "")])
+            })
+        },
+        SmSaveSync(tsMs, msgKeyOpt) -> {
+            let hs0 = m0.cmHero;
+            let zh = isZh(m0.cmVp.vpLocale);
+            let notice = match msgKeyOpt {
+                Some("save_success") -> Some(if (zh) "角色状态已存档。" else "Character state saved."),
+                _ -> hs0.hsSaveNotice,
+            };
+            let m1 = markDirty(withHero(m0, MkHeroSheets {
+                hsStats: hs0.hsStats, hsStatsSyncedAtMs: hs0.hsStatsSyncedAtMs, hsBusySyncedAtMs: hs0.hsBusySyncedAtMs,
+                hsMoney: hs0.hsMoney, hsInventory: hs0.hsInventory, hsArts: hs0.hsArts, hsQuests: hs0.hsQuests,
+                hsLastSavedAtMs: if (tsMs > 0.0) tsMs else hs0.hsLastSavedAtMs,
+                hsSaveNotice: notice,
+            }));
+            match msgKeyOpt {
+                Some("save_success") ->
+                    put(pushLog("system", if (zh) "角色状态已保存至服务器存档。" else "Character state saved.", m1)),
+                _ -> put(m1),
+            }
+        },
+        SmSessionReplaced -> {
+            let zh = isZh(m0.cmVp.vpLocale);
+            let msgTxt = if (zh) "账号已在别处登录，当前连接已断开。" else "Account signed in elsewhere. Disconnected.";
+            let au0 = m0.cmAuth;
+            let m1 = markDirty(withAuth(m0, MkAuthState {
+                auConnected: false, auConnecting: false,
+                auUsername: au0.auUsername, auPassword: "",
+                auRememberMe: au0.auRememberMe, auSessionToken: "",
+                auAuthMode: "login", auSessionReplaced: true,
+                auLastError: Some(msgTxt),
+                auLoginMode: au0.auLoginMode, auCreateStep: au0.auCreateStep,
+                auCreationCfg: au0.auCreationCfg, auCreateChoice: au0.auCreateChoice,
+                auDevReset: au0.auDevReset,
+            }));
+            put(pushLog("error", msgTxt, m1))
+        },
         SmSystem(code, params) ->
             put(pushLog("system", formatSystemMsg(m0.cmVp.vpLocale, code, params), m0)),
         SmError(code, params) -> {
             let txt = formatErrorMsg(m0.cmVp.vpLocale, code, params);
             let au0 = m0.cmAuth;
+            let expired = code == "session_expired";
             let m1 = withAuth(m0, MkAuthState {
                 auConnected: au0.auConnected, auConnecting: false,
-                auUsername: au0.auUsername, auLastError: Some(txt),
+                auUsername: au0.auUsername, auPassword: au0.auPassword,
+                auRememberMe: au0.auRememberMe,
+                auSessionToken: if (expired) "" else au0.auSessionToken,
+                auAuthMode: if (expired) "login" else au0.auAuthMode,
+                auSessionReplaced: au0.auSessionReplaced,
+                auLastError: Some(txt),
                 auLoginMode: au0.auLoginMode, auCreateStep: au0.auCreateStep,
                 auCreationCfg: au0.auCreationCfg, auCreateChoice: au0.auCreateChoice,
                 auDevReset: au0.auDevReset,
             });
-            put(pushLog("error", txt, m1))
+            put(pushLog("error", txt, m1)) *>>
+            (if (expired) emitCmds([CmdSaveLocal("tingfeng.sessionToken", "")]) else pure(()))
         },
         SmIgnored(_) -> pure(()),
     }
@@ -1977,7 +2074,22 @@ pub def handleTextInput(inpId: String, val: String, m: ClientModel): ClientModel
         let au = m.cmAuth;
         withAuth(m, MkAuthState {
             auConnected: au.auConnected, auConnecting: au.auConnecting,
-            auUsername: val, auLastError: au.auLastError,
+            auUsername: val, auPassword: au.auPassword,
+            auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
+            auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
+            auLastError: au.auLastError,
+            auLoginMode: au.auLoginMode, auCreateStep: au.auCreateStep,
+            auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
+            auDevReset: au.auDevReset,
+        })
+    } else if (inpId == "password") {
+        let au = m.cmAuth;
+        withAuth(m, MkAuthState {
+            auConnected: au.auConnected, auConnecting: au.auConnecting,
+            auUsername: au.auUsername, auPassword: val,
+            auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
+            auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
+            auLastError: au.auLastError,
             auLoginMode: au.auLoginMode, auCreateStep: au.auCreateStep,
             auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
             auDevReset: au.auDevReset,
@@ -1993,13 +2105,13 @@ pub def handleTextInput(inpId: String, val: String, m: ClientModel): ClientModel
     } else m
 
 pub def handleTextSubmit(inpId: String, m0: ClientModel): (ClientModel, List ClientCmd) =
-    if (inpId == "login") {
+    if (inpId == "login" || inpId == "password") {
         let m1 = setFocusedInput(m0, None);
         if (m1.cmAuth.auLoginMode == "create") {
             let (m2, cs) = handleUiAction("create_step", "1", "", m1);
             (m2, Cons(CmdBlurInput, cs))
         } else {
-            let passFlag = if (m1.cmAuth.auDevReset) "reset" else "";
+            let passFlag = if (m1.cmAuth.auDevReset) "reset" else "auth";
             let (m2, cs) = handleUiAction("login_submit", m1.cmAuth.auUsername, passFlag, m1);
             (m2, Cons(CmdBlurInput, cs))
         }
@@ -2115,11 +2227,73 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
             let au = m0.cmAuth;
             (markDirty(withAuth(m0, MkAuthState {
                 auConnected: au.auConnected, auConnecting: au.auConnecting,
-                auUsername: au.auUsername, auLastError: au.auLastError,
+                auUsername: au.auUsername, auPassword: au.auPassword,
+                auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
+                auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
+                auLastError: au.auLastError,
                 auLoginMode: au.auLoginMode, auCreateStep: au.auCreateStep,
                 auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
                 auDevReset: !au.auDevReset,
             })), Nil)
+        },
+        "toggle_remember_me" -> {
+            let au = m0.cmAuth;
+            (markDirty(withAuth(m0, MkAuthState {
+                auConnected: au.auConnected, auConnecting: au.auConnecting,
+                auUsername: au.auUsername, auPassword: au.auPassword,
+                auRememberMe: !au.auRememberMe, auSessionToken: au.auSessionToken,
+                auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
+                auLastError: au.auLastError,
+                auLoginMode: au.auLoginMode, auCreateStep: au.auCreateStep,
+                auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
+                auDevReset: au.auDevReset,
+            })), Nil)
+        },
+        "token_login" -> {
+            let u = utf8Trim(a1);
+            let tok = utf8Trim(a2);
+            let au = m0.cmAuth;
+            if (strLen(u) == 0 || strLen(tok) == 0) (m0, Nil)
+            else {
+                let m1 = markDirty(withAuth(m0, MkAuthState {
+                    auConnected: false, auConnecting: true,
+                    auUsername: u, auPassword: "",
+                    auRememberMe: true, auSessionToken: tok,
+                    auAuthMode: "token", auSessionReplaced: false,
+                    auLastError: None,
+                    auLoginMode: "login", auCreateStep: au.auCreateStep,
+                    auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
+                    auDevReset: false,
+                }));
+                (m1, [CmdConnectWs(u, "", None)])
+            }
+        },
+        "save_now" -> {
+            if (m0.cmAuth.auConnected) (m0, [CmdSendWs(encodePlayerAction(ActOther("save")))])
+            else (m0, Nil)
+        },
+        "logout" -> {
+            let au = m0.cmAuth;
+            let u = m0.cmUi;
+            let m1 = markDirty(withUi(
+                withAuth(m0, MkAuthState {
+                    auConnected: false, auConnecting: false,
+                    auUsername: au.auUsername, auPassword: "",
+                    auRememberMe: au.auRememberMe, auSessionToken: "",
+                    auAuthMode: "login", auSessionReplaced: false,
+                    auLastError: None,
+                    auLoginMode: "login", auCreateStep: 0,
+                    auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
+                    auDevReset: false,
+                }),
+                MkUiChrome {
+                    uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
+                    uiDesktopDrawer: "", uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
+                    uiSelectedNpc: None, uiFocusedInput: None, uiSayDraft: "",
+                    uiDirty: true,
+                }
+            ));
+            (m1, [CmdSendWs(encodeLogout()), CmdSaveLocal("tingfeng.sessionToken", ""), CmdCloseWs])
         },
         "scroll_log_bottom" -> {
             let sh = m0.cmScroll;
@@ -2251,7 +2425,10 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
             let cmds = if (a1 == "create" && optIsNone(au.auCreationCfg)) [CmdOpenConfigWs] else Nil;
             (markDirty(withAuth(m0, MkAuthState {
                 auConnected: au.auConnected, auConnecting: au.auConnecting,
-                auUsername: au.auUsername, auLastError: None,
+                auUsername: au.auUsername, auPassword: au.auPassword,
+                auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
+                auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
+                auLastError: None,
                 auLoginMode: a1, auCreateStep: au.auCreateStep,
                 auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
                 auDevReset: au.auDevReset,
@@ -2261,7 +2438,10 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
             let au = m0.cmAuth;
             (markDirty(withAuth(m0, MkAuthState {
                 auConnected: au.auConnected, auConnecting: au.auConnecting,
-                auUsername: a1, auLastError: au.auLastError,
+                auUsername: a1, auPassword: au.auPassword,
+                auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
+                auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
+                auLastError: au.auLastError,
                 auLoginMode: au.auLoginMode, auCreateStep: au.auCreateStep,
                 auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
                 auDevReset: au.auDevReset,
@@ -2286,7 +2466,10 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
             };
             (markDirty(withAuth(m0, MkAuthState {
                 auConnected: au.auConnected, auConnecting: au.auConnecting,
-                auUsername: picked, auLastError: None,
+                auUsername: picked, auPassword: au.auPassword,
+                auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
+                auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
+                auLastError: None,
                 auLoginMode: au.auLoginMode, auCreateStep: au.auCreateStep,
                 auCreationCfg: au.auCreationCfg, auCreateChoice: nextChoice,
                 auDevReset: au.auDevReset,
@@ -2297,7 +2480,10 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
             let au = m0.cmAuth;
             (markDirty(withAuth(m0, MkAuthState {
                 auConnected: au.auConnected, auConnecting: au.auConnecting,
-                auUsername: au.auUsername, auLastError: au.auLastError,
+                auUsername: au.auUsername, auPassword: au.auPassword,
+                auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
+                auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
+                auLastError: au.auLastError,
                 auLoginMode: au.auLoginMode, auCreateStep: stp,
                 auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
                 auDevReset: au.auDevReset,
@@ -2316,7 +2502,10 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
             let nextStep = minInt(5, au.auCreateStep + 1);
             (markDirty(withAuth(m0, MkAuthState {
                 auConnected: au.auConnected, auConnecting: au.auConnecting,
-                auUsername: au.auUsername, auLastError: au.auLastError,
+                auUsername: au.auUsername, auPassword: au.auPassword,
+                auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
+                auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
+                auLastError: au.auLastError,
                 auLoginMode: au.auLoginMode, auCreateStep: nextStep,
                 auCreationCfg: au.auCreationCfg, auCreateChoice: ccNext,
                 auDevReset: au.auDevReset,
@@ -2324,12 +2513,29 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
         },
         "login_submit" -> {
             let u = utf8Trim(a1);
-            let pass = if (a2 == "reset") "__dev_reset" else "";
+            let isReset = a2 == "reset";
+            let isLegacy = a2 == "legacy";
             let au = m0.cmAuth;
+            let pass = if (isReset) "__dev_reset" else if (isLegacy) "" else au.auPassword;
+            let modeStr = if (isReset || isLegacy) "" else "login";
             if (strLen(u) == 0) {
                 (markDirty(withAuth(m0, MkAuthState {
                     auConnected: au.auConnected, auConnecting: au.auConnecting,
-                    auUsername: au.auUsername, auLastError: Some(tr(m0.cmVp.vpLocale, "error.username_required")),
+                    auUsername: au.auUsername, auPassword: au.auPassword,
+                    auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
+                    auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
+                    auLastError: Some(tr(m0.cmVp.vpLocale, "error.username_required")),
+                    auLoginMode: au.auLoginMode, auCreateStep: au.auCreateStep,
+                    auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
+                    auDevReset: au.auDevReset,
+                })), Nil)
+            } else if (!isReset && !isLegacy && strLen(pass) < 4) {
+                (markDirty(withAuth(m0, MkAuthState {
+                    auConnected: au.auConnected, auConnecting: au.auConnecting,
+                    auUsername: u, auPassword: au.auPassword,
+                    auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
+                    auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
+                    auLastError: Some(tr(m0.cmVp.vpLocale, "error.password_too_short")),
                     auLoginMode: au.auLoginMode, auCreateStep: au.auCreateStep,
                     auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
                     auDevReset: au.auDevReset,
@@ -2339,7 +2545,10 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                 let m1 = markDirty(withWorld(
                     withAuth(m0, MkAuthState {
                         auConnected: au.auConnected, auConnecting: true,
-                        auUsername: u, auLastError: None,
+                        auUsername: u, auPassword: au.auPassword,
+                        auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
+                        auAuthMode: modeStr, auSessionReplaced: false,
+                        auLastError: None,
                         auLoginMode: au.auLoginMode, auCreateStep: au.auCreateStep,
                         auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
                         auDevReset: au.auDevReset,
@@ -2358,12 +2567,28 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
         },
         "create_submit" -> {
             let u = utf8Trim(a1);
-            let pass = if (a2 == "reset") "__dev_reset" else "";
+            let isReset = a2 == "reset";
             let au = m0.cmAuth;
+            let pass = if (isReset) "__dev_reset" else au.auPassword;
+            let modeStr = if (isReset) "" else "register";
             if (strLen(u) == 0) {
                 (markDirty(withAuth(m0, MkAuthState {
                     auConnected: au.auConnected, auConnecting: au.auConnecting,
-                    auUsername: au.auUsername, auLastError: Some(tr(m0.cmVp.vpLocale, "error.username_required")),
+                    auUsername: au.auUsername, auPassword: au.auPassword,
+                    auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
+                    auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
+                    auLastError: Some(tr(m0.cmVp.vpLocale, "error.username_required")),
+                    auLoginMode: au.auLoginMode, auCreateStep: 0,
+                    auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
+                    auDevReset: au.auDevReset,
+                })), Nil)
+            } else if (!isReset && strLen(pass) < 4) {
+                (markDirty(withAuth(m0, MkAuthState {
+                    auConnected: au.auConnected, auConnecting: au.auConnecting,
+                    auUsername: u, auPassword: au.auPassword,
+                    auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
+                    auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
+                    auLastError: Some(tr(m0.cmVp.vpLocale, "error.password_too_short")),
                     auLoginMode: au.auLoginMode, auCreateStep: 0,
                     auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
                     auDevReset: au.auDevReset,
@@ -2373,7 +2598,10 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                 let m1 = markDirty(withWorld(
                     withAuth(m0, MkAuthState {
                         auConnected: au.auConnected, auConnecting: true,
-                        auUsername: u, auLastError: None,
+                        auUsername: u, auPassword: au.auPassword,
+                        auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
+                        auAuthMode: modeStr, auSessionReplaced: false,
+                        auLastError: None,
                         auLoginMode: au.auLoginMode, auCreateStep: au.auCreateStep,
                         auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
                         auDevReset: au.auDevReset,
@@ -2624,7 +2852,10 @@ pub def handleLabCommand(
                         withHero(
                             withAuth(m0, MkAuthState {
                                 auConnected: true, auConnecting: au.auConnecting,
-                                auUsername: "行者", auLastError: au.auLastError,
+                                auUsername: "行者", auPassword: au.auPassword,
+                                auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
+                                auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
+                                auLastError: au.auLastError,
                                 auLoginMode: au.auLoginMode, auCreateStep: au.auCreateStep,
                                 auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
                                 auDevReset: au.auDevReset,
@@ -2644,6 +2875,8 @@ pub def handleLabCommand(
                                 hsBusySyncedAtMs: hs.hsBusySyncedAtMs,
                                 hsMoney: hs.hsMoney, hsInventory: hs.hsInventory,
                                 hsArts: hs.hsArts, hsQuests: hs.hsQuests,
+                                hsLastSavedAtMs: hs.hsLastSavedAtMs,
+                                hsSaveNotice: hs.hsSaveNotice,
                             }
                         ),
                         MkWorldView {

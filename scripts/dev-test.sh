@@ -21,15 +21,18 @@ usage() {
   cat <<EOF
 Usage: scripts/dev-test.sh [options]
 
-Starts the Geisha dev server with MUD_DEV_MODE=1 and the client dev server,
+Starts the Geisha dev server with MUD_DEV_MODE=1 (SQLite WAL) and the Crema Wasm client dev server,
 then opens the auto-login test URL.
 
 Options:
-  --no-open       Print the test URL without opening a browser.
-  --no-reset      Auto-login without resetting the test save.
-  --skip-build    Skip building server/build/tingfeng-server before starting.
-  --user NAME     Use a test username other than "tester".
-  -h, --help      Show this help.
+  --no-open           Print the test URL without opening a browser.
+  --no-reset          Auto-login without resetting the test save.
+  --skip-build        Skip building server and client Wasm before starting.
+  --lan               Bind client HTTP/WS proxy to 0.0.0.0 and print LAN URL for phone testing.
+  --user NAME         Use a test username other than "tester".
+  --server-port PORT  Override server WebSocket port (default: 9160).
+  --client-port PORT  Override client HTTP port (default: 8080).
+  -h, --help          Show this help.
 
 Environment:
   SERVER_HOST=127.0.0.1
@@ -41,8 +44,6 @@ Environment:
   OPEN_BROWSER=1
   SKIP_BUILD=0
   SKIP_CLIENT_INSTALL=0
-  GEISHA=/path/to/geisha3
-  GEISHA_RUNTIME=/path/to/libgeisha_runtime.a
 EOF
 }
 
@@ -57,12 +58,31 @@ while [ "$#" -gt 0 ]; do
     --skip-build)
       SKIP_BUILD=1
       ;;
+    --lan)
+      CLIENT_HOST="0.0.0.0"
+      ;;
     --user)
       if [ "$#" -lt 2 ]; then
         echo "Missing value for --user" >&2
         exit 2
       fi
       TEST_USER="$2"
+      shift
+      ;;
+    --server-port)
+      if [ "$#" -lt 2 ]; then
+        echo "Missing value for --server-port" >&2
+        exit 2
+      fi
+      SERVER_PORT="$2"
+      shift
+      ;;
+    --client-port)
+      if [ "$#" -lt 2 ]; then
+        echo "Missing value for --client-port" >&2
+        exit 2
+      fi
+      CLIENT_PORT="$2"
       shift
       ;;
     -h|--help)
@@ -173,25 +193,55 @@ open_test_url() {
   fi
 }
 
+ensure_port_free() {
+  local name="$1"
+  local port="$2"
+  if command -v nc >/dev/null 2>&1 && nc -z 127.0.0.1 "$port" >/dev/null 2>&1; then
+    echo "$name port $port is already in use:" >&2
+    if command -v lsof >/dev/null 2>&1; then
+      lsof -nP -iTCP:"$port" -sTCP:LISTEN >&2 || true
+    fi
+    exit 1
+  fi
+}
+
+detect_lan_ip() {
+  if command -v ipconfig >/dev/null 2>&1; then
+    ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true
+  fi
+}
+
 require_cmd make
 require_cmd npm
 
 cd "$ROOT_DIR"
-
-if [ "$SKIP_BUILD" != "1" ]; then
-  echo "[dev-test] Building Geisha server executable..."
-  make -C "$ROOT_DIR/server" build
-fi
 
 if [ "$SKIP_CLIENT_INSTALL" != "1" ] && [ ! -d "$ROOT_DIR/client/node_modules" ]; then
   echo "[dev-test] Installing client dependencies..."
   npm --prefix "$ROOT_DIR/client" ci
 fi
 
-TEST_URL="http://${CLIENT_HOST}:${CLIENT_PORT}/?test=1&user=${TEST_USER}"
-if [ "$TEST_RESET" = "0" ]; then
-  TEST_URL="${TEST_URL}&reset=0"
+if [ "$SKIP_BUILD" != "1" ]; then
+  echo "[dev-test] Building Geisha server executable..."
+  make -C "$ROOT_DIR/server" build
+  echo "[dev-test] Building Crema Wasm client bundle..."
+  npm --prefix "$ROOT_DIR/client" run build
 fi
+
+ensure_port_free "Server" "$SERVER_PORT"
+ensure_port_free "Client" "$CLIENT_PORT"
+
+CLIENT_CONNECT_HOST="$CLIENT_HOST"
+if [ "$CLIENT_HOST" = "0.0.0.0" ] || [ "$CLIENT_HOST" = "::" ]; then
+  CLIENT_CONNECT_HOST="127.0.0.1"
+fi
+
+TEST_QUERY="?test=1&user=${TEST_USER}"
+if [ "$TEST_RESET" = "0" ]; then
+  TEST_QUERY="${TEST_QUERY}&reset=0"
+fi
+BASE_URL="http://${CLIENT_CONNECT_HOST}:${CLIENT_PORT}/"
+TEST_URL="${BASE_URL}${TEST_QUERY}"
 
 trap cleanup EXIT INT TERM
 
@@ -201,11 +251,19 @@ SERVER_PID=$!
 wait_for_tcp "Server" "$SERVER_HOST" "$SERVER_PORT" "$SERVER_PID"
 
 echo "[dev-test] Starting client on http://${CLIENT_HOST}:${CLIENT_PORT}..."
-GAME_WS_PORT="$SERVER_PORT" PORT="$CLIENT_PORT" npm --prefix "$ROOT_DIR/client" run dev -- --port "$CLIENT_PORT" &
+HOST="$CLIENT_HOST" GAME_WS_PORT="$SERVER_PORT" PORT="$CLIENT_PORT" npm --prefix "$ROOT_DIR/client" run dev -- --host "$CLIENT_HOST" --port "$CLIENT_PORT" &
 CLIENT_PID=$!
-wait_for_http "Client" "http://${CLIENT_HOST}:${CLIENT_PORT}/" "$CLIENT_PID"
+wait_for_http "Client" "$BASE_URL" "$CLIENT_PID"
 
-echo "[dev-test] Ready: ${TEST_URL}"
+echo "[dev-test] Ready (auto-login): ${TEST_URL}"
+echo "[dev-test] Auth login UI:     ${BASE_URL}"
+if [ "$CLIENT_HOST" = "0.0.0.0" ]; then
+  LAN_IP="$(detect_lan_ip)"
+  if [ -n "$LAN_IP" ]; then
+    echo "[dev-test] LAN phone URL:     http://${LAN_IP}:${CLIENT_PORT}/${TEST_QUERY}"
+    echo "[dev-test] LAN auth UI:       http://${LAN_IP}:${CLIENT_PORT}/"
+  fi
+fi
 open_test_url "$TEST_URL"
 echo "[dev-test] Press Ctrl-C to stop server and client."
 

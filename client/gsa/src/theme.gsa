@@ -17,6 +17,8 @@ pub data ClientMsg {
     MsgZoomWheel(Float),
     MsgInputLogin(String),
     MsgSubmitLogin,
+    MsgInputPassword(String),
+    MsgSubmitPassword,
     MsgInputSay(String),
     MsgSubmitSay,
     MsgLab(String, String, String, String, Float),

@@ -331,7 +331,12 @@ function createTingfengNet({ writeStr, invokeWasm, getExports }) {
     }
   }
 
-  return { connectNet, sendNet };
+  function closeNet() {
+    netGen++;
+    teardownTransport(false);
+  }
+
+  return { connectNet, sendNet, closeNet };
 }
 
 // ============================================================================
@@ -458,10 +463,16 @@ async function boot() {
       return {
         tf_host_play_sfx: (sfxPtr) => playTingfengSfx(readStr(sfxPtr)),
         tf_host_save_local: (kPtr, vPtr) => {
-          try { localStorage.setItem(readStr(kPtr), readStr(vPtr)); } catch (_) {}
+          try {
+            const k = readStr(kPtr);
+            const v = readStr(vPtr);
+            if (v === "") localStorage.removeItem(k);
+            else localStorage.setItem(k, v);
+          } catch (_) {}
         },
         tf_host_send_net: (payloadPtr) => net.sendNet(readStr(payloadPtr)),
         tf_host_connect_net: (mPtr, uPtr, tPtr) => net.connectNet(readStr(mPtr), readStr(uPtr), readStr(tPtr)),
+        tf_host_close_net: () => net.closeNet(),
       };
     },
     beforeInit: ({ exports, writeStr, invokeWasm }) => {
@@ -500,16 +511,24 @@ async function boot() {
 
   if (pageKind === "game") {
     let savedName = "";
-    try { savedName = localStorage.getItem("tingfeng.lastUsername") || ""; } catch (_) {}
+    let savedTokenUser = "";
+    let savedToken = "";
+    try {
+      savedName = localStorage.getItem("tingfeng.lastUsername") || "";
+      savedTokenUser = localStorage.getItem("tingfeng.sessionUser") || "";
+      savedToken = localStorage.getItem("tingfeng.sessionToken") || "";
+    } catch (_) {}
     const params = new URLSearchParams(location.search);
     const isTest = params.get("test") === "1";
     const urlUser = params.get("user");
-    const initName = urlUser || savedName;
+    const initName = urlUser || savedTokenUser || savedName;
     if (initName) callUi("set_username", initName, "");
     if (isTest || urlUser) {
       const targetUser = urlUser || "tester";
       const wantReset = isTest ? params.get("reset") !== "0" : params.get("reset") === "1";
-      callUi("login_submit", targetUser, wantReset ? "reset" : "");
+      callUi("login_submit", targetUser, wantReset ? "reset" : "legacy");
+    } else if (savedTokenUser && savedToken) {
+      callUi("token_login", savedTokenUser, savedToken);
     } else {
       callUi("request_creation_cfg", "", "");
     }

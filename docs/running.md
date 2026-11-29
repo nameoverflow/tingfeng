@@ -2,48 +2,49 @@
 
 ## 环境
 
-- Haskell: GHC 9.10.3
-- Stack resolver: `lts-24.19`
-- `stack.yaml` 当前启用 `allow-newer: true`，用于兼容 GHC 9.10.3 下的依赖版本。
+- 服务端与客户端均基于 Geisha 工具链（`geisha` + `sqlite` / `net` / `crema`）及 Node.js（客户端静态与 `/api/bridge` 开发代理）。
+- macOS 构建服务端需 `MACOSX_DEPLOYMENT_TARGET=14.0`（`server/Makefile` 已默认设置）。
 - Server 默认监听 `127.0.0.1:9160`。
 
 ## 常用命令
 
-一条命令启动本地测试环境：
+一条命令编起并启动完整前后端本地测试环境：
 
 ```bash
 make dev-test
 ```
 
-它会在需要时先执行 server build / client dependency install，然后启动：
+默认会按需构建 `server/build/tingfeng-server` 与 `client/dist/wasm/tingfeng.wasm`，随后启动：
 
-- `MUD_DEV_MODE=1 stack exec tingfeng-exe`
-- Vite/Svelte client dev server on `http://127.0.0.1:8080`
-- 测试入口 `http://127.0.0.1:8080/?test=1&user=tester`
+- `MUD_DEV_MODE=1 ./server/build/tingfeng-server --host 127.0.0.1 --port 9160`（SQLite WAL 落盘于 `saves/tingfeng.sqlite`）
+- 客户端开发服务 `http://127.0.0.1:8080`
+- 自动测试入口 `http://127.0.0.1:8080/?test=1&user=tester`（登录/注册 UI 入口为 `http://127.0.0.1:8080/`）
+
+保留存档继续玩或局域网手机直连：
+
+```bash
+make dev-keep   # 等价于 TEST_RESET=0 ./scripts/dev-test.sh
+make dev-lan    # 绑定 0.0.0.0:8080 并打印本机局域网 IP 链接，方便同 Wi-Fi 手机浏览器打开
+```
 
 停止时按 `Ctrl-C`，脚本会同时清理 server 和 client 两个子进程。
 
-可用参数：
+可用参数与脚本选项：
 
 ```bash
 TEST_USER=story1 make dev-test
 TEST_RESET=0 make dev-test
 OPEN_BROWSER=0 make dev-test
 SKIP_BUILD=1 make dev-test
+scripts/dev-test.sh --user story1 --no-reset --no-open --lan --client-port 8081 --server-port 9161
 ```
 
-也可以直接调用脚本：
+手动构建与全量测试：
 
 ```bash
-scripts/dev-test.sh --user story1 --no-reset --no-open
-```
-
-手动命令：
-
-```bash
-stack build
-stack test
-stack exec tingfeng-exe
+make build
+make test
+make -C server run
 ```
 
 启动 server：
