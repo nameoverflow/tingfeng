@@ -368,6 +368,18 @@ function callUi(kind, a1 = "", a2 = "") {
   invokeWasm(() => exports.tf_ui_action(writeStr(kind), writeStr(a1), writeStr(a2)));
 }
 
+function observePortraitLoads() {
+  if (!globalThis.PerformanceObserver?.supportedEntryTypes?.includes("resource")) return;
+  const portraitPrefix = new URL("/portraits/", location.href).href;
+  const observer = new PerformanceObserver((list) => {
+    if (list.getEntries().some((entry) => entry.initiatorType === "img" && entry.name.startsWith(portraitPrefix))) {
+      // Crema's idle canvas keeps the placeholder until the next dispatch.
+      requestAnimationFrame(() => callUi("portrait_loaded"));
+    }
+  });
+  observer.observe({ type: "resource", buffered: true });
+}
+
 function callLab(cmd, a1 = "", a2 = "", a3 = "", numArg = 0) {
   if (!cremaApp) return;
   const { exports, writeStr, invokeWasm } = cremaApp;
@@ -494,6 +506,7 @@ async function boot() {
     },
   });
 
+  if (pageKind === "game") observePortraitLoads();
   wasmReady = true;
   pullLabState();
   if (resolveWasmReady) resolveWasmReady();

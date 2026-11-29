@@ -2382,6 +2382,7 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
             })), Nil)
         },
         "request_creation_cfg" -> (m0, [CmdOpenConfigWs]),
+        "portrait_loaded" -> (m0, Nil),
         "set_locale" -> {
             let vp = m0.cmVp;
             (markDirty(withVp(m0, MkViewportState {
@@ -3143,15 +3144,15 @@ pub def portraitScoreFile(gender: String, app: Int, playerName: String): String 
     let evenScore = clampInt(0, 10, floorDiv(app + 1, 2) * 2);
     let twoDigit = if (evenScore < 10) "0" + intToStr(evenScore) else intToStr(evenScore);
     let trimmed = utf8Trim(playerName);
-    let variant = 1 + utf8FoldCodepoints(trimmed, 0, (acc, cp) -> floorMod(acc * 31 + cp, 4));
+    let variantCount = if (evenScore >= 8) 3 else 1;
+    let variant = 1 + utf8FoldCodepoints(trimmed, 0, (acc, cp) -> floorMod(acc * 31 + cp, variantCount));
     let variantText = "-0" + intToStr(variant);
-    let version = if (evenScore >= 8) "v9" else "v8";
     let portraitGender = match gender {
         "female" -> "female",
         "male" -> "male",
         _ -> if (evenScore <= 2) "male" else "female",
     };
-    "beauty-" + version + "-" + portraitGender + "-" + twoDigit + variantText
+    "beauty-v10-" + portraitGender + "-" + twoDigit + variantText
 }
 
 def encodeCombatantVal(mCb: Option CombatantInfo): Value = match mCb {

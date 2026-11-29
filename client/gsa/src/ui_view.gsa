@@ -60,7 +60,7 @@ def optStrEqLocal(a: Option String, b: Option String): Bool = match (a, b) {
 }
 
 def portraitUrl(gender: String, score: Int, name: String): String =
-    "/portraits/" + portraitScoreFile(gender, score, name) + ".png"
+    "/portraits/" + portraitScoreFile(gender, score, name) + ".webp"
 
 def busyTargetDisplayName(m: ClientModel, bi: BusyInfo): String =
     if (bi.biAction == "meditate" || strLen(bi.biTarget) == 0) ""

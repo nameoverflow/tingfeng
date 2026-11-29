@@ -37,7 +37,7 @@ npm run dev
 ```bash
 npm run check               # 校验全部武学动作数据 + Geisha wasm32 类型检查与 IR 校验
 npm run build               # 编译 tingfeng.wasm（~365 KB）并打包至 dist/
-npm run test:portraits      # 运行原生 Geisha 肖像哈希/边界与 48 张立绘资产测试
+npm run test:portraits      # 运行原生 Geisha 肖像哈希/边界与 20 张立绘资产测试
 npm run test:battle         # 运行原生 Geisha 战斗解算/2-Bone IK/伤害拆分单元测试
 npm run test:battle:browser # 运行 Playwright 端到端浏览器测试套件
 ```

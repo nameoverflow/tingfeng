@@ -206,7 +206,7 @@ const server = http.createServer(async (req, res) => {
         ? path.join(PUBLIC_DIR, "portraits", pName)
         : path.join(CLIENT_DIR, "src/assets/portraits", pName);
       if (fs.existsSync(pFile)) {
-        res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "max-age=3600" });
+        res.writeHead(200, { "Content-Type": MIME[path.extname(pFile)] || "application/octet-stream", "Cache-Control": "max-age=3600" });
         return res.end(fs.readFileSync(pFile));
       }
     }
