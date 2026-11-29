@@ -12,7 +12,7 @@ Originals use `beauty-<gender>-<score>-<variant>-source.png`. Game images use `b
 
 | Score | Female variants in file order | Male variants in file order |
 | --- | --- | --- |
-| 8 | 回眸, 灵动（齐肩散发）, 沉静（低束直发） | 回眸, 爽朗, 温润 |
+| 8 | 回眸, 灵动（齐刘海长直发）, 沉静（低束直发） | 回眸, 爽朗, 温润 |
 | 10 | 清冷, 明艳, 温柔 | 清冷, 风流, 沉静 |
 
 The v4 reference originals remain locked in:
