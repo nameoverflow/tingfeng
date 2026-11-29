@@ -45,7 +45,27 @@ def zhEntries(): List (String, String) = [
     ("connection.connecting", "正在连接 {user}..."),
     ("connection.ready", "已连入江湖。"),
     ("connection.closed", "已断开连接。"),
+    ("connection.lost", "与游戏服务端断开连接，请重新连接。"),
+    ("connection.failed", "无法连接游戏服务端，请稍后重试。"),
+    ("connection.config_failed", "无法读取身世配置，请确认服务端已启动后重试。"),
     ("error.username_required", "请输入用户名。"),
+    ("error.user_exists", "该角色当前已在线。"),
+    ("error.not_logged_in", "尚未登录，请先进入江湖。"),
+    ("error.character_creation_config_load_failed", "身世配置读取失败：{error}"),
+    ("error.player_not_found", "未找到角色：{playerId}"),
+    ("error.battle_not_found", "当前未处于有效战斗中。"),
+    ("error.world_exception", "江湖场景异常：{detail}"),
+    ("error.combat_exception", "战斗结算异常：{detail}"),
+    ("error.other", "{detail}"),
+    ("error.martial_art_not_found", "未找到武学：{artId}"),
+    ("error.martial_art_not_found_learning", "未找到可学习的武学：{artId}"),
+    ("error.martial_art_not_found_training", "未找到可修炼的武学：{artId}"),
+    ("error.martial_art_not_found_research", "未找到可自研的武学：{artId}"),
+    ("error.learning_level_exceeds_max", "{art}最高只能修至 {max} 级。"),
+    ("error.quest_reward_not_found", "未找到任务奖励配置：{questId}"),
+    ("error.enable_art_type_mismatch", "{art}属于{actual}，不能启用到{expected}槽位。"),
+    ("error.meditate_amount_must_be_positive", "打坐消耗的内力必须大于 0。"),
+    ("error.training_times_must_be_positive", "修炼次数必须大于 0。"),
     ("error.dev_mode_required", "测试重置需要用 MUD_DEV_MODE=1 启动 server。"),
     ("error.unable_to_move", "不能从{room}往{direction}走。"),
     ("error.unable_to_interact", "现在不能对{target}执行「{action}」。"),
@@ -181,9 +201,36 @@ def enEntries(): List (String, String) = [
     ("connection.connecting", "Connecting {user}..."),
     ("connection.ready", "Connected to Jianghu."),
     ("connection.closed", "Disconnected."),
+    ("connection.lost", "Disconnected from game server. Please reconnect."),
+    ("connection.failed", "Unable to reach the game server. Please retry."),
+    ("connection.config_failed", "Failed to load creation config. Ensure the server is running and retry."),
     ("error.username_required", "Enter a username."),
+    ("error.user_exists", "This character is already online."),
+    ("error.not_logged_in", "Not logged in."),
+    ("error.character_creation_config_load_failed", "Failed to load creation config: {error}"),
+    ("error.player_not_found", "Player not found: {playerId}"),
+    ("error.battle_not_found", "Battle is no longer active."),
+    ("error.world_exception", "World error: {detail}"),
+    ("error.combat_exception", "Combat error: {detail}"),
+    ("error.other", "{detail}"),
+    ("error.martial_art_not_found", "Martial art not found: {artId}"),
+    ("error.martial_art_not_found_learning", "Martial art not found for learning: {artId}"),
+    ("error.martial_art_not_found_training", "Martial art not found for training: {artId}"),
+    ("error.martial_art_not_found_research", "Martial art not found for research: {artId}"),
+    ("error.learning_level_exceeds_max", "{art} can only be learned up to level {max}."),
+    ("error.quest_reward_not_found", "Quest reward not found: {questId}"),
+    ("error.enable_art_type_mismatch", "{art} is {actual} and cannot fill the {expected} slot."),
+    ("error.meditate_amount_must_be_positive", "Meditation Qi amount must be positive."),
+    ("error.training_times_must_be_positive", "Training repeat count must be positive."),
     ("error.dev_mode_required", "Test reset requires MUD_DEV_MODE=1 on the server."),
     ("error.unable_to_move", "Cannot move {direction} from {room}."),
+    ("error.unable_to_interact", "Cannot {action} {target} right now."),
+    ("error.item_cannot_be_used", "Cannot use {item} right now."),
+    ("error.item_not_in_inventory", "Item not in bag: {itemId}"),
+    ("error.art_not_learned", "You have not learned {art} yet."),
+    ("error.art_already_max", "{art} is already at max level."),
+    ("error.foundation_art_cannot_train", "{art} cannot be trained directly."),
+    ("error.cannot_learn_art", "Cannot learn {art}; requires: {requirements}."),
     ("error.not_enough_jing", "Not enough spirit: need {required}, current {current}."),
     ("error.teacher_refuses", "{teacher}: {reason}"),
     ("error.teacher_cannot_teach_art", "{teacher} does not teach this art."),
@@ -198,6 +245,12 @@ def enEntries(): List (String, String) = [
     ("error.book_exhausted", "{item} has nothing more to teach you."),
     ("error.book_too_advanced", "{item} is too deep; reach level {level} first."),
     ("error.max_qi_at_cap", "Max Qi capped at {cap}."),
+    ("error.foundation_art_cannot_research", "{art} cannot be researched."),
+    ("error.foundation_art_cannot_enable", "Foundation arts cannot be enabled."),
+    ("error.item_cannot_be_studied", "{item} cannot be studied."),
+    ("error.item_cannot_be_equipped", "{item} cannot be equipped."),
+    ("error.slot_not_equipped", "No item equipped in that slot."),
+    ("error.merchant_not_carrying_item", "Merchant does not carry that item."),
     ("error.not_enough_money", "Not enough money: need {required}, current {current}."),
     ("error.unknown", "Error: {code}"),
     ("system.art_enabled", "Enabled art changed."),
@@ -378,15 +431,59 @@ pub def formatSystemMsg(loc: Locale, code: String, params: OrdMap String String)
     }
 }
 
+def localizeDirectionParam(loc: Locale, raw: String): String =
+    if (isZh(loc)) {
+        match raw {
+            "North" -> "北",
+            "South" -> "南",
+            "East" -> "东",
+            "West" -> "西",
+            "NorthEast" -> "东北",
+            "NorthWest" -> "西北",
+            "SouthEast" -> "东南",
+            "SouthWest" -> "西南",
+            _ -> raw,
+        }
+    } else {
+        match raw {
+            "North" -> "north",
+            "South" -> "south",
+            "East" -> "east",
+            "West" -> "west",
+            "NorthEast" -> "northeast",
+            "NorthWest" -> "northwest",
+            "SouthEast" -> "southeast",
+            "SouthWest" -> "southwest",
+            _ -> raw,
+        }
+    }
+
+def localizeActionParam(loc: Locale, raw: String): String = match raw {
+    "attack" -> tr(loc, "action.attack"),
+    "talk" -> tr(loc, "action.talk"),
+    "spar" -> tr(loc, "action.spar"),
+    _ -> raw,
+}
+
 pub def formatErrorMsg(loc: Locale, code: String, params: OrdMap String String): String = {
     let key = "error." + code;
     let base = tr(loc, key);
     if (base == key) {
         match mapLookup(params, "message") {
             Some(m) if (strLen(m) > 0) -> m,
-            _ -> trParams(loc, "error.unknown", [("code", code)]),
+            _ -> match mapLookup(params, "detail") {
+                Some(d) if (strLen(d) > 0) -> d,
+                _ -> trParams(loc, "error.unknown", [("code", code)]),
+            },
         }
     } else {
-        trParams(loc, key, mapToAscList(params))
+        let kvs = std.list.listMap(mapToAscList(params), (p) -> match p {
+            (k, v) ->
+                if (k == "direction") (k, localizeDirectionParam(loc, v))
+                else if (k == "action") (k, localizeActionParam(loc, v))
+                else if (k == "expected" || k == "actual") (k, formatArtType(loc, v))
+                else (k, v),
+        });
+        trParams(loc, key, kvs)
     }
 }

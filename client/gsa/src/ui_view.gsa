@@ -204,9 +204,8 @@ def viewCombatantCard(
         bgGrad(if (hitFlash) hexColor("#faece8") else hexColor("#faf6ee"), hexColor("#f2ebdc")),
         border(if (hitFlash) 1.4 else 0.85, if (hitFlash) rgba(158, 42, 34, 190) else rgba(130, 118, 98, 76))
     ], [
-        row([wGrow(1.0), alignY(AlignMid)], [
-            label(fontSerif(14.0, 700), hexColor("#1c1915"), name),
-            growSpacer(),
+        row([wGrow(1.0), gap(6.0), alignY(AlignMid)], [
+            box([wGrow(1.0)], label(fontSerif(14.0, 700), hexColor("#1c1915"), name)),
             label(fontSans(10.5, 600), hexColor("#6b6255"), vitalsTxt)
         ]),
         vitalBar([], 8.0, hpRatio, hpTrail, hexColor("#8e241c"), hexColor("#bc3f32"), hexColor("#d99b82"), ""),
@@ -278,15 +277,14 @@ def viewBattleSkills(m: ClientModel, isMob: Bool): Element ClientMsg = {
                         "skill:" + sk.asId,
                         [fixedSize(btnW, 48.0), padXY(6.0, 5.0), bg(withAlpha(bgCol, al)), border(if (ev.seReady || ev.seQueued) 1.0 else 0.75, bdCol), rounded(3.0)],
                         [bg(hexColor("#fbf8f1")), border(1.1, hexColor("#a87d38"))],
-                        if (ev.seReady) Some(MsgUi("perform", sk.asId, "")) else None,
+                        if (ev.seReady && !ev.seQueued) Some(MsgUi("perform", sk.asId, "")) else None,
                         col([fillSpace(), gap(2.0), alignX(AlignMid)], [
                             row([wGrow(1.0), alignY(AlignMid)], [
                                 if (strLen(keyTag) > 0)
-                                    label(fontSans(9.5, 700), if (ev.seQueued) hexColor("#9e2a22") else hexColor("#8b7f6e"), keyTag)
+                                    box([wFixed(14.0)], label(fontSans(9.5, 700), if (ev.seQueued) hexColor("#9e2a22") else hexColor("#8b7f6e"), keyTag))
                                 else emptyEl(),
-                                growSpacer(),
-                                textAligned(fontSerif(12.5, 700), AlignCenter, withAlpha(hexColor("#1c1915"), al), sk.asName),
-                                growSpacer()
+                                box([wGrow(1.0)], textAligned(fontSerif(12.5, 700), AlignCenter, withAlpha(hexColor("#1c1915"), al), sk.asName)),
+                                if (strLen(keyTag) > 0) box([wFixed(14.0)], emptyEl()) else emptyEl()
                             ]),
                             if (cdPct > 0.01)
                                 vitalBar([], 3.0, cdPct, 0.0, rgba(168, 125, 56, 120), rgba(168, 125, 56, 120), 0, "")
@@ -301,7 +299,8 @@ def viewBattleSkills(m: ClientModel, isMob: Bool): Element ClientMsg = {
                 Nil -> (),
             }
         };
-        wrapRow([wGrow(1.0), maxW(760.0), gap(8.0), alignX(AlignMid)], 6.0, std.list.listRev(cellGet(cardsRev)))
+        let availRowW = if (isMob) maxFloat(btnW, m.cmVp.vpWidth - 20.0) else minFloat(760.0, m.cmVp.vpWidth - 32.0);
+        wrapRow([wFixed(availRowW), alignX(AlignMid), gap(8.0)], 6.0, std.list.listRev(cellGet(cardsRev)))
     }
 }
 
@@ -336,7 +335,7 @@ def viewBattleLabDock(th: Theme, m: ClientModel, isMob: Bool): Element ClientMsg
         ),
         woodBtn("lab-next", [wFixed(28.0)], 28.0, 14.0, ToneDefault, false, "›", MsgUi("lab_cycle_action", "next", ""))
     ]);
-    let row2 = row([wGrow(1.0), gap(6.0), alignY(AlignMid)], [
+    let row2 = wrapRow([wGrow(1.0), gap(6.0)], 6.0, [
         woodBtn("lab-p-wpn", [wFixed(92.0)], 28.0, 11.0, ToneDefault, false, pWpnLbl, MsgUi("lab_cycle_p_weapon", "", "")),
         woodBtn("lab-e-wpn", [wFixed(92.0)], 28.0, 11.0, ToneDefault, false, eWpnLbl, MsgUi("lab_cycle_e_weapon", "", "")),
         woodBtn("lab-out", [wFixed(52.0)], 28.0, 11.5, ToneDefault, false, outLbl, MsgUi("lab_cycle_outcome", "", "")),
@@ -360,7 +359,7 @@ def viewBattleLabDock(th: Theme, m: ClientModel, isMob: Bool): Element ClientMsg
     );
 
     card(th, [wGrow(1.0), maxW(900.0), pad(10.0), gap(8.0)], [
-        if (isMob) col([wGrow(1.0), gap(6.0)], [row1, row2])
+        if (isMob || m.cmVp.vpWidth < 920.0) col([wGrow(1.0), gap(6.0)], [row1, row2])
         else row([wGrow(1.0), gap(8.0), alignY(AlignMid)], [row1, row2]),
         row([wGrow(1.0), gap(10.0), alignY(AlignMid)], [
             label(fontSans(11.5, 600), hexColor("#5c5346"), tLbl),
@@ -436,6 +435,10 @@ def viewCreateBody(th: Theme, m: ClientModel, zh: Bool): Element ClientMsg =
     match m.cmAuth.auCreationCfg {
         None -> col([wGrow(1.0), gap(12.0)], [
             label(fontSans(13.0, 400), hexColor("#5c5346"), if (zh) "正在向服务端读取身世配置…" else "Loading creation config…"),
+            match m.cmAuth.auLastError {
+                Some(errTxt) -> paragraph(fontSans(12.0, 600), 17.0, hexColor("#a32c22"), errTxt),
+                None -> emptyEl(),
+            },
             woodBtn("btn-retry-cfg", [wFixed(96.0)], 32.0, 12.5, ToneDefault, false, if (zh) "重试读取" else "Retry", MsgUi("request_creation_cfg", "", ""))
         ]),
         Some(cfg) -> {
@@ -556,6 +559,26 @@ def viewCreateBody(th: Theme, m: ClientModel, zh: Bool): Element ClientMsg =
                                     "内力 " + intToStr(tot.cbMaxQiBonus) + " · 容貌 " + intToStr(clampInt(0, 10, tot.cbAppearance)))
                             ])
                         ]),
+                        interactive(
+                            "chk-create-dev-reset",
+                            [padXY(2.0, 4.0)],
+                            [],
+                            Some(MsgUi("toggle_dev_reset", "", "")),
+                            row([gap(8.0), alignY(AlignMid)], [
+                                box([
+                                    fixedSize(16.0, 16.0),
+                                    bg(if (m.cmAuth.auDevReset) hexColor("#2b594b") else hexColor("#fcf9f2")),
+                                    border(1.1, hexColor("#8b7f6e")),
+                                    rounded(2.0),
+                                    centerContent()
+                                ], if (m.cmAuth.auDevReset) textAligned(fontSans(11.0, 700), AlignCenter, hexColor("#f7f1e3"), "✓") else emptyEl()),
+                                label(fontSans(12.0, 400), hexColor("#5c5346"), if (zh) "测试重开存档（需 MUD_DEV_MODE=1）" else "Dev reset save")
+                            ])
+                        ),
+                        match m.cmAuth.auLastError {
+                            Some(errTxt) -> paragraph(fontSans(12.0, 600), 17.0, hexColor("#a32c22"), errTxt),
+                            None -> emptyEl(),
+                        },
                         woodBtn("btn-create-submit", [wGrow(1.0)], 38.0, 13.5, TonePrimary, m.cmAuth.auConnecting, if (zh) "确认踏入江湖" else "Create & Enter", MsgUi("create_submit", uTxt, passFlag))
                     ])
                 };
@@ -631,7 +654,7 @@ def viewDesktopHeader(th: Theme, m: ClientModel): Element ClientMsg = {
                 vitalBar([], 4.0, clamp01(hpPct), 0.0, hexColor("#8e241c"), hexColor("#bc3f32"), 0, ""),
                 vitalBar([], 3.5, clamp01(qiPct), 0.0, hexColor("#224a3f"), hexColor("#3c7564"), 0, "")
             ]),
-            label(fontSans(11.0, 600), hexColor("#6b6255"), intToStr(presHp) + "/" + intToStr(presQi))
+            label(fontSans(11.0, 600), hexColor("#6b6255"), (if (zh) "气 " else "HP ") + intToStr(presHp) + (if (zh) " · 内 " else " · Qi ") + intToStr(presQi))
         ])
     );
 
@@ -689,7 +712,7 @@ def viewMobileHeader(th: Theme, m: ClientModel): Element ClientMsg = {
     ], [
         row([wGrow(1.0), gap(6.0), alignY(AlignMid)], [
             box([wGrow(1.0)], label(fontSerif(15.5, 700), hexColor("#1c1915"), titleTxt)),
-            woodBtn("mhdr-char", [], 26.0, 11.0, ToneGhost, false, intToStr(presHp) + "/" + intToStr(presQi), MsgUi("mobile_tab", "character", "")),
+            woodBtn("mhdr-char", [], 26.0, 11.0, ToneGhost, false, (if (zh) "气 " else "HP ") + intToStr(presHp) + (if (zh) " · 内 " else " · Qi ") + intToStr(presQi), MsgUi("mobile_tab", "character", "")),
             woodBtn("mhdr-loc", [wFixed(34.0)], 26.0, 11.0, ToneGhost, false, if (zh) "EN" else "中", MsgUi("toggle_locale", "", ""))
         ]),
         row([wGrow(1.0), gap(6.0)], [
@@ -1029,8 +1052,7 @@ def viewArtsDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
                     rounded(3.0)
                 ], [
                     row([wGrow(1.0), alignY(AlignMid)], [
-                        label(fontSans(13.5, 700), hexColor("#1e1a16"), a.aiName),
-                        growSpacer(),
+                        box([wGrow(1.0)], label(fontSans(13.5, 700), hexColor("#1e1a16"), a.aiName)),
                         label(fontSans(11.0, 600), hexColor("#6e6354"), formatArtType(loc, a.aiType))
                     ]),
                     label(fontSans(11.5, 400), hexColor("#5c5346"),
@@ -1070,8 +1092,7 @@ def viewQuestsDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg =
                 rounded(3.0)
             ], [
                 row([wGrow(1.0), alignY(AlignMid)], [
-                    label(fontSans(13.0, 700), hexColor("#1e1a16"), q.qiName),
-                    growSpacer(),
+                    box([wGrow(1.0)], label(fontSans(13.0, 700), hexColor("#1e1a16"), q.qiName)),
                     label(fontSans(11.0, 700), if (q.qiCompleted) hexColor("#2b594b") else hexColor("#946623"),
                         if (q.qiCompleted) (if (zh) "已完成" else "Done") else (if (zh) "进行中" else "Active"))
                 ]),
@@ -1138,14 +1159,16 @@ def viewNpcModal(th: Theme, vp: Rect, m: ClientModel): Element ClientMsg = {
             let idle = !m.cmWorld.wvStoryActive && optIsNone(m.cmHero.hsStats.psBusy);
             let canTalk = listContainsStr(npc.rcActions, "talk") || listContainsStr(npc.rcActions, "dialogue") || listIsEmpty(npc.rcActions);
             let canAtk = listContainsStr(npc.rcActions, "attack");
+            let canSpar = listContainsStr(npc.rcActions, "sparring");
 
             let innerContent = col([wGrow(1.0), gap(10.0)], [
                 if (strLen(npc.rcDesc) > 0)
                     paragraph(fontSans(12.5, 400), 18.0, hexColor("#4a4136"), npc.rcDesc)
                 else emptyEl(),
-                row([gap(8.0)], [
+                wrapRow([wGrow(1.0), gap(8.0)], 6.0, [
                     if (canTalk) woodBtn("npc-talk", [wFixed(88.0)], 30.0, 12.5, TonePrimary, m.cmWorld.wvStoryActive, if (zh) "交谈" else "Talk", MsgUi("talk", npc.rcId, "")) else emptyEl(),
-                    if (canAtk) woodBtn("npc-atk", [wFixed(96.0)], 30.0, 12.5, ToneDanger, m.cmWorld.wvStoryActive, if (zh) "动手攻击" else "Attack", MsgUi("attack", npc.rcId, "")) else emptyEl()
+                    if (canAtk) woodBtn("npc-atk", [wFixed(96.0)], 30.0, 12.5, ToneDanger, m.cmWorld.wvStoryActive, if (zh) "动手攻击" else "Attack", MsgUi("attack", npc.rcId, "")) else emptyEl(),
+                    if (canSpar) woodBtn("npc-spar", [wFixed(if (zh) 118.0 else 86.0)], 30.0, 11.5, ToneGhost, true, if (zh) "切磋（暂未开放）" else "Spar (N/A)", MsgUi("noop", "", "")) else emptyEl()
                 ]),
                 if (listIsEmpty(npc.rcTeaches)) emptyEl()
                 else col([wGrow(1.0), gap(6.0)], listAppend(
@@ -1218,9 +1241,12 @@ def viewMainGame(th: Theme, vp: Rect, logPinnedBottom: Bool, m: ClientModel): El
     let bodyEl =
         if (isMob) {
             let tab = m.cmUi.uiMobileTab;
+            let midAvailH = maxFloat(160.0, vp.rh - 108.0);
+            let battleMobDockH = maxFloat(64.0, minFloat(112.0, midAvailH * 0.24));
+            let worldMobDockH = maxFloat(76.0, minFloat(164.0, midAvailH * 0.34));
             let midEl =
                 if (tab == "log") {
-                    box([fillSpace(), padXY(10.0, 6.0)], viewMessageDock(th, m, true, maxFloat(180.0, vp.rh - 122.0), false, logPinnedBottom))
+                    box([fillSpace(), padXY(10.0, 6.0)], viewMessageDock(th, m, true, maxFloat(120.0, vp.rh - 122.0), false, logPinnedBottom))
                 } else if (tab != "world") {
                     viewSideDrawerPanel(m, true, tab)
                 } else if (m.cmBattle.btInBattle) {
@@ -1232,7 +1258,7 @@ def viewMainGame(th: Theme, vp: Rect, logPinnedBottom: Bool, m: ClientModel): El
                                 viewBattleSkills(m, true)
                             ])
                         ]),
-                        viewMessageDock(th, m, true, 112.0, true, logPinnedBottom)
+                        viewMessageDock(th, m, true, battleMobDockH, true, logPinnedBottom)
                     ])
                 } else {
                     col([fillSpace(), padXY(10.0, 6.0), gap(6.0)], [
@@ -1243,7 +1269,7 @@ def viewMainGame(th: Theme, vp: Rect, logPinnedBottom: Bool, m: ClientModel): El
                                 viewMapControls(m, true)
                             ])
                         ]),
-                        viewMessageDock(th, m, true, 164.0, false, logPinnedBottom)
+                        viewMessageDock(th, m, true, worldMobDockH, false, logPinnedBottom)
                     ])
                 };
             col([fillSpace()], [

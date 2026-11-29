@@ -998,40 +998,36 @@ def drainImmediatelyM(): ClientM Void =
     match bt0.btActiveTimeline {
         None ->
             if (listIsEmpty(bt0.btQueue)) pure(())
-            else {
-                let (m1, _) = runClientM(startNextBattleItemM(), m0);
-                put(m1) *>> drainImmediatelyM()
-            },
-        Some(tl) -> {
-            let (m1, _) = runClientM(commitHitsUpToM(tl.tlDurationMs + 1.0), m0);
-            let bt1 = m1.cmBattle;
-            let m2 =
-                if (tl.tlKind == "settlement") {
-                    markDirty(withBattle(m1, MkBattleStateView {
-                        btInBattle: false, btSnap: bt1.btSnap,
-                        btCooldownSyncedMs: bt1.btCooldownSyncedMs, btActionLockUntilMs: bt1.btActionLockUntilMs,
-                        btPresentation: None, btPreEventSnap: bt1.btPreEventSnap,
-                        btActiveTimeline: None, btTimelineElapsedMs: bt1.btTimelineElapsedMs,
-                        btAppliedHits: bt1.btAppliedHits, btNextTimelineId: bt1.btNextTimelineId,
-                        btQueue: bt1.btQueue,
-                    }))
-                } else {
-                    markDirty(withBattle(m1, MkBattleStateView {
-                        btInBattle: bt1.btInBattle, btSnap: bt1.btSnap,
-                        btCooldownSyncedMs: bt1.btCooldownSyncedMs, btActionLockUntilMs: bt1.btActionLockUntilMs,
-                        btPresentation: bt1.btPresentation, btPreEventSnap: bt1.btPreEventSnap,
-                        btActiveTimeline: None, btTimelineElapsedMs: bt1.btTimelineElapsedMs,
-                        btAppliedHits: bt1.btAppliedHits, btNextTimelineId: bt1.btNextTimelineId,
-                        btQueue: bt1.btQueue,
-                    }))
-                };
-            put(m2) *>>
-            (if (listIsEmpty(m2.cmBattle.btQueue)) pure(())
-             else {
-                 let (m3, _) = runClientM(startNextBattleItemM(), m2);
-                 put(m3) *>> drainImmediatelyM()
-             })
-        },
+            else startNextBattleItemM() *>> drainImmediatelyM(),
+        Some(tl) ->
+            commitHitsUpToM(tl.tlDurationMs + 1.0) *>>
+            get() >>= (m1) ->
+            let bt1 = m1.cmBattle in
+            (if (tl.tlKind == "settlement") {
+                put(markDirty(withBattle(m1, MkBattleStateView {
+                    btInBattle: false, btSnap: None,
+                    btCooldownSyncedMs: bt1.btCooldownSyncedMs, btActionLockUntilMs: bt1.btActionLockUntilMs,
+                    btPresentation: None, btPreEventSnap: bt1.btPreEventSnap,
+                    btActiveTimeline: None, btTimelineElapsedMs: 0.0,
+                    btAppliedHits: bt1.btAppliedHits, btNextTimelineId: bt1.btNextTimelineId,
+                    btQueue: bt1.btQueue,
+                }))) *>>
+                whenM(pageEq(m1.cmVp.vpPage, PageGame), () ->
+                    emitCmd(CmdSendWs(encodePlayerAction(ActOther("view"))))
+                )
+            } else {
+                put(markDirty(withBattle(m1, MkBattleStateView {
+                    btInBattle: bt1.btInBattle, btSnap: bt1.btSnap,
+                    btCooldownSyncedMs: bt1.btCooldownSyncedMs, btActionLockUntilMs: bt1.btActionLockUntilMs,
+                    btPresentation: bt1.btPresentation, btPreEventSnap: bt1.btPreEventSnap,
+                    btActiveTimeline: None, btTimelineElapsedMs: 0.0,
+                    btAppliedHits: bt1.btAppliedHits, btNextTimelineId: bt1.btNextTimelineId,
+                    btQueue: bt1.btQueue,
+                })))
+            }) *>>
+            get() >>= (m2) ->
+            if (listIsEmpty(m2.cmBattle.btQueue)) pure(())
+            else startNextBattleItemM() *>> drainImmediatelyM(),
     }
 
 // ============================================================================
@@ -1093,12 +1089,26 @@ def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
             put(pushLog("move", txt, m1))
         },
         SmView(rName, rDesc, chars, exits) -> {
-            let findInMo = (mo: MapOverview) -> match listFind(mo.moRooms, (r) -> r.mrRoomName == rName) {
-                Some(r) -> Some(MkMapOverview {
-                    moMapId: mo.moMapId, moMapName: mo.moMapName,
-                    moCurrentPos: r.mrPos, moRooms: mo.moRooms, moEdges: mo.moEdges,
-                }),
-                None -> None,
+            let inferredPos = inferCurrentGrid(exits);
+            let findInMo = (mo: MapOverview) -> {
+                let byPos = match inferredPos {
+                    Some((px, py)) -> listFind(mo.moRooms, (r) -> {
+                        let (rx, ry) = r.mrPos;
+                        rx == px && ry == py && r.mrRoomName == rName
+                    }),
+                    None -> None,
+                };
+                let matched = match byPos {
+                    Some(r) -> Some(r),
+                    None -> listFind(mo.moRooms, (r) -> r.mrRoomName == rName),
+                };
+                match matched {
+                    Some(r) -> Some(MkMapOverview {
+                        moMapId: mo.moMapId, moMapName: mo.moMapName,
+                        moCurrentPos: r.mrPos, moRooms: mo.moRooms, moEdges: mo.moEdges,
+                    }),
+                    None -> None,
+                }
             };
             let searchCache = () -> listHead(listFilterMap(mapElems(m0.cmWorld.wvMapCache), findInMo));
             let (nextMo, switchedMap) = match m0.cmWorld.wvMapOverview {
@@ -1285,8 +1295,19 @@ def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
                 FailCooldown(s) ->
                     if (isZh(loc)) "招式仍在冷却，还需 " + intToStr(s) + " 秒。"
                     else "On cooldown: " + intToStr(s) + "s.",
-                FailMissingStatus(sts) ->
-                    (if (isZh(loc)) "缺少前置状态：" else "Missing status: ") + strJoin(sts, "、"),
+                FailMissingStatus(sts) -> {
+                    let skills = match m0.cmBattle.btSnap { Some(bs) -> bs.bsActiveSkills, None -> Nil };
+                    let resolveName = (sid: String) -> {
+                        let found = listHead(listFilterMap(skills, (sk) ->
+                            match listFindIndex(sk.asReqStatus, (r) -> r == sid) {
+                                Some(idx) -> Some(listNthOr(sk.asReqStatusNames, idx, sid)),
+                                None -> None,
+                            }
+                        ));
+                        optOr(found, sid)
+                    };
+                    (if (isZh(loc)) "缺少前置状态：" else "Missing status: ") + strJoin(listMap(sts, resolveName), "、")
+                },
                 FailUnavailable(sid) ->
                     (if (isZh(loc)) "当前无法施展：" else "Unavailable: ") + sid,
             };
@@ -1500,7 +1521,7 @@ pub def applyServerMessage(msg: ServerMsg, m0: ClientModel): (ClientModel, List 
         runClientM(applyServerMessageNowM(msg), m0)
     }
 
-pub def setDocumentHidden(hidden: Bool, m0: ClientModel): ClientModel = {
+pub def setDocumentHidden(hidden: Bool, m0: ClientModel): (ClientModel, List ClientCmd) = {
     let vp0 = m0.cmVp;
     let m1 = markDirty(withVp(m0, MkViewportState {
         vpPage: vp0.vpPage, vpLocale: vp0.vpLocale, vpReducedMotion: vp0.vpReducedMotion,
@@ -1508,10 +1529,8 @@ pub def setDocumentHidden(hidden: Bool, m0: ClientModel): ClientModel = {
         vpWidth: vp0.vpWidth, vpHeight: vp0.vpHeight, vpClockMs: vp0.vpClockMs,
         vpLastSyncTickMs: vp0.vpLastSyncTickMs, vpWasmStepMs: vp0.vpWasmStepMs, vpDrawCmdCount: vp0.vpDrawCmdCount,
     }));
-    if (hidden) {
-        let (m2, _) = runClientM(drainStoryQueueM() *>> drainImmediatelyM(), m1);
-        m2
-    } else m1
+    if (hidden) runClientM(drainStoryQueueM() *>> drainImmediatelyM(), m1)
+    else (m1, Nil)
 }
 
 // ============================================================================
@@ -1700,7 +1719,18 @@ pub def stepClientFrame(rawDtMs: Float, rawW: Float, rawH: Float, m0: ClientMode
         }
     );
 
-    let finalM = if (bannerChanged || flashEnded || tickSyncDue || camMoving) markDirty(mOut) else mOut;
+    let timelineActive = optIsSome(mAfterTl.cmBattle.btActiveTimeline) && !mAfterTl.cmLab.labPaused;
+    let trailMoving = pTrail1 != fxA.fxPlayerHpTrail || eTrail1 != fxA.fxEnemyHpTrail;
+    let apMoving = pAp1 != fxA.fxPlayerApAnim || eAp1 != fxA.fxEnemyApAnim;
+    let flashActive = fxA.fxPlayerHitFlashMs > 0.0 || fxA.fxEnemyHitFlashMs > 0.0 || flashEnded;
+    let bannerActive = optIsSome(wvA.wvTransitionBanner) || bannerChanged;
+    let particlesActive = !listIsEmpty(fxA.fxParticles) || !listIsEmpty(liveParts);
+    let shockActive = fxA.fxShockPower > 0.05 && fxA.fxShockAge < 0.44;
+    let frameAnim =
+        timelineActive || trailMoving || apMoving || flashActive
+            || bannerActive || particlesActive || shockActive
+            || tickSyncDue || camMoving;
+    let finalM = if (frameAnim) markDirty(mOut) else mOut;
     (finalM, cmds)
 }
 
@@ -2846,7 +2876,7 @@ pub def evalSkillState(m: ClientModel): List SkillEval = match m.cmBattle.btSnap
                 if (!present) Some(reqNm) else None
             });
             let hasReqs = listIsEmpty(missingReqs);
-            let ready = cdRem <= 0.05 && presQi >= sk.asCost && apCur >= sk.asApReq && hasReqs;
+            let ready = cdRem <= 0.05 && presQi >= sk.asCost && hasReqs;
             let queued = optStrEq(bs.bsPendingSkillId, Some(sk.asId));
             let reasonTxt =
                 if (queued) {
@@ -2858,10 +2888,10 @@ pub def evalSkillState(m: ClientModel): List SkillEval = match m.cmBattle.btSnap
                     (if (zh) "需「" else "Need ") + strJoin(nonEmpty, "、") + (if (zh) "」" else "")
                 } else if (presQi < sk.asCost) {
                     (if (zh) "需气 " else "Qi ") + intToStr(sk.asCost)
-                } else if (apCur < sk.asApReq) {
-                    (if (zh) "需动 " else "AP ") + intToStr(sk.asApReq)
+                } else if (sk.asCost > 0) {
+                    (if (zh) "气 " else "Qi ") + intToStr(sk.asCost)
                 } else {
-                    (if (zh) "动 " else "AP ") + intToStr(sk.asApReq) + (if (zh) " · 气 " else " · Qi ") + intToStr(sk.asCost)
+                    if (zh) "可施展" else "Ready"
                 };
             MkSkillEval {
                 seSkill: sk,

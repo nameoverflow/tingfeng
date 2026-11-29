@@ -6,9 +6,9 @@ use std.result.{Ok, Err}
 use std.list.{listAppend, listMap}
 use crema.gfx.{Rect, maxFloat}
 use crema.app.{
-    Cmd, CmdNone, CmdScrollTo, CmdScrollToBottom, CmdBlurIme, cmdBatch, cmdPerform,
+    Cmd, CmdNone, CmdScrollTo, CmdScrollToBottom, CmdBlurIme, cmdBatch, cmdPerform, cmdRedraw,
     AppConfig, MkAppConfig, Runtime,
-    runtimeCreate, rtModel, rtDispatch, rtStepFrame,
+    runtimeCreate, rtModel, rtDispatch, rtStepFrame, rtSetTickAutoDirty,
     rtPointerMove, rtPointerClick, rtPointerDrag, rtScrollWheel,
     rtTextInput, rtTextSubmit, rtBlurInput, rtKeyDown, rtIsPinnedBottom
 }
@@ -24,8 +24,8 @@ use state.{
     AppPage, PageGame, PageBattleLab, PagePoseSheet, pageEq,
     ClientCmd, CmdSendWs, CmdConnectWs, CmdOpenConfigWs, CmdSetCursor,
     CmdPlaySfx, CmdSaveLocal, CmdFocusInput, CmdBlurInput,
-    AuthState, MkAuthState, WorldView, MkWorldView,
-    ClientModel, withAuth, withWorld, markDirty,
+    AuthState, MkAuthState, WorldView, MkWorldView, BattleStateView, MkBattleStateView,
+    ClientModel, withAuth, withWorld, withBattle, markDirty, clearDirty,
     initClientModel, stepClientFrame, applyServerMessage, setDocumentHidden,
     panCameraBy, zoomCameraBy, handleTextInput, handleTextSubmit,
     handleKeyDown, handleUiAction, handleLabCommand, buildLabStateJson
@@ -91,7 +91,7 @@ def translateCmdList(cs: List ClientCmd): Cmd ClientMsg = match cs {
     _ -> cmdBatch(listMap(cs, translateClientCmd)),
 }
 
-def updateTingfeng(msg: ClientMsg, m0: ClientModel): (ClientModel, Cmd ClientMsg) = match msg {
+def updateTingfengInner(msg: ClientMsg, m0: ClientModel): (ClientModel, Cmd ClientMsg) = match msg {
     MsgUi(kind, a1, a2) -> {
         let (m1, cs) = handleUiAction(kind, a1, a2, m0);
         let scrollCmd =
@@ -181,32 +181,85 @@ def updateTingfeng(msg: ClientMsg, m0: ClientModel): (ClientModel, Cmd ClientMsg
     },
     MsgNetClose -> {
         let lastMode = cellGet(activeWsModeRef);
-        if (lastMode != "config_only" && m0.cmWorld.wvRoomName != "竹间试招") {
-            let au0 = m0.cmAuth;
+        let au0 = m0.cmAuth;
+        if (lastMode == "config_only") {
+            match au0.auCreationCfg {
+                None -> {
+                    let cfgErr = match au0.auLastError {
+                        Some(_) -> au0.auLastError,
+                        None -> Some(i18n.tr(m0.cmVp.vpLocale, "connection.config_failed")),
+                    };
+                    (markDirty(withAuth(m0, MkAuthState {
+                        auConnected: au0.auConnected,
+                        auConnecting: false,
+                        auUsername: au0.auUsername,
+                        auLastError: cfgErr,
+                        auLoginMode: au0.auLoginMode,
+                        auCreateStep: au0.auCreateStep,
+                        auCreationCfg: au0.auCreationCfg,
+                        auCreateChoice: au0.auCreateChoice,
+                        auDevReset: au0.auDevReset,
+                    })), CmdNone)
+                },
+                Some(_) -> (m0, CmdNone),
+            }
+        } else if (m0.cmWorld.wvRoomName != "竹间试招") {
             let errMsg =
                 if (au0.auConnecting || !au0.auConnected)
-                    Some("无法连接游戏服务端，请稍后重试。")
-                else au0.auLastError;
-            let m1 = markDirty(withAuth(m0, MkAuthState {
-                auConnected: false,
-                auConnecting: false,
-                auUsername: au0.auUsername,
-                auLastError: errMsg,
-                auLoginMode: au0.auLoginMode,
-                auCreateStep: au0.auCreateStep,
-                auCreationCfg: au0.auCreationCfg,
-                auCreateChoice: au0.auCreateChoice,
-                auDevReset: au0.auDevReset,
-            }));
+                    Some(i18n.tr(m0.cmVp.vpLocale, "connection.failed"))
+                else match au0.auLastError {
+                    Some(_) -> au0.auLastError,
+                    None -> Some(i18n.tr(m0.cmVp.vpLocale, "connection.lost")),
+                };
+            let bt0 = m0.cmBattle;
+            let m1 = markDirty(withBattle(
+                withAuth(m0, MkAuthState {
+                    auConnected: false,
+                    auConnecting: false,
+                    auUsername: au0.auUsername,
+                    auLastError: errMsg,
+                    auLoginMode: au0.auLoginMode,
+                    auCreateStep: au0.auCreateStep,
+                    auCreationCfg: au0.auCreationCfg,
+                    auCreateChoice: au0.auCreateChoice,
+                    auDevReset: au0.auDevReset,
+                }),
+                MkBattleStateView {
+                    btInBattle: false,
+                    btSnap: None,
+                    btCooldownSyncedMs: bt0.btCooldownSyncedMs,
+                    btActionLockUntilMs: bt0.btActionLockUntilMs,
+                    btPresentation: None,
+                    btPreEventSnap: None,
+                    btActiveTimeline: None,
+                    btTimelineElapsedMs: 0.0,
+                    btAppliedHits: 0,
+                    btNextTimelineId: bt0.btNextTimelineId,
+                    btQueue: Nil,
+                }
+            ));
             (m1, CmdNone)
         } else (m0, CmdNone)
     },
-    MsgSetHidden(hidden) -> (setDocumentHidden(hidden, m0), CmdNone),
+    MsgSetHidden(hidden) -> {
+        let (m1, cs) = setDocumentHidden(hidden, m0);
+        (m1, translateCmdList(cs))
+    },
+}
+
+def updateTingfeng(msg: ClientMsg, m0: ClientModel): (ClientModel, Cmd ClientMsg) = {
+    let (m1, cmd) = updateTingfengInner(msg, m0);
+    // `crema.app.rtDispatch` already sets `rtDirty = true` after `appUpdate`.
+    // Clear model-side `uiDirty` here so the next `tickTingfeng` frame only emits
+    // `cmdRedraw()` when per-frame simulation actually advances visuals.
+    (clearDirty(m1), cmd)
 }
 
 def tickTingfeng(dtMs: Float, vp: Rect, m0: ClientModel): (ClientModel, Cmd ClientMsg) = {
     let (m1, cs) = stepClientFrame(dtMs, vp.rw, vp.rh, m0);
-    (m1, translateCmdList(cs))
+    let baseCmd = translateCmdList(cs);
+    if (m1.cmUi.uiDirty) (clearDirty(m1), cmdBatch([baseCmd, cmdRedraw()]))
+    else (m1, baseCmd)
 }
 
 def buildAppConfig(poseLib: PoseLibrary, cat: ActionCatalog): AppConfig ClientModel ClientMsg = MkAppConfig {
@@ -263,17 +316,15 @@ pub def crema_init(w: Float, h: Float): Void =
         Some((poseLib, cat)) -> {
             let cfg = buildAppConfig(poseLib, cat);
             let rt = runtimeCreate(cfg, maxFloat(320.0, w), maxFloat(220.0, h), envHost());
+            rtSetTickAutoDirty(rt, false);
             cellSet(runtimeRef, Some(rt))
         },
     }
 
-pub def crema_step_frame(dtMs: Float, w: Float, h: Float): Void =
+pub def crema_step_frame(dtMs: Float, w: Float, h: Float): Bool =
     match cellGet(runtimeRef) {
-        Some(rt) -> {
-            let _ = rtStepFrame(rt, dtMs, w, h);
-            ()
-        },
-        None -> (),
+        Some(rt) -> rtStepFrame(rt, dtMs, w, h),
+        None -> false,
     }
 
 pub def crema_pointer_move(x: Float, y: Float): Void =

@@ -110,20 +110,51 @@ const server = http.createServer(async (req, res) => {
       const sessionId = crypto.randomUUID();
       const ws = new WebSocket(`ws://127.0.0.1:${GAME_WS_PORT}`);
       const sess = { ws, queue: [], outbox: [], waiters: [], open: false, closed: false, lastSeen: Date.now() };
-      sessions.set(sessionId, sess);
-      ws.addEventListener("open", () => {
-        sess.open = true;
-        for (const msg of sess.outbox.splice(0)) ws.send(msg);
-      });
-      ws.addEventListener("message", (ev) => {
-        if (typeof ev.data === "string") {
-          sess.queue.push(ev.data);
+      const connected = await new Promise((resolve) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (!settled) { settled = true; resolve(false); }
+        }, 3000);
+        ws.addEventListener("open", () => {
+          sess.open = true;
+          for (const msg of sess.outbox.splice(0)) ws.send(msg);
+          if (!settled) { settled = true; clearTimeout(timer); resolve(true); }
+        });
+        ws.addEventListener("message", (ev) => {
+          if (typeof ev.data === "string") {
+            sess.queue.push(ev.data);
+            wakeWaiters(sess);
+          }
+        });
+        ws.addEventListener("close", () => {
+          sess.closed = true;
           wakeWaiters(sess);
-        }
+          if (!settled) { settled = true; clearTimeout(timer); resolve(false); }
+        });
+        ws.addEventListener("error", () => {
+          sess.closed = true;
+          wakeWaiters(sess);
+          if (!settled) { settled = true; clearTimeout(timer); resolve(false); }
+        });
       });
-      ws.addEventListener("close", () => { sess.closed = true; wakeWaiters(sess); });
-      ws.addEventListener("error", () => { sess.closed = true; wakeWaiters(sess); });
+      if (!connected) {
+        try { ws.close(); } catch (_) {}
+        return sendJson(res, 502, { error: "upstream_connect_failed" });
+      }
+      sessions.set(sessionId, sess);
       return sendJson(res, 200, { sessionId });
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/bridge/close") {
+      const { sessionId } = JSON.parse((await readBody(req)) || "{}");
+      const sess = sessionId ? sessions.get(sessionId) : null;
+      if (sess) {
+        sess.closed = true;
+        wakeWaiters(sess);
+        try { sess.ws.close(); } catch (_) {}
+        sessions.delete(sessionId);
+      }
+      return sendJson(res, 200, { ok: true });
     }
 
     if (req.method === "POST" && url.pathname === "/api/bridge/send") {
