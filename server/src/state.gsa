@@ -174,6 +174,13 @@ pub def withPlayerRollback(ctx: GameCtx, pid: String, f: () -> Result a GameExce
     let rtSnap = mapGet(gs.playerRuntime, pid);
     let storySnap = optMap(mapGet(gs.stories, pid), snapshotStory);
     let battleSnap = mapGet(gs.battles, pid);
+    let battleNpcSnap = match battleSnap {
+        Some(b) -> {
+            let nid = b.battleEnemyState.battleChar.charId;
+            Some((nid, optMap(mapGet(gs.world.chars, nid), snapshotCharacter), mapGet(gs.respawn, nid)))
+        },
+        None -> None,
+    };
     let wasIsolated = mapContains(gs.isolatedBattles, pid);
     let wasDirty = mapContains(gs.dirtyPlayers, pid);
     let oldRoomHadPlayer = match playerSnap {
@@ -199,6 +206,10 @@ pub def withPlayerRollback(ctx: GameCtx, pid: String, f: () -> Result a GameExce
             restoreOptMap(gs.playerRuntime, pid, rtSnap);
             restoreOptMap(gs.stories, pid, storySnap);
             match battleSnap { Some(b) -> putBattle(gs, pid, b), None -> removeBattle(gs, pid) };
+            match battleNpcSnap {
+                Some((nid, cSnap, respSnap)) -> { restoreOptMap(gs.world.chars, nid, cSnap); restoreOptMap(gs.respawn, nid, respSnap) },
+                None -> (),
+            };
             if (wasIsolated) setInsert(gs.isolatedBattles, pid) else setRemove(gs.isolatedBattles, pid);
             if (wasDirty) setInsert(gs.dirtyPlayers, pid) else setRemove(gs.dirtyPlayers, pid);
             Err(e)

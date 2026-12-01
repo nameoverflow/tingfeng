@@ -219,7 +219,8 @@ def hubTryLoginInState(st: HubState, user: String, password: String, saveRawOpt:
                     let loadRes = match cellGet(st.gsCell) {
                         Some(gs0) -> {
                             match existingSession { Some(_) -> unlockPlayerInHub(st, user), None -> () };
-                            loadOrCreatePlayerInHub(st, resetPlayer, saveRes, creationChoice, user, gs0)
+                            if (!resetPlayer && match existingSession { Some(_) -> mapContains(gs0.players, user), None -> false }) Ok(gs0)
+                            else loadOrCreatePlayerInHub(st, resetPlayer, saveRes, creationChoice, user, gs0)
                         },
                         None -> Err("GameState not initialized"),
                     };
