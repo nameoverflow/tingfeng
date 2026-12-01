@@ -2,11 +2,11 @@
 
 use std.option.{Option, Some, None}
 use std.list.listAppend
-use crema.gfx.{Color, rgba, hexColor, withAlpha, fontSans}
+use crema.gfx.{Color, DrawList, rgba, hexColor, withAlpha, fontSans, fontSerif, drawRect, drawLine, drawPolygon, vec2, rect}
 use crema.ui.{
     Theme, MkTheme, StyleMod, Element,
-    hFixed, wGrow, pad, padXY, gap, bg, bgGrad, border, rounded, shadow,
-    box, col, styledButton, progressBar, badge
+    hFixed, wGrow, fixedSize, pad, padXY, gap, bg, border, rounded,
+    box, col, label, styledButton, progressBar, badge, canvasStage
 }
 use protocol.Direction
 
@@ -40,23 +40,32 @@ pub data BtnTone {
 }
 
 pub def tingfengTheme(inBattle: Bool): Theme = MkTheme {
-    thBgTop: if (inBattle) hexColor("#f4efe4") else hexColor("#f7f3e9"),
-    thBgMid: if (inBattle) hexColor("#ece4d4") else hexColor("#efe8d9"),
-    thBgBot: if (inBattle) hexColor("#e3d9c5") else hexColor("#e7decb"),
-    thSurfaceTop: hexColor("#faf6ee"),
-    thSurfaceBot: hexColor("#f2ebdc"),
-    thInk: hexColor("#1c1915"),
-    thMuted: hexColor("#6b6255"),
-    thBorder: rgba(130, 118, 98, 78),
-    thPrimary: hexColor("#275247"),
-    thPrimaryHover: hexColor("#21473c"),
-    thPrimaryText: hexColor("#faf6ee"),
-    thAccent: hexColor("#a87d38"),
-    thDanger: hexColor("#9e2a22"),
-    thShadow: rgba(28, 22, 16, 28),
-    thScrollTrack: rgba(130, 118, 98, 45),
-    thScrollThumb: rgba(110, 98, 80, 155),
+    thBgTop: if (inBattle) hexColor("#efe8da") else hexColor("#f3ede0"),
+    thBgMid: if (inBattle) hexColor("#efe8da") else hexColor("#f3ede0"),
+    thBgBot: if (inBattle) hexColor("#efe8da") else hexColor("#f3ede0"),
+    thSurfaceTop: hexColor("#fbf8f1"),
+    thSurfaceBot: hexColor("#fbf8f1"),
+    thInk: hexColor("#1a1713"),
+    thMuted: hexColor("#685f52"),
+    thBorder: rgba(124, 110, 88, 108),
+    thPrimary: hexColor("#224c40"),
+    thPrimaryHover: hexColor("#1a3d33"),
+    thPrimaryText: hexColor("#fbf7ee"),
+    thAccent: hexColor("#a87b35"),
+    thDanger: hexColor("#9b2921"),
+    thShadow: 0,
+    thScrollTrack: rgba(124, 110, 88, 42),
+    thScrollThumb: rgba(105, 92, 74, 155),
 }
+
+pub def flatCard(theme: Theme, mods: List StyleMod, children: List (Element msg)): Element msg =
+    col(
+        listAppend(
+            [bg(theme.thSurfaceTop), border(1.0, theme.thBorder), rounded(3.0), pad(14.0), gap(8.0)],
+            mods
+        ),
+        children
+    )
 
 pub def plaqueCard(
     theme: Theme,
@@ -67,22 +76,39 @@ pub def plaqueCard(
     box(
         listAppend(
             [
-                bgGrad(theme.thSurfaceTop, theme.thSurfaceBot),
+                bg(theme.thSurfaceTop),
                 border(1.0, theme.thBorder),
-                rounded(4.0),
-                shadow(4.0, 14.0, theme.thShadow),
-                pad(3.5)
+                rounded(3.0),
+                pad(4.0)
             ],
             outerMods
         ),
         col(
             listAppend(
-                [wGrow(1.0), border(0.75, rgba(156, 114, 44, 72)), rounded(3.0), pad(14.5), gap(8.0)],
+                [wGrow(1.0), border(0.75, rgba(164, 122, 52, 92)), rounded(2.0), pad(15.0), gap(8.0)],
                 innerMods
             ),
             children
         )
     )
+
+pub def serifHeading(sz: Float, col: Color, txt: String): Element ClientMsg =
+    label(fontSerif(sz, 700), col, txt)
+
+pub def ornateRule(accentCol: Color): Element ClientMsg =
+    canvasStage([wGrow(1.0), hFixed(10.0)], (r, _ptr, dl) -> {
+        let cy = r.ry + r.rh * 0.5;
+        let cx = r.rx + r.rw * 0.5;
+        let lineCol = withAlpha(accentCol, 0.28);
+        let d = 3.5;
+        drawLine(dl, r.rx, cy, maxFloatSimple(r.rx, cx - 10.0), cy, 0.8, lineCol, false);
+        drawLine(dl, minFloatSimple(r.rx + r.rw, cx + 10.0), cy, r.rx + r.rw, cy, 0.8, lineCol, false);
+        drawPolygon(dl, [vec2(cx, cy - d), vec2(cx + d, cy), vec2(cx, cy + d), vec2(cx - d, cy)], withAlpha(accentCol, 0.65), 0, 0.0);
+        Nil
+    })
+
+def maxFloatSimple(a: Float, b: Float): Float = if (a > b) a else b
+def minFloatSimple(a: Float, b: Float): Float = if (a < b) a else b
 
 pub def woodBtn(
     btnKey: String,
@@ -94,59 +120,59 @@ pub def woodBtn(
     labelTxt: String,
     targetMsg: ClientMsg
 ): Element ClientMsg = {
-    let al = if (disabled) 0.42 else 0.98;
+    let al = if (disabled) 0.42 else 0.99;
     let (normBg, normBd, hovBg, hovBd, fg, lw) = match tone {
         TonePrimary -> (
-            withAlpha(hexColor("#275247"), al),
-            withAlpha(hexColor("#1e3f35"), al),
-            withAlpha(hexColor("#21473c"), al),
-            withAlpha(hexColor("#a87d38"), al),
-            withAlpha(hexColor("#faf6ee"), al),
-            0.9
+            withAlpha(hexColor("#224c40"), al),
+            withAlpha(hexColor("#9f7836"), al),
+            withAlpha(hexColor("#1b3d33"), al),
+            withAlpha(hexColor("#c09547"), al),
+            withAlpha(hexColor("#fbf7ee"), al),
+            0.95
         ),
         ToneDanger -> (
-            withAlpha(hexColor("#9e2a22"), al),
-            withAlpha(hexColor("#7a1f18"), al),
-            withAlpha(hexColor("#852018"), al),
-            withAlpha(hexColor("#691710"), al),
-            withAlpha(hexColor("#faf6ee"), al),
-            0.9
+            withAlpha(hexColor("#9b2921"), al),
+            withAlpha(hexColor("#6e1913"), al),
+            withAlpha(hexColor("#802019"), al),
+            withAlpha(hexColor("#57110c"), al),
+            withAlpha(hexColor("#fbf7ee"), al),
+            0.95
         ),
         ToneJade -> (
-            withAlpha(hexColor("#f2f6f3"), al),
-            withAlpha(rgba(39, 82, 71, 74), al),
-            withAlpha(hexColor("#e6f0eb"), al),
-            withAlpha(rgba(39, 82, 71, 120), al),
-            withAlpha(hexColor("#275247"), al),
+            withAlpha(hexColor("#f0f5f2"), al),
+            withAlpha(rgba(38, 82, 70, 96), al),
+            withAlpha(hexColor("#e3ede7"), al),
+            withAlpha(rgba(38, 82, 70, 148), al),
+            withAlpha(hexColor("#224c40"), al),
             0.85
         ),
         ToneActive -> (
             withAlpha(hexColor("#1c1915"), al),
-            withAlpha(hexColor("#b89552"), al),
-            withAlpha(hexColor("#1c1915"), al),
-            withAlpha(hexColor("#c8a45e"), al),
-            withAlpha(hexColor("#faf6ee"), al),
-            1.0
+            withAlpha(hexColor("#bd9750"), al),
+            withAlpha(hexColor("#25201a"), al),
+            withAlpha(hexColor("#cfa960"), al),
+            withAlpha(hexColor("#fbf7ee"), al),
+            1.05
         ),
         ToneGhost -> (
             0,
             0,
-            rgba(28, 25, 21, 16),
-            rgba(130, 118, 98, 68),
-            withAlpha(hexColor("#5c5346"), al),
+            rgba(28, 24, 19, 16),
+            rgba(124, 110, 88, 72),
+            withAlpha(hexColor("#584f42"), al),
             0.75
         ),
         ToneDefault -> (
-            withAlpha(hexColor("#faf6ee"), al),
-            withAlpha(rgba(130, 118, 98, 88), al),
-            withAlpha(hexColor("#f4ede0"), al),
-            withAlpha(rgba(168, 125, 56, 136), al),
-            withAlpha(hexColor("#2a241d"), al),
+            withAlpha(hexColor("#fbf8f1"), al),
+            withAlpha(rgba(124, 110, 88, 108), al),
+            withAlpha(hexColor("#f2eadb"), al),
+            withAlpha(rgba(168, 123, 53, 152), al),
+            withAlpha(hexColor("#262019"), al),
             0.85
         ),
     };
     let normMods = listAppend(
-        [padXY(8.0, 4.0), hFixed(height), bg(normBg), border(if (normBd == 0) 0.0 else lw, normBd), rounded(3.0)],
+        [padXY(10.0, 4.0), hFixed(height), bg(normBg), border(if (normBd == 0) 0.0 else lw, normBd), rounded(3.0)],
         extraMods
     );
     let hovMods = [bg(hovBg), border(if (hovBd == 0) 0.0 else lw + 0.1, hovBd)];
@@ -177,12 +203,32 @@ pub def vitalBar(
         ratio,
         trail,
         fillStart,
-        fillEnd,
+        fillStart,
         trailCol,
         rgba(42, 35, 26, 24),
         rightLbl
     )
 }
+
+pub def drawTingfengSeal(dl: DrawList, cx: Float, cy: Float, sz: Float): Void = {
+    let half = sz * 0.5;
+    drawRect(dl, rect(cx - half, cy - half, sz, sz), 2.5, hexColor("#9b2921"), hexColor("#6e1912"), 0.9);
+    let ink = hexColor("#fbf7ee");
+    let s = sz / 24.0;
+    // Diagonal unsheathed sword (hilt bottom-left -> tip top-right)
+    drawLine(dl, cx - 6.8 * s, cy + 6.8 * s, cx + 6.6 * s, cy - 6.6 * s, 1.7 * s, ink, false);
+    // Crossguard
+    drawLine(dl, cx - 5.4 * s, cy + 1.6 * s, cx - 1.6 * s, cy + 5.4 * s, 1.5 * s, ink, false);
+    // Two flowing wind strokes
+    drawLine(dl, cx - 7.5 * s, cy - 3.6 * s, cx - 0.5 * s, cy - 3.6 * s, 1.2 * s, withAlpha(ink, 0.90), false);
+    drawLine(dl, cx + 0.5 * s, cy + 3.6 * s, cx + 7.5 * s, cy + 3.6 * s, 1.2 * s, withAlpha(ink, 0.90), false);
+}
+
+pub def tingfengMark(sz: Float): Element ClientMsg =
+    canvasStage([fixedSize(sz, sz)], (r, _ptr, dl) -> {
+        drawTingfengSeal(dl, r.rx + r.rw * 0.5, r.ry + r.rh * 0.5, sz);
+        Nil
+    })
 
 pub def sealPill(txt: String, fg: Color, bgCol: Color, bdCol: Color): Element ClientMsg =
     badge(txt, fg, bgCol, bdCol)

@@ -76,19 +76,29 @@ pub def drawAtmosphere(dl: DrawList, vp: Rect, m: ClientModel): Void = {
     let camShiftX = m.cmCam.camX - m.cmCam.panX;
     let camShiftY = m.cmCam.camY - m.cmCam.panY;
 
-    drawMountainRidge(dl, vp, h * 0.50, 40.0, 0.05, camShiftX, rgba(159, 154, 142, 34));
-    drawMountainRidge(dl, vp, h * 0.62, 26.0, 0.11, camShiftX + 280.0, rgba(135, 131, 119, 38));
-    drawMountainRidge(dl, vp, h * 0.74, 18.0, 0.19, camShiftX + 560.0, rgba(113, 108, 97, 42));
+    // Pale moon / mist halo in the upper sky
+    let moonX = vp.rx + w * 0.78 - camShiftX * 0.015;
+    let moonY = vp.ry + h * 0.22 - camShiftY * 0.010;
+    drawCircle(dl, moonX, moonY, 64.0, rgba(252, 248, 238, 42), 0, 0.0);
+    drawCircle(dl, moonX, moonY, 34.0, rgba(255, 252, 244, 78), 0, 0.0);
+
+    // Layered Song-dynasty ink-wash mountains with mist bands between ridges
+    drawMountainRidge(dl, vp, h * 0.48, 46.0, 0.04, camShiftX, rgba(154, 146, 132, 26));
+    drawEllipse(dl, vp.rx + w * 0.35, vp.ry + h * 0.56, w * 0.48, 36.0, rgba(246, 240, 228, 86), 0, 0.0);
+    drawMountainRidge(dl, vp, h * 0.61, 30.0, 0.09, camShiftX + 280.0, rgba(128, 121, 108, 32));
+    drawEllipse(dl, vp.rx + w * 0.68, vp.ry + h * 0.68, w * 0.52, 32.0, rgba(244, 237, 224, 92), 0, 0.0);
+    drawMountainRidge(dl, vp, h * 0.74, 20.0, 0.17, camShiftX + 560.0, rgba(102, 95, 84, 38));
+    drawFillRect(dl, rect(vp.rx, vp.ry + h * 0.78, w, h * 0.22), 0.0, rgba(235, 226, 208, 52));
 
     if (!m.cmVp.vpReducedMotion) {
         let i = cellNew(1);
-        while (cellGet(i) <= 10) {
+        while (cellGet(i) <= 12) {
             let idx = cellGet(i);
             let fi = intToFloat(idx);
-            let mx = fmodPos(fi * 211.3 - camShiftX * 0.18 + tSec * (6.5 + intToFloat(idx % 3) * 2.5), w);
-            let my = fmodPos(fi * 137.7 - camShiftY * 0.12 + sin(tSec * 0.55 + fi) * 12.0, h * 0.72);
-            let mr = 1.1 + intToFloat(idx % 3) * 0.65;
-            let ma = 0.07 + 0.03 * sin(tSec * 0.9 + fi);
+            let mx = fmodPos(fi * 211.3 - camShiftX * 0.16 + tSec * (5.5 + intToFloat(idx % 3) * 2.2), w);
+            let my = fmodPos(fi * 137.7 - camShiftY * 0.10 + sin(tSec * 0.52 + fi) * 12.0, h * 0.74);
+            let mr = 1.0 + intToFloat(idx % 3) * 0.6;
+            let ma = 0.06 + 0.03 * sin(tSec * 0.85 + fi);
             drawCircle(dl, mx, my, mr, withAlpha(hexColor("#6e6354"), ma), 0, 0.0);
             cellSet(i, idx + 1)
         }
@@ -266,20 +276,36 @@ pub def renderOnboardingStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: Clie
     drawAtmosphere(dl, stageRect, m);
     let w = stageRect.rw;
     let h = stageRect.rh;
+    let isWide = w > 900.0;
     let breath = if (m.cmVp.vpReducedMotion) 0.1 else sin(m.cmVp.vpClockMs / 540.0) * 0.14 + 0.14;
     let cc = m.cmAuth.auCreateChoice;
     let prof = if (m.cmAuth.auLoginMode == "create") parseVisualProfile(cc.ccGender) else ProfileFemale;
     let pose = blendPose(m.cmPoseLib, "idle", "guard", breath, StyleSword);
-    let ax = stageRect.rx + (if (w > 960.0) w * 0.80 else w * 0.50);
-    let ay = stageRect.ry + (if (w > 960.0) h * 0.66 else h * 0.88);
-    let sc = if (w > 960.0) 1.04 else 0.72;
-    drawCircle(dl, ax, ay - 84.0, 116.0, withAlpha(hexColor("#dfd4be"), 0.48), 0, 0.0);
+    let ax = stageRect.rx + (if (isWide) w * 0.68 else w * 0.50);
+    let ay = stageRect.ry + (if (isWide) h * 0.74 else h * 0.90);
+    let sc = if (isWide) 1.46 else 0.72;
+    drawCircle(dl, ax, ay - (if (isWide) 115.0 else 72.0), if (isWide) 186.0 else 104.0, withAlpha(hexColor("#ebe2cf"), 0.58), rgba(164, 122, 52, 52), 1.0);
     drawInkActor(
         dl, ax, ay, sc, 0.0,
-        hexColor("#cfc4af"), hexColor("#ece4d2"),
-        0.0, 0.96, pose, WeaponJian, prof, m.cmVp.vpLookStyle,
+        hexColor("#c2b59c"), hexColor("#f5eee0"),
+        0.0, 0.95, pose, WeaponJian, prof, m.cmVp.vpLookStyle,
         (0.0, 0.0), (0.0, 0.0), m.cmVp.vpClockMs
     );
+    if (isWide) {
+        let tx = stageRect.rx + w * 0.87;
+        let ty = stageRect.ry + h * 0.22;
+        let colTitle = hexColor("#1a1713");
+        let colSub = rgba(104, 95, 82, 165);
+        crema.gfx.drawText(dl, tx, ty, fontSerif(32.0, 700), AlignCenter, colTitle, "听");
+        crema.gfx.drawText(dl, tx, ty + 42.0, fontSerif(32.0, 700), AlignCenter, colTitle, "风");
+        crema.gfx.drawText(dl, tx, ty + 84.0, fontSerif(32.0, 700), AlignCenter, colTitle, "录");
+        theme.drawTingfengSeal(dl, tx, ty + 119.0, 26.0);
+        let sx = tx - 38.0;
+        crema.gfx.drawText(dl, sx, ty + 12.0, fontSerif(13.0, 400), AlignCenter, colSub, "江");
+        crema.gfx.drawText(dl, sx, ty + 32.0, fontSerif(13.0, 400), AlignCenter, colSub, "湖");
+        crema.gfx.drawText(dl, sx, ty + 52.0, fontSerif(13.0, 400), AlignCenter, colSub, "夜");
+        crema.gfx.drawText(dl, sx, ty + 72.0, fontSerif(13.0, 400), AlignCenter, colSub, "雨")
+    } else ();
     Nil
 }
 
@@ -357,15 +383,15 @@ def emitDirSeal(
     } else ()
 }
 
-def roomPlaqueSize(name: String, isCur: Bool, isMobile: Bool, zoom: Float): (Float, Float, Float) = {
+def roomPlaqueSize(name: String, _isCur: Bool, isMobile: Bool, zoom: Float): (Float, Float, Float) = {
     let zScale = clampFloat(0.82, 1.15, zoom);
-    let baseFont = if (isCur) (if (isMobile) 13.0 else 13.5) else (if (isMobile) 11.4 else 12.0);
+    let baseFont = if (isMobile) 11.6 else 12.2;
     let fontSz = baseFont * zScale;
-    let charPitch = fontSz + (if (isMobile) 1.2 else 1.8);
-    let padW = if (isMobile) 20.0 else 26.0;
-    let minW = if (isCur) (if (isMobile) 84.0 else 90.0) else (if (isMobile) 70.0 else 74.0);
+    let charPitch = fontSz + (if (isMobile) 1.2 else 1.6);
+    let padW = if (isMobile) 20.0 else 24.0;
+    let minW = if (isMobile) 74.0 else 80.0;
     let nw = maxFloat(minW, intToFloat(utf8CharCount(name)) * charPitch + padW);
-    let baseH = if (isCur) (if (isMobile) 33.0 else 35.0) else (if (isMobile) 28.0 else 30.0);
+    let baseH = if (isMobile) 29.0 else 31.0;
     let nh = baseH * clampFloat(0.84, 1.14, zoom);
     (fontSz, nw, nh)
 }
@@ -383,7 +409,7 @@ def drawPlaqueCard(
     shadowBlur: Float,
     useDouble: Bool
 ): Void = {
-    drawCard(dl, r, radius, fillTop, fillBot, borderCol, borderW, shadowCol, shadowY, shadowBlur);
+    drawCard(dl, r, radius, fillTop, fillTop, borderCol, borderW, 0, 0.0, 0.0);
     if (useDouble && r.rw > 10.0 && r.rh > 10.0) {
         let innerCol = if (fillTop != 0 && colorR(fillTop) < 80) rgba(196, 163, 99, 102) else rgba(156, 114, 44, 72);
         drawRect(dl, rectInset(r, 3.5), maxFloat(1.0, radius - 1.0), 0, innerCol, 0.75)
@@ -407,13 +433,13 @@ def drawRoomPlaque(
         _ -> hexColor("#b5aa98"),
     };
     let (fillTop, fillBot, bdCol, txtCol, lw, shBlur, useDbl) =
-        if (isCur) (hexColor("#1c1915"), hexColor("#26211c"), hexColor("#b89552"), hexColor("#f8f4eb"), 1.1, 14.0, true)
-        else if (hov) (hexColor("#fbf8f1"), hexColor("#f3ecdd"), hexColor("#9e2a22"), hexColor("#1c1915"), 1.1, 12.0, false)
-        else if (isReachable) (hexColor("#faf6ee"), hexColor("#f2ebdc"), rgba(42, 86, 74, 118), hexColor("#1c1915"), 0.9, 8.0, false)
-        else (hexColor("#f1eadc"), hexColor("#ebe2d0"), rgba(130, 118, 98, 76), hexColor("#6b6255"), 0.75, 0.0, false);
+        if (isCur) (hexColor("#224c40"), hexColor("#224c40"), hexColor("#a87b35"), hexColor("#fbf7ee"), 1.0, 0.0, false)
+        else if (hov) (hexColor("#fbf8f1"), hexColor("#fbf8f1"), hexColor("#9b2921"), hexColor("#1a1713"), 1.0, 0.0, false)
+        else if (isReachable) (hexColor("#fbf8f1"), hexColor("#fbf8f1"), rgba(42, 86, 74, 128), hexColor("#1a1713"), 0.85, 0.0, false)
+        else (hexColor("#f1eadc"), hexColor("#f1eadc"), rgba(130, 118, 98, 82), hexColor("#685f52"), 0.75, 0.0, false);
 
     if (isCur) {
-        drawCircle(dl, sx, sy, 24.0 * pulse * effZoom, 0, withAlpha(hexColor("#b89552"), 0.28), 1.0)
+        drawCircle(dl, sx, sy, 21.0 * pulse * effZoom, 0, withAlpha(hexColor("#224c40"), 0.24), 0.9)
     } else ();
     drawPlaqueCard(
         dl, rect(rx, ry, nw, nh), 3.0,
@@ -455,15 +481,33 @@ pub def renderMapStage(
     let vh = stageRect.rh;
     let zoom = m.cmCam.mapZoom;
     let effZoom = zoom * (if (isMobile) 0.72 else 1.0);
-    let baseCenterY =
-        if (isMobile) vy + vh * 0.49
-        else {
-            let topPad = minFloat(118.0, vh * 0.18);
-            let botPad = minFloat(208.0, vh * 0.34);
-            vy + topPad + maxFloat(100.0, vh - topPad - botPad) * 0.50
-        };
+    let baseCenterY = vy + vh * (if (isMobile) 0.48 else 0.32);
     let centerX = vx + vw * 0.5 + m.cmCam.panX - m.cmCam.camX * effZoom;
     let centerY = baseCenterY + m.cmCam.panY - m.cmCam.camY * effZoom;
+
+    // Subtle Song-dynasty cartographic grid & compass watermark
+    let gridStep = 64.0 * maxFloat(0.65, minFloat(1.4, effZoom));
+    let gridCol = rgba(116, 102, 82, 18);
+    let gx0 = vx + fmodPos(centerX - vx, gridStep);
+    let gy0 = vy + fmodPos(centerY - vy, gridStep);
+    let gx = cellNew(gx0);
+    while (cellGet(gx) < vx + vw) {
+        drawLine(dl, cellGet(gx), vy, cellGet(gx), vy + vh, 0.7, gridCol, false);
+        cellSet(gx, cellGet(gx) + gridStep)
+    };
+    let gy = cellNew(gy0);
+    while (cellGet(gy) < vy + vh) {
+        drawLine(dl, vx, cellGet(gy), vx + vw, cellGet(gy), 0.7, gridCol, false);
+        cellSet(gy, cellGet(gy) + gridStep)
+    };
+    let compX = vx + 36.0;
+    let compY = vy + vh - 36.0;
+    let compCol = rgba(108, 95, 76, 62);
+    drawCircle(dl, compX, compY, 16.0, 0, compCol, 0.85);
+    drawCircle(dl, compX, compY, 2.2, compCol, 0, 0.0);
+    drawLine(dl, compX, compY - 20.0, compX, compY + 20.0, 0.8, compCol, false);
+    drawLine(dl, compX - 20.0, compY, compX + 20.0, compY, 0.8, compCol, false);
+    crema.gfx.drawText(dl, compX, compY - 23.0, fontSerif(9.5, 700), AlignCenter, compCol, "北");
     let tSec = m.cmVp.vpClockMs / 1000.0;
     let pulse = if (m.cmVp.vpReducedMotion) 1.0 else 1.0 + 0.12 * sin(tSec * 2.8);
     let storyLocked = m.cmWorld.wvStoryActive;

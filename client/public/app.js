@@ -46,18 +46,18 @@ function ensurePaperPattern(ctx) {
   }
   let seed = 1337;
   const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
-  for (let i = 0; i < 600; i++) {
+  for (let i = 0; i < 950; i++) {
     const x = rand() * 192, y = rand() * 192;
-    tctx.fillStyle = rand() > 0.45 ? "rgba(62,50,36,0.026)" : "rgba(255,252,244,0.048)";
-    tctx.fillRect(x, y, 1 + rand() * 2, 1);
+    tctx.fillStyle = rand() > 0.42 ? "rgba(72,56,38,0.036)" : "rgba(255,253,246,0.068)";
+    tctx.fillRect(x, y, 1 + rand() * 2.2, 1 + (rand() > 0.7 ? 0.8 : 0));
   }
-  tctx.strokeStyle = "rgba(88,72,52,0.02)";
-  tctx.lineWidth = 0.7;
-  for (let i = 0; i < 38; i++) {
-    const x = rand() * 192, y = rand() * 192, len = 10 + rand() * 22;
+  for (let i = 0; i < 64; i++) {
+    const x = rand() * 192, y = rand() * 192, len = 10 + rand() * 26;
+    tctx.strokeStyle = rand() > 0.5 ? "rgba(92,74,52,0.028)" : "rgba(255,251,240,0.042)";
+    tctx.lineWidth = 0.6 + rand() * 0.4;
     tctx.beginPath();
     tctx.moveTo(x, y);
-    tctx.lineTo(x + len, y + (rand() - 0.5) * 3);
+    tctx.quadraticCurveTo(x + len * 0.5, y + (rand() - 0.5) * 4, x + len, y + (rand() - 0.5) * 3.5);
     tctx.stroke();
   }
   paperPattern = ctx.createPattern(tile, "repeat") || false;
@@ -87,14 +87,6 @@ function drawXuanPaperOverlay(ctx, w, h) {
   if (xuanCacheCanvas) {
     ctx.drawImage(xuanCacheCanvas, 0, 0, w, h);
   }
-  const vig = ctx.createRadialGradient(
-    w * 0.5, h * 0.45, Math.min(w, h) * 0.25,
-    w * 0.5, h * 0.5, Math.max(w, h) * 0.78
-  );
-  vig.addColorStop(0, "rgba(255,252,244,0.08)");
-  vig.addColorStop(1, "rgba(20,16,12,0.08)");
-  ctx.fillStyle = vig;
-  ctx.fillRect(0, 0, w, h);
 }
 
 // ============================================================================
