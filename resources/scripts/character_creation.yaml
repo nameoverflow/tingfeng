@@ -14,7 +14,7 @@ genders:
 origins:
   - id: martial_family
     label: 武学世家
-    story: "{name}家三代习武。长辈从小教{name}认拳谱、练剑招，也让{name}明白家门名声会带来责任。后来{name}与家中长辈争执，赌气离家，想凭自己的拳脚在开封闯出名堂。"
+    story: "{name}生在习武门第，院里的青砖都被几代人踩洼了。前月在堂上同长辈顶了嘴，{name}连夜背了包袱出门，一路只往开封去。"
     bonus:
       strength: 3
       agility: 1
@@ -22,7 +22,7 @@ origins:
       maxQi: 12
   - id: scholar_house
     label: 书香门第
-    story: "{name}在书房和案卷旁长大。家中长辈教{name}识字、记事，也教{name}分辨证词和文书。家道中落后，{name}只带着几本书南来，想在开封府学找个抄写的营生。"
+    story: "{name}打小闻着墨味长大，案头的经史和旧案卷翻过不少。家道败落后，{name}只揣了几册旧书南来，打算去开封府学寻个抄写的营生。"
     bonus:
       agility: 2
       vitality: 2
@@ -30,7 +30,7 @@ origins:
       appearance: 1
   - id: official_house
     label: 官宦人家
-    story: "{name}幼时常见衙门公文和差役往来，懂得规矩、礼数，也知道说话做事要先看场合。父亲在任上获罪罢官，家产抄没，{name}不愿投靠亲戚，独自来开封另谋出路。"
+    story: "{name}幼时在衙门后宅见惯了进出公文与冷暖脸色。父亲获罪抄家那日，{name}没去投奔亲戚，独自一人往开封去了。"
     bonus:
       strength: 1
       agility: 1
@@ -38,7 +38,7 @@ origins:
       appearance: 1
   - id: medicine_house
     label: 医药之家
-    story: "{name}在药柜、银针和汤药旁长大，跟着家人辨药、包扎，也学会照看伤病之人。一场时疫带走了家里的大人，{name}关了药铺，想去开封投一位旧识的药师。"
+    story: "{name}自小在药碾和百子柜边打转，煎药、裹伤都上手早。一场时疫过后铺子关了门，{name}背着药箱往开封去寻一位旧识。"
     bonus:
       agility: 1
       vitality: 3
@@ -46,7 +46,7 @@ origins:
       appearance: 1
   - id: orphan
     label: 孤儿
-    story: "{name}没有固定家门，靠帮工、跑腿和街坊照应长大。遇事没人代{name}出面，只能自己想办法。听说开封城大活多，{name}跟着一队脚夫上了路。"
+    story: "{name}没进过正经家门，帮工、跑腿、看人脸色，样样都干过。听说开封城大活多，{name}混在一队脚夫后头上了北路。"
     bonus:
       strength: 2
       agility: 3
@@ -55,24 +55,24 @@ origins:
 childhood1:
   - id: courtyard_practice
     label: 院中偷练
-    story: "{name}常在无人时照着旧拳谱练招，反复打木桩，慢慢练出力气和站架。"
+    story: "没人看见的时候，{name}常溜进空院，照着翻烂的旧拳谱对着木桩一拳一拳砸到天黑。"
     bonus:
       strength: 2
       agility: 1
   - id: river_chase
     label: 逐水奔跑
-    story: "{name}常在河岸追着渡船跑，跌倒后再爬起来，慢慢练出脚力和反应。"
+    story: "渡船离岸时，{name}总爱沿着泥岸追着船影跑，摔进水洼爬起来接着追。"
     bonus:
       agility: 3
       appearance: 1
   - id: herb_gathering
     label: 入山采药
-    story: "{name}随长辈入山辨草采药，背着药篓走山路，学会忍耐，也学会分辨药性。"
+    story: "天没亮就背着药篓进山，露水打湿裤脚，{name}跟着大人在乱石缝里一株株辨草。"
     bonus:
       vitality: 3
   - id: night_reading
     label: 夜读旧书
-    story: "{name}常在夜里读旧书和游记，记住许多地名、门派和江湖传闻。"
+    story: "油灯快熬干了，{name}还趴在案边翻那些泛黄的游记和江湖杂录。"
     bonus:
       agility: 1
       vitality: 2
@@ -81,28 +81,28 @@ childhood1:
 childhood2:
   - id: market_brawls
     label: 市井斗殴
-    story: "{name}在市井里学会挨打和还手，也学会在人多的地方保护自己。"
+    story: "巷口抢食、码头争地，{name}挨过不少闷拳，也早早摸清了怎么在人堆里护住要害。"
     bonus:
       strength: 2
       vitality: 1
       appearance: -1
   - id: mountain_errands
     label: 翻山跑腿
-    story: "{name}替人翻山送信取物，雨天走泥路，晴天走碎石。路越远，{name}越知道哪一步不能省。"
+    story: "替人翻山捎信取物，晴天踩碎石，雨天踏烂泥，几十里山路走下来腿脚不打颤。"
     bonus:
       strength: 1
       agility: 1
       vitality: 1
   - id: breath_lessons
     label: 记住口诀
-    story: "{name}偶然记住了几句调息口诀，后来反复练习，终于能把气息慢慢稳住。"
+    story: "旁人随口念过几句调息口诀，{name}暗暗记在心里，夜里睡不着便照着慢慢吐纳。"
     bonus:
       vitality: 1
       maxQi: 12
       appearance: 1
   - id: cold_watch
     label: 寒夜守门
-    story: "{name}在寒夜里守过长门，一夜不敢合眼。天亮时差事没有出错，{name}也知道自己能熬过苦差。"
+    story: "那年腊月替人守了一夜长门，寒风直往领口里灌，{name}睁着眼一直熬到鸡叫。"
     bonus:
       strength: 1
       vitality: 2

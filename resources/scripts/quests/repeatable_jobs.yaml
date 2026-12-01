@@ -331,7 +331,7 @@
           stage: washed
         - type: message
           speaker: "旁白"
-          text: "清浅溪水冲净了药根上的泥沙，草木清气扑面而来。趁着日头正好，拿去西侧晒药架摊开吧。"
+          text: "清浅溪水冲净了药根上的泥沙，草木清气扑面而来。日头正足，西侧晒药架已经空出来了。"
 
     - id: job_taihu_herb_dry
       trigger:
@@ -430,7 +430,7 @@
           stage: report_constable
         - type: message
           speaker: "旁白"
-          text: "截路盐枭被你打翻在地，丢下毒砂袋仓皇钻进松林。你可以回西市公告墙或捕房领赏了。"
+          text: "截路盐枭被打翻在地，丢下毒砂袋仓皇钻进松林，北郊小径一时清静下来。"
 
     - id: job_kaifeng_bounty_finish_clerk
       trigger:

@@ -31,7 +31,7 @@ events:
     actions:
       - type: message
         speaker: "灰衣少年"
-        text: "别出声……外头刚过去一拨人。陈伯撑不住了，你帮我看看他。"
+        text: "嘘……外头刚过去一拨人。陈伯撑不住了，你快看看他。"
 
   - id: old_escort_warns_in_temple
     trigger:
@@ -43,21 +43,21 @@ events:
     actions:
       - type: message
         speaker: "受伤老镖师"
-        text: "快把火折子收起来……追兵顺着车辙摸过来了。这庙里一亮，谁都跑不掉。"
+        text: "吹了！把火折子吹了！外头顺着车辙摸来了，屋里见光谁也走不了！"
       - type: set_stage
         quest: weiyuan_bloody_case
         stage: intruder
       - type: message
         speaker: "旁白"
-        text: "话音未落，门外一阵急促脚步踏碎水洼。半扇破门被人一脚踹开，冷雨和风一起灌进殿里。"
+        text: "门外水洼被踏碎，半扇破门轰地被踹开，冷雨卷着风灌满破殿。"
       - type: show_npc
         npc: temple_black_clad
       - type: message
         speaker: "黑衣人"
-        text: "果然躲在这儿。屋里不管有几个，今夜一个别留。"
+        text: "果然躲在这儿。……怎么还多个避雨的？罢了，一并清了。"
       - type: message
         speaker: "受伤老镖师"
-        text: "后生，别让他摸到神龛那边！他左肋挨过我一剑，撑不了几招！"
+        text: "后生，拦住他！别让他过神龛——他挨了我一剑，站不稳了！"
 
   - id: old_escort_urges_fight
     trigger:
@@ -70,7 +70,7 @@ events:
     actions:
       - type: message
         speaker: "受伤老镖师"
-        text: "他左肋挨过我一剑，脚下已经虚了，只是硬撑着。别让他靠近神龛那边的孩子！"
+        text: "别让他靠近神龛！他左肋在淌血，撑不了几下！"
 
   - id: young_escort_urges_fight
     trigger:
@@ -83,7 +83,7 @@ events:
     actions:
       - type: message
         speaker: "灰衣少年"
-        text: "他剑上还有血……我的腿不听使唤，你小心！"
+        text: "你当心……他换左手拿剑了！"
 
   - id: black_clad_forces_fight
     trigger:
@@ -96,7 +96,7 @@ events:
     actions:
       - type: message
         speaker: "黑衣人"
-        text: "路过躲雨的？算你倒霉，既然撞见了，就别想活着出这座庙。"
+        text: "挡路？那便先收你。"
       - type: set_stage
         quest: weiyuan_bloody_case
         stage: duel
@@ -119,10 +119,10 @@ events:
         stage: escort_dying
       - type: message
         speaker: "旁白"
-        text: "黑衣人仰面栽在门槛边。老镖师扶着断柱想站起来，脚下一软，又重重滑坐回去。"
+        text: "黑衣人仰面栽在门槛上。老镖师扶着断柱想撑起身，膝头一软，重重滑坐回积水里。"
       - type: message
         speaker: "旁白"
-        text: "黑衣人的袖口翻开，腕上刺着一圈细密墨线，像一道没写完的符。他左肋的剑伤还在往外冒血。"
+        text: "黑衣人滑落的袖口下，手腕刺着一圈极细的墨线，像一道没画完的符。"
       - type: set_flag
         flag: weiyuan.saw_ink_mark
 
@@ -137,7 +137,7 @@ events:
     actions:
       - type: message
         speaker: "灰衣少年"
-        text: "陈伯……陈伯的血止不住了，你快来看看！"
+        text: "陈伯……血止不住了，你快来看看！"
 
   - id: old_escort_last_request
     trigger:
@@ -150,7 +150,7 @@ events:
     actions:
       - type: message
         speaker: "受伤老镖师"
-        text: "我不行了……包袱底有三十文钱，还有这趟镖的底单。带这孩子进开封城……去南渡的威远分局，找骆主事……"
+        text: "撑不住了……包袱里有底单和散钱。替我把少爷带进开封，南渡威远分局，找骆……找骆主事……"
       - type: give_money
         amount: 30
       - type: give_item
@@ -160,10 +160,10 @@ events:
         ms: 1800
       - type: message
         speaker: "受伤老镖师"
-        text: "要是分局也……也出事了，别回头，带着孩子有多远走多远。"
+        text: "要是门前没点灯……别进去。带着人，有多远走多远。"
       - type: message
         speaker: "旁白"
-        text: "老镖师说完这句，攥着你袖子的手慢慢松了。少年扑在膝边喊了两声，见人没了声息，咬着牙把自己的斗笠摘下来，轻轻盖在陈伯脸上。"
+        text: "攥着你袖口的手慢慢松了。少年扑在膝前喊了两声陈伯，见没了应声，咬着牙摘下自己的斗笠，轻轻盖在老人脸上。"
       - type: message
         speaker: "灰衣少年"
         text: "……走吧。别让陈伯白死在这儿。"
@@ -180,7 +180,7 @@ events:
         position: [0, 0]
       - type: message
         speaker: "灰衣少年"
-        text: "顺着汴水往北就是南渡，过了州桥便是城门。我爹今夜该在柜上……我们快走，别在半道撞上另一拨人。"
+        text: "往北贴着汴水走，过州桥就是南渡。……我爹今夜在柜上，快走，天亮前兴许还来得及。"
 
   - id: young_escort_on_road
     trigger:
@@ -193,7 +193,7 @@ events:
     actions:
       - type: message
         speaker: "灰衣少年"
-        text: "北面已经能看见州桥和城灯了。威远分局就在南渡东边，我爹今夜该在柜上。"
+        text: "前头那片灯火就是州桥了。……陈伯说门前没点灯就别进，不会的，我爹今夜在柜上。"
 
   - id: reach_kaifeng_with_young_escort
     trigger:
@@ -210,10 +210,10 @@ events:
         stage: branch_gate
       - type: message
         speaker: "旁白"
-        text: "城里的灯火越过州桥映在汴水上。少年抹去脸上的雨，指向渡口东边一块黑漆门匾。"
+        text: "城里的灯火越过州桥映在汴水上。少年抹去脸上的雨，脚步却在渡口东边停住了。"
       - type: message
         speaker: "灰衣少年"
-        text: "那里就是威远分局。可门口的灯笼，怎么一盏都没点？"
+        text: "……威远分局门口的灯笼，一盏也没点。"
 
   - id: young_escort_at_branch_gate
     trigger:
@@ -226,7 +226,7 @@ events:
     actions:
       - type: message
         speaker: "灰衣少年"
-        text: "门没上闩，里面却没有灯。你若肯，再陪我走到前厅。"
+        text: "门没上闩……里头黑着。你，能再陪我走进去看一眼吗？"
 
   - id: enter_weiyuan_branch_hall
     trigger:
@@ -240,15 +240,15 @@ events:
     actions:
       - type: message
         speaker: "旁白"
-        text: "前厅门扇半开。镖旗被砍断，账册散在血水里，廊柱后倒着几名镖师，已经没了声息。"
+        text: "前厅的门虚掩着。砍断的镖旗泡在血水里，账册撒了一地，廊柱后歪斜倒着几名镖师。"
       - type: delay
         ms: 1600
       - type: message
         speaker: "灰衣少年"
-        text: "早上出镖时，他们还在点账……爹！娘！"
+        text: "……周叔？李师兄？……爹！娘！！"
       - type: message
         speaker: "旁白"
-        text: "少年把背上的包袱往你怀里一塞，跌跌撞撞冲进了通往内院的月门。"
+        text: "少年把怀里的包袱狠狠塞进你手里，踉跄着冲进了后院月门。"
       - type: give_item
         item: weiyuan_sword_manual
         amount: 1
@@ -270,20 +270,20 @@ events:
     actions:
       - type: message
         speaker: "旁白"
-        text: "内院正房的门开着，里面没有活人。少年不在这里，后门半掩，泥地上一串脚印朝河边去了。"
+        text: "正房门洞大开，屋里空无一人。后门半掩，泥地上一串湿脚印直往河边去了。"
       - type: delay
         ms: 1600
       - type: message
         speaker: "旁白"
-        text: "井台青石上留着几道剑尖划出的新痕，笔画歪斜却深，像是临走前匆忙刻下的。"
+        text: "井台青石上留着几道剑尖划出的新痕，笔画歪斜，刻得极深。"
       - type: message
         speaker: "灰衣少年（井台刻字）"
-        text: "路单和剑谱替我收着，留在我身上活不过今夜。别找我，找我的人会顺着你找来。"
+        text: "底单剑谱你先收着。别找我，他们会顺着来。"
       - type: delay
         ms: 1600
       - type: message
         speaker: "旁白"
-        text: "南渡那头忽然亮起一串灯笼，有人在喊：“威远分局出事了，快去报官！”脚步声正朝前门来。"
+        text: "前街忽然乱起来，几盏灯笼晃过墙头，有人扯着嗓子喊：“威远分局死人了！快报开封府！”杂乱的脚步声正往前门涌。"
       - type: set_flag
         flag: weiyuan.youth_separated
       - type: set_flag
@@ -294,11 +294,11 @@ events:
       - type: complete_quest
         quest: weiyuan_bloody_case
       - type: transition
-        text: "你从后门出去，贴着河堤绕到柳岸码头，身后的灯笼越聚越多。"
+        text: "你推开后门，贴着河堤阴影绕到柳岸码头，身后的灯火越聚越多。"
         ms: 2000
       - type: move_player
         map: kaifeng_city
         position: [-1, -3]
       - type: message
         speaker: "旁白"
-        text: "柳树下蹲着个抽旱烟的汉子。他看了你一眼，又看了一眼威远分局的后墙，什么也没说。"
+        text: "柳树下蹲着个抽旱烟的汉子。他抬眼扫了你一下，又望了望威远分局的后墙，磕了磕烟锅，没作声。"

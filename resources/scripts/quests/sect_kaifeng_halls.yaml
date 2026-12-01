@@ -101,7 +101,7 @@
           quest: sect_join_beggar
         - type: message
           speaker: "丐帮七袋长老韩九"
-          text: "好小子，不端架子、肯替穷苦人出头！老叫花是丐帮大梁分舵七袋长老韩九，这块青竹牌拿好，今日受封一袋弟子，先传你《丐帮缠丝棒》！练到十四级回来领分舵升袋差事。"
+          text: "好小子，不端架子、肯替穷苦人出头！老叫花是丐帮大梁分舵七袋长老韩九，这块青竹牌拿好，今日受封一袋弟子，先传你《丐帮缠丝棒》！练出火候回来领分舵升袋差事。"
 
 - id: sect_inner_beggar
   name: "堂口·大梁传信"
@@ -138,7 +138,7 @@
           npc: caoban_night_raider
         - type: message
           speaker: "丐帮七袋长老韩九"
-          text: "陈七探到盐帮今晚在汴河有大动作，还派了眼线摸到州桥船棚那边打听咱们分舵的耳目点。你缠丝棒已至十四级，去船棚把他的船期单截回来！"
+          text: "陈七探到盐帮今晚在汴河有大动作，还派了眼线摸到州桥船棚打听咱们分舵的耳目点。你缠丝棒已有火候，去船棚把他的船期单截回来！"
 
     - id: beggar_inner_fight
       trigger:
@@ -174,7 +174,7 @@
           stage: deliver_or_sell
         - type: message
           speaker: "旁白"
-          text: "你从水鬼怀里搜出一张《盐帮夜渡船期单》。既可直接带回后巷交韩九升袋，也可顺路去柳岸码头把消息卖给漕帮杜三赚一笔线人银。"
+          text: "你从水鬼怀里搜出一张《盐帮夜渡船期单》，墨迹还带着湿气——这份风声，不止北街后巷想要，柳岸码头的杜三怕是也肯出好价钱。"
 
     - id: beggar_sells_tip_to_caoban
       trigger:
@@ -217,7 +217,7 @@
           quest: sect_inner_beggar
         - type: message
           speaker: "丐帮七袋长老韩九"
-          text: "干得漂亮！今儿九爷亲自行升袋礼，封你为大梁分舵三袋执杖弟子，再把《逍遥游步》传给你。待缠丝棒修至二十六级，替分舵摆平码头的盐帮硬茬便可体面出师！"
+          text: "干得漂亮！今儿九爷亲自行升袋礼，封你为大梁分舵三袋执杖弟子，再把《逍遥游步》传给你。待缠丝棒修至纯熟，替分舵摆平码头的盐帮硬茬便可体面出师！"
 
 - id: sect_grad_beggar
   name: "出师·码头立威"
@@ -487,7 +487,7 @@
           quest: sect_join_caoban
         - type: message
           speaker: "过江鳅杜三"
-          text: "大梁分舵出师的人果然眼尖腿快！这面南渡堂铁牌归你，今日起任押船舵手，《汴河断浪刀》传你，练到十四级回来扛大旗！"
+          text: "大梁分舵出师的人果然眼尖腿快！这面南渡堂铁牌归你，今日起任押船舵手，《汴河断浪刀》传你，练出火候回来扛大旗！"
 
     - id: caoban_join_complete
       trigger:
@@ -509,7 +509,7 @@
           quest: sect_join_caoban
         - type: message
           speaker: "过江鳅杜三"
-          text: "利落！这面南渡堂铁牌收好，今日起你便是汴河南渡堂的押船舵手，这门《汴河断浪刀》传你。练到十四级回来，随我办一趟护漕大事升执旗头目。"
+          text: "利落！这面南渡堂铁牌收好，今日起你便是汴河南渡堂的押船舵手，这门《汴河断浪刀》传你。练出火候回来，随我办一趟护漕大事升执旗头目。"
 
 - id: sect_inner_caoban
   name: "堂口·汴河护漕"
@@ -597,7 +597,7 @@
           stage: report_dusan
         - type: message
           speaker: "旁白"
-          text: "提前得了丐帮风声，盐帮夜袭一败涂地。回柳岸码头向杜三报喜吧。"
+          text: "提前得了丐帮风声，盐帮夜袭一败涂地，江面上只剩几片漂远的木桨。"
 
     - id: caoban_inner_complete
       trigger:
@@ -614,7 +614,7 @@
           quest: sect_inner_caoban
         - type: message
           speaker: "过江鳅杜三"
-          text: "好兄弟！今日升你为南渡堂执旗头目，《过江踏浪步》一并传你。待断浪刀修至二十六级，去南堤芦苇滩把盐帮过江蛟打服，便可体面出师！"
+          text: "好兄弟！今日升你为南渡堂执旗头目，《过江踏浪步》一并传你。待断浪刀修至纯熟，去南堤芦苇滩把盐帮过江蛟打服，便可体面出师！"
 
 - id: sect_grad_caoban
   name: "出师·断浪平滩"
@@ -653,7 +653,7 @@
           npc: caoban_grad_raider
         - type: message
           speaker: "过江鳅杜三"
-          text: "盐帮请来了水战狠角色“过江蛟”蹲在南堤芦苇滩。你断浪刀已至二十六级，去替南渡堂把这条暗滩扫平，回来便放你体面出师！"
+          text: "盐帮请来了水战狠角色“过江蛟”蹲在南堤芦苇滩。你断浪刀已见火候，去替南渡堂把这条暗滩扫平，回来便放你体面出师！"
 
     - id: caoban_grad_fight
       trigger:
@@ -754,7 +754,7 @@
           stage: report_mate
         - type: message
           speaker: "旁白"
-          text: "官仓水口封签完好，几条漕船正有序卸货。回船棚找水牛张复命吧。"
+          text: "官仓水口封签完好，几条漕船正有序卸货，水路一时风平浪静。"
 
     - id: sect_job_caoban_finish
       trigger:
@@ -908,7 +908,7 @@
           quest: sect_join_saltgang
         - type: message
           speaker: "盐帮香主罗七"
-          text: "有种！既敢替我挡捕房的探子，这块暗盐黑印你收着，今日起便是盐帮黄河芦苇分坛的暗滩脚夫，《五毒蚀骨掌》亲传于你。练到十四级回来接夜渡私盐的大活！"
+          text: "有种！既敢替我挡捕房的探子，这块暗盐黑印你收着，今日起便是盐帮黄河芦苇分坛的暗滩脚夫，《五毒蚀骨掌》亲传于你。练出火候回来接夜渡私盐的大活！"
 
 - id: sect_inner_saltgang
   name: "堂口·夜渡暗盐"
@@ -983,7 +983,7 @@
           stage: hand_pawnshop
         - type: message
           speaker: "旁白"
-          text: "漕帮暗哨被你放翻在巷角，趁巡街差役没来，快去西市当铺找秦朝奉交货。"
+          text: "漕帮暗哨被你放翻在巷角，远处已传来巡街梆子声，怀里那包油布暗盐得趁早送进西市当铺。"
 
     - id: saltgang_inner_pawnshop
       trigger:
@@ -1021,7 +1021,7 @@
           quest: sect_inner_saltgang
         - type: message
           speaker: "盐帮香主罗七"
-          text: "哈哈，杜三的暗哨挡不住你，秦朝奉也认了账！今日起升你为黄河分坛私盐香头，《夜渡鬼头刀》传你，百文红利拿去花！待五毒掌修至二十六级，破开官府封堤便可自立出师。"
+          text: "哈哈，杜三的暗哨挡不住你，秦朝奉也认了账！今日起升你为黄河分坛私盐香头，《夜渡鬼头刀》传你，红利拿去花！待五毒掌修至纯熟，破开官府封堤便可自立出师。"
 
 - id: sect_grad_saltgang
   name: "出师·夜破封堤"
@@ -1144,7 +1144,7 @@
           stage: drop_pawnshop
         - type: message
           speaker: "暗滩哨子泥鳅刘"
-          text: "香头/兄弟，这包精盐趁巡街换班送去西市当铺暗柜，回来六十八文现钱立结！"
+          text: "兄弟，这包精盐趁巡街换班送去西市当铺暗柜，回来现钱立结！"
 
     - id: sect_job_saltgang_deliver
       trigger:

@@ -109,7 +109,7 @@
           flag: kaifeng.banker_briefed
         - type: message
           speaker: "算盘孙"
-          text: "新在开封落脚？记几笔账准没错：东巷赵铁匠打兵器，仁和药铺和太湖水榭卖伤药，西市当铺能折价淘旧货、也能收你在外头捡的杂物。手头宽裕了，钱庄随时给你兑百文票。"
+          text: "刚在开封落脚？算盘珠子拨清了才不吃亏：打铁去东巷找老赵，买药认仁和铺或太湖水榭，外头捡的杂货西市当铺都吃进。手头宽裕了，来我这儿换百文票轻省些。"
 
     - id: notice_clerk_updates_fame
       trigger:
@@ -175,7 +175,7 @@
           amount: 18
         - type: message
           speaker: "旁白"
-          text: "你自小翻山跑腿，一眼便看出棚外那串脚印步幅急促，是往北面黄河南堤方向去的。你在旧弓袋底翻出一包防身金创药和几枚散落的铜钱。"
+          text: "你蹲身扫了眼棚外泥印，步幅乱而急，是往北面黄河南堤去的。翻开旧弓袋，底里压着一包金创药和几枚散钱。"
 
     - id: explore_hunter_shed_default
       trigger:
@@ -216,7 +216,7 @@
           amount: 1
         - type: message
           speaker: "旁白"
-          text: "你在药坡蹲身细辨，凭着家传辨药的眼力，不仅采了一把品相极佳的车前与野三七，还在石缝里找到采药人遗落的一粒回气丸。"
+          text: "你在坡边蹲身捻了捻草叶，挑出一把品相极好的车前与野三七，石缝里还压着采药人落下一粒回气丸。"
 
     - id: explore_herb_slope_gathering
       trigger:
@@ -239,7 +239,7 @@
           amount: 1
         - type: message
           speaker: "旁白"
-          text: "幼年入山采药的本事还没丢。你避开毒草，顺手采下一把鲜嫩三七，又在旧竹篓印旁拾到一粒回气丸。"
+          text: "你顺手拨开边上几株毒草，专挑根茎肥厚的野三七采了一把，旧竹篓印旁还滚着一粒回气丸。"
 
     - id: explore_herb_slope_default
       trigger:
@@ -294,7 +294,7 @@
           amount: 20
         - type: message
           speaker: "旁白"
-          text: "茶寮壁上题着一首残破的旧京行旅诗。你幼年夜读旧书，随口补全了缺落的下句，邻桌老儒抚掌大笑，硬塞给你一包清心散与二十文茶资，还顺嘴提了句山门前的明心知客僧年轻时使过一手好齐眉棍。"
+          text: "茶寮壁上题着一首残破的行旅诗，下句被烟熏得缺了几个字。你随口念出原句，邻桌老儒抚掌大笑，硬塞来一包清心散和二十文茶资，顺嘴提了句山门前的明心知客僧年轻时使过一手好齐眉棍。"
 
     - id: explore_baima_tea_shed_default
       trigger:
@@ -331,7 +331,7 @@
           amount: 15
         - type: message
           speaker: "旁白"
-          text: "青石阶被洛水浸得发滑，你脚尖一沾便借力稳住——幼年在河岸追着渡船奔跑练出的脚感仍在。岸边卖鱼翁看得啧啧称奇，顺手抛来几枚铜钱讨个彩头。"
+          text: "青石阶被洛水浸得发滑，你脚尖一沾便借力稳住，半点没打滑。岸边卖鱼翁看得啧啧称奇，顺手抛来几枚铜钱讨个彩头。"
 
     - id: explore_dali_gear_room
       trigger:
@@ -366,7 +366,7 @@
           flag: explore.dali_oath_wall
         - type: message
           speaker: "旁白"
-          text: "誓墙上刻着历代护路人的名讳与风雪夜守车的规矩。想起从前寒夜守门不敢合眼的滋味，你对段氏如今退居护路的苦心多了几分感同身受。"
+          text: "誓墙上刻着历代护路人的名讳与风雪夜守车的规矩。你盯着那几行字站了片刻，领口里仿佛又灌进了腊月守门时的冷风。"
 
     - id: explore_taihu_decoction_room_med
       trigger:
@@ -386,7 +386,7 @@
           amount: 1
         - type: message
           speaker: "旁白"
-          text: "煎药房炉火正旺，一只砂罐眼看要扑锅。你凭着医药世家的习惯顺手撤炭压火、留住药汽，刚进门的药童感激不已，悄悄塞给你一粒水榭秘制的太湖续脉丹。"
+          text: "煎药房炉火正旺，一只砂罐眼看要扑锅。你顺手撤了半块炭压住火头，刚进门的药童松了口气，悄悄塞来一粒太湖续脉丹。"
 
     - id: explore_taihu_decoction_room_default
       trigger:
@@ -461,4 +461,4 @@
           flag: echo.hall_disciple_courtyard
         - type: message
           speaker: "武馆大师兄石磊"
-          text: "看你指节上的老茧，小时候没少偷偷打木桩吧？有这股狠劲，跟我切磋不用客气，直接动手便是！"
+          text: "你指节上这层老茧，没少砸硬木桩吧？跟我切磋不必收手，直接来！"
