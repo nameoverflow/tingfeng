@@ -47,8 +47,9 @@ function ensurePaperPattern(ctx) {
   let seed = 1337;
   const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
   for (let i = 0; i < 950; i++) {
+    const x = rand() * 192, y = rand() * 192;
     tctx.fillStyle = rand() > 0.42 ? "rgba(72,56,38,0.036)" : "rgba(255,253,246,0.068)";
-    tctx.fillRect(rand() * 192, rand() * 192, 1 + rand() * 2.2, 1 + (rand() > 0.7 ? 0.8 : 0));
+    tctx.fillRect(x, y, 1 + rand() * 2.2, 1 + (rand() > 0.7 ? 0.8 : 0));
   }
   for (let i = 0; i < 64; i++) {
     const x = rand() * 192, y = rand() * 192, len = 10 + rand() * 26;

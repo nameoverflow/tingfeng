@@ -110,6 +110,9 @@ def dictEntries(): List (String, String, String) = [
     ("art.type.spear", "枪法", "Spear"),
     ("art.type.staff", "棍法", "Staff"),
     ("resource.hp", "气血", "HP"),
+    ("gender.male", "男", "Male"),
+    ("gender.female", "女", "Female"),
+    ("gender.unknown", "未定", "Unset"),
 ]
 
 def dictCache: Cell (Option (Map String String, Map String String)) = cellNew(None)

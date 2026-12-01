@@ -537,12 +537,11 @@ pub data ActiveSkillTarget : Eq {
 }
 
 pub def decodeActiveSkillTarget(): Decoder ActiveSkillTarget =
-    decodeEnum("ActiveSkillTarget", (raw) -> {
-        let s = strToLowerAscii(raw);
-        if (s == "single") Some(SingleTarget)
-        else if (s == "all") Some(AllTarget)
-        else if (s == "self") Some(SelfTarget)
-        else None
+    decodeEnum("ActiveSkillTarget", (raw) -> match raw {
+        "Single" -> Some(SingleTarget), "single" -> Some(SingleTarget),
+        "All" -> Some(AllTarget), "all" -> Some(AllTarget),
+        "Self" -> Some(SelfTarget), "self" -> Some(SelfTarget),
+        _ -> None,
     })
 
 pub data AnimationRef {
