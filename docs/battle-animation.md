@@ -229,6 +229,8 @@ registerCustomVfx("blade_fan", ({ vfx, progress, direction, anchor, reduced }) =
 
 动作里的帧 ID 就是 SVG 姿势 ID。持剑与空手共用同一套站姿与反应姿势（idle、hurt、dodge、guard），不按伤害来源区分；持剑时剑由骨架差异（rigs.sword）画在手里。
 
+待机 `idle` 在 `poses.idle.rigs` 里只为空手与持剑单独定姿（刀、枪、棍沿用各自 rig）：两脚错开、双膝都屈、重心落在两脚之间、上身微向前压。空手是前手立掌、后拳护胸；持剑是剑指向前引向对手、剑从身前斜挑向上，两手一高一低分开，不再把空手举到脑后。舞台上的待机不是定格：`idleBreathPose` 按墙钟叠加约 3 秒一次的呼吸（胯与胸微微起落、两臂随之开合）和约 5 秒一次的重心游移（胯轻移、剑尖微晃），脚不动、由膝盖吸收。减弱动态模式下用静态 idle。战斗中待机按 80ms 的同步节拍重绘，这个幅度下不会看出跳帧。
+
 背景保留 `client/src/assets/battle/ink-stage-v1/backdrop.webp`。SVG 替换的设计与 QA 记录位于 `harness/animation-qa/runs/svg-silhouette-v1/`。
 
 ## Agent 制作和验收

@@ -673,6 +673,31 @@ pub def svgPose(lib: PoseLibrary, pid: String, rig: CombatStyle): SvgPose =
 pub def blendPose(lib: PoseLibrary, fromId: String, toId: String, amt: Float, rig: CombatStyle): SvgPose =
     poseFromParams(lib.plBones, blendParams(lookupParams(lib, rig, fromId), lookupParams(lib, rig, toId), amt))
 
+// The idle stance kept alive: a breath of about three seconds lifts the hips
+// and chest and opens the arms, and a slower weight shift lets the hips sway
+// and the weapon tip drift. Feet stay planted, so the knees take the motion.
+pub def idleBreathPose(lib: PoseLibrary, rig: CombatStyle, clockMs: Float): SvgPose = {
+    let p = lookupParams(lib, rig, "idle");
+    let breath = sin(clockMs / 3000.0 * 6.2831853);
+    let drift = sin(clockMs / 5300.0 * 6.2831853 + 1.3);
+    let (hx, hy) = p.ppHip;
+    let (au, af) = p.ppArm;
+    let (bu, bf) = p.ppBackArm;
+    poseFromParams(lib.plBones, MkPoseParams {
+        ppHip: (hx + drift * 1.2, hy - breath * 1.6),
+        ppTorso: p.ppTorso - breath * 1.8,
+        ppHead: p.ppHead - breath * 0.8,
+        ppArm: (au + breath * 1.5, af - breath * 1.5 + drift * 2.0),
+        ppBackArm: (bu - breath * 1.5, bf - breath * 2.5),
+        ppFoot: p.ppFoot,
+        ppBackFoot: p.ppBackFoot,
+        ppKnees: p.ppKnees,
+        ppBlade: p.ppBlade + drift * 3.0 - breath * 1.2,
+        ppTassel: p.ppTassel,
+        ppHands: p.ppHands,
+    })
+}
+
 pub def shiftPose(p: SvgPose, dx: Float, dy: Float): SvgPose = {
     let mv = (pt: (Float, Float)) -> match pt { (x, y) -> (x + dx, y + dy) };
     MkSvgPose {

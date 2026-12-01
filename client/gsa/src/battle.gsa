@@ -22,7 +22,7 @@ use pose.{
     WeaponVisual, weaponRigStyle, weaponTipLength,
     VisualProfile,
     SvgPose, MkSvgPose, PoseLibrary,
-    svgSwordLength, svgPose, blendPose, shiftPose, reachWith
+    svgSwordLength, svgPose, blendPose, idleBreathPose, shiftPose, reachWith
 }
 use catalog.{
     PinPoint, PinHand, PinFoot, PinBlade,
@@ -688,9 +688,10 @@ pub def sampleSvgPose(
     style: CombatStyle,
     weapon: WeaponVisual,
     frameId: String,
-    reduced: Bool
+    reduced: Bool,
+    clockMs: Float
 ): SvgPose = {
-    let idleP = svgPose(lib, "idle", style);
+    let idleP = if (reduced) svgPose(lib, "idle", style) else idleBreathPose(lib, style, clockMs);
     match mTl {
         None -> idleP,
         Some(tl) ->
