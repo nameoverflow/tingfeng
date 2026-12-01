@@ -1042,8 +1042,8 @@ def handShapes(elbow: (Float, Float), wrist: (Float, Float), shape: HandShape, k
     Cons(sCircle(wrist, 3.7 * k), hand)
 }
 
-// Hands that hold nothing read as a plain round mass at this scale; palm and
-// finger outlines only add noise to the silhouette.
+// Every hand, empty or gripping, is a plain round mass at this scale; fist,
+// palm and finger outlines only add noise to the silhouette.
 def roundHandShapes(elbow: (Float, Float), wrist: (Float, Float), k: Float): List ShapePrim = {
     let dir = ptUnit(ptSub(elbow, wrist));
     [sCircle(wrist, 3.7 * k), sCircle(ptAdd(wrist, dir, -3.0 * k), 5.0 * k)]
@@ -1324,8 +1324,7 @@ pub def buildActorParts(
                 frontArmor,
                 listAppend(
                     weaponShapes,
-                    if (gripping) handShapes(p.spElbow, p.spHand, HandFist, k)
-                    else roundHandShapes(p.spElbow, p.spHand, k)
+                    roundHandShapes(p.spElbow, p.spHand, k)
                 )
             )
         )
