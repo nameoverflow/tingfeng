@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "bones": {"torso": 42, "neck": -1, "headRadius": 15, "upperArm": 26, "forearm": 24, "thigh": 34, "shin": 33},
+  "bones": {"torso": 42, "neck": -1, "headRadius": 13, "upperArm": 26, "forearm": 24, "thigh": 34, "shin": 33},
   "base": {"hip": [-4, -56], "torso": -84, "head": -86, "arm": [30, -20], "backArm": [62, -22], "foot": [26, 0], "backFoot": [-30, 0], "knees": [1, 1], "blade": -40, "tassel": [-20, -10], "hands": ["fist", "fist"]},
   "rigs": {
     "fist": {},
@@ -10,7 +10,7 @@
     "staff": {"hands": ["fist", "fist"], "hip": [-8, -50], "torso": -78, "arm": [62, -6], "backArm": [132, 68], "blade": -26, "foot": [34, 0], "backFoot": [-40, 0]}
   },
   "poses": {
-    "idle": {"rigs": {"fist": {"hands": ["palm", "fist"], "hip": [-4, -50], "torso": -74, "head": -80, "foot": [30, 0], "backFoot": [-37, 0], "arm": [35, -40], "backArm": [85, -60]}, "sword": {"hip": [-5, -50], "torso": -76, "head": -80, "foot": [31, 0], "backFoot": [-38, 0], "arm": [60, -8], "backArm": [58, -86], "blade": -4}}},
+    "idle": {"rigs": {"fist": {"hands": ["palm", "fist"], "hip": [-4, -50], "torso": -74, "head": -80, "foot": [30, 0], "backFoot": [-37, 0], "arm": [35, -40], "backArm": [85, -60]}, "sword": {"hip": [-5, -50], "torso": -76, "head": -80, "foot": [31, 0], "backFoot": [-38, 0], "arm": [85, 12], "backArm": [30, -40], "blade": -38}}},
     "idle_high": {"extends": "idle", "rigs": {"sword": {"hip": [-5, -51], "torso": -78, "head": -80, "arm": [-142, -96], "backArm": [62, -62], "blade": 2}}},
     "approach": {"set": {"hip": [-6, -54], "torso": -52, "head": -48, "arm": [150, 142], "backArm": [165, 158], "foot": [24, -20], "backFoot": [-46, -6], "blade": 188, "tassel": [40, -60]}, "rigs": {"sword": {"arm": [145, 136], "backArm": [160, 152]}}},
     "approach_step_in": {"extends": "approach"},

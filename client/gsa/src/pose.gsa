@@ -1086,11 +1086,17 @@ def headShape(center: (Float, Float), up: (Float, Float), r: Float): ShapePrim =
         },
     }
 
-def femaleHeadShape(center: (Float, Float), up: (Float, Float)): ShapePrim = {
+// The outline is drawn for the default 15-unit head; `s` scales it with the
+// skeleton's head radius.
+def femaleHeadShape(center: (Float, Float), up: (Float, Float), s: Float): ShapePrim = {
     let (cx, cy) = center;
     let (ux, uy) = up;
     sPoly(listMap(female_head.outline(), (pt) -> match pt {
-        (x, y) -> (cx - uy * x - ux * y, cy + ux * x - uy * y),
+        (x0, y0) -> {
+            let x = x0 * s;
+            let y = y0 * s;
+            (cx - uy * x - ux * y, cy + ux * x - uy * y)
+        },
     }))
 }
 
@@ -1258,7 +1264,8 @@ pub def buildActorParts(
     let bx = uy;
     let by = -ux;
     let headBack = (bx, by);
-    let headC = if (isFemale) ptAdd(p.spHead, headUp, 3.2) else p.spHead;
+    let headScale = b.bHeadRadius / 15.0;
+    let headC = if (isFemale) ptAdd(p.spHead, headUp, 3.2 * headScale) else p.spHead;
     let (hcx, hcy) = headC;
     let root = ptAdd(ptAdd(headC, headUp, headR * 0.5), headBack, headR * 0.62);
     let (rx, ry) = root;
@@ -1288,7 +1295,7 @@ pub def buildActorParts(
         sPoly(ribbonPts([chest, waist, p.spHip], [chestR, waistR, pelvisR], [chestR, waistR, pelvisR])),
         sCircle(chest, chestR),
         sCircle(p.spHip, pelvisR)
-    ], if (isFemale) [femaleHeadShape(headC, headUp)] else [
+    ], if (isFemale) [femaleHeadShape(headC, headUp, headScale)] else [
         sPoly(taperPts(p.spNeck, headC, 8.0 * k, 8.0 * k)),
         headShape(headC, headUp, headR)
     ]);
@@ -1348,8 +1355,8 @@ pub def buildActorParts(
                 sPoly(ribbonPts([hPt(1.0, 4.0, 28.0, 0.0), hPt(3.0, 26.0, 28.0, sway1 * 0.8), hPt(1.0, 50.0, 28.0, sway2 * 0.9), hPt(-2.0, 68.0, 28.0, sway2 * 1.1)], [2.2, 2.0, 1.4, 0.3], [2.2, 2.0, 1.4, 0.3])),
                 sPoly(ribbonPts([looseRoot, hPt(6.0, 10.0, 22.0, 0.0), hPt(9.0, 32.0, 22.0, sway1), hPt(5.0, 61.0, 22.0, sway2)], [4.2, 4.6, 3.4, 0.4], [4.2, 4.6, 3.4, 0.4])),
                 sPoly(taperPts(ptAdd(bun, pinDir, -9.0), ptAdd(bun, pinDir, 15.0), 1.5, 0.6)),
-                sCircle(bun, 6.8),
-                sCircle(bunTop, 4.6)
+                sCircle(bun, 6.8 * headScale),
+                sCircle(bunTop, 4.6 * headScale)
             ];
             let hb = listAppend(hShapes, bodyShapes);
             (
