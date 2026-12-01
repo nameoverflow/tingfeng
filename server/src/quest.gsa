@@ -1,75 +1,63 @@
-// Quest Definitions, Story Trigger/Condition/Action Algebra (`tagged` Sum Decoders),
-// and Per-Player Story State (`quest`).
+// Quest Definitions, Story Trigger/Condition/Action Algebra, and Per-Player Story State (`quest`).
 
-use std.option.{Option, Some, None}
+use std.result.Ok
+use std.map.{Map, mapNew, mapInsert}
 use std.codec.{
     Encode, encode, object, (:=),
     Decoder, (|>), succeed, int, str, list, at, req, withDefault, tagged
 }
-use fp.{Lens, lens}
-use ordmap.{
-    OrdMap, OrdSet,
-    mapEmpty, mapFilter, mapKeys,
-    setEmpty, setFromList
+use fp.{
+    Set, mapEntriesList, listForEach,
+    asObj, reqField, defField, reqStr, defInt, defList
 }
 use yaml.Configurable
 use entity.{
     Character, mapD,
-    decodePos, decodeStrOrdMap, encodeStrOrdMap, decodeOrdSet, encodeOrdSet
+    decodePos, decodeStrMap, encodeStrMap, decodeSet, encodeStrSet
 }
 
 pub data QuestObjective {
-    MkQuestObjective {
-        questObjectiveStage: String,
-        questObjectiveText: String,
-    },
+    questObjectiveStage: String,
+    questObjectiveText: String,
 }
 
 pub def decodeQuestObjective(): Decoder QuestObjective =
-    succeed((st) -> (txt) -> MkQuestObjective { questObjectiveStage: st, questObjectiveText: txt })
-        |> req("stage", str)
-        |> req("text", str)
+    Decoder((v) -> {
+        let fs = asObj(v)?;
+        Ok(QuestObjective { questObjectiveStage: reqStr(fs, "stage")?, questObjectiveText: reqStr(fs, "text")? })
+    })
 
 pub data QuestRewardItem {
-    MkQuestRewardItem {
-        questRewardItemId: String,
-        questRewardItemAmount: Int,
-    },
+    questRewardItemId: String,
+    questRewardItemAmount: Int,
 }
 
 pub def decodeQuestRewardItem(): Decoder QuestRewardItem =
-    succeed((id) -> (amt) -> MkQuestRewardItem { questRewardItemId: id, questRewardItemAmount: amt })
-        |> req("id", str)
-        |> withDefault("amount", int, 1)
+    Decoder((v) -> {
+        let fs = asObj(v)?;
+        Ok(QuestRewardItem { questRewardItemId: reqStr(fs, "id")?, questRewardItemAmount: defInt(fs, "amount", 1)? })
+    })
 
 pub data QuestReward {
-    MkQuestReward {
-        questRewardMoney: Int,
-        questRewardItems: List QuestRewardItem,
-        questRewardCombatExp: Int,
-        questRewardPotential: Int,
-    },
+    questRewardMoney: Int,
+    questRewardItems: List QuestRewardItem,
+    questRewardCombatExp: Int,
+    questRewardPotential: Int,
 }
 
 pub def emptyQuestReward(): QuestReward =
-    MkQuestReward {
-        questRewardMoney: 0,
-        questRewardItems: Nil,
-        questRewardCombatExp: 0,
-        questRewardPotential: 0,
-    }
+    QuestReward { questRewardMoney: 0, questRewardItems: Nil, questRewardCombatExp: 0, questRewardPotential: 0 }
 
 pub def decodeQuestReward(): Decoder QuestReward =
-    succeed((m) -> (it) -> (ce) -> (pot) -> MkQuestReward {
-        questRewardMoney: m,
-        questRewardItems: it,
-        questRewardCombatExp: ce,
-        questRewardPotential: pot,
+    Decoder((v) -> {
+        let fs = asObj(v)?;
+        Ok(QuestReward {
+            questRewardMoney: defInt(fs, "money", 0)?,
+            questRewardItems: defList(fs, "items", decodeQuestRewardItem())?,
+            questRewardCombatExp: defInt(fs, "combat_exp", 0)?,
+            questRewardPotential: defInt(fs, "potential", 0)?,
+        })
     })
-        |> withDefault("money", int, 0)
-        |> withDefault("items", list(decodeQuestRewardItem()), Nil)
-        |> withDefault("combat_exp", int, 0)
-        |> withDefault("potential", int, 0)
 
 // ============================================================================
 // Story Triggers, Conditions & Actions (`tagged` Combinators)
@@ -168,49 +156,42 @@ pub def decodeStoryAction(): Decoder StoryAction =
     ])
 
 pub data QuestEvent {
-    MkQuestEvent {
-        questEventId: String,
-        questEventTrigger: StoryTrigger,
-        questEventConditions: List StoryCondition,
-        questEventActions: List StoryAction,
-    },
+    questEventId: String,
+    questEventTrigger: StoryTrigger,
+    questEventConditions: List StoryCondition,
+    questEventActions: List StoryAction,
 }
 
 pub def decodeQuestEvent(): Decoder QuestEvent =
-    succeed((id) -> (tr) -> (cs) -> (acts) -> MkQuestEvent {
-        questEventId: id,
-        questEventTrigger: tr,
-        questEventConditions: cs,
-        questEventActions: acts,
+    Decoder((v) -> {
+        let fs = asObj(v)?;
+        Ok(QuestEvent {
+            questEventId: reqStr(fs, "id")?,
+            questEventTrigger: reqField(fs, "trigger", decodeStoryTrigger())?,
+            questEventConditions: defList(fs, "conditions", decodeStoryCondition())?,
+            questEventActions: reqField(fs, "actions", list(decodeStoryAction()))?,
+        })
     })
-        |> req("id", str)
-        |> req("trigger", decodeStoryTrigger())
-        |> withDefault("conditions", list(decodeStoryCondition()), Nil)
-        |> req("actions", list(decodeStoryAction()))
 
 pub data Quest {
-    MkQuest {
-        questId: String,
-        questName: String,
-        questObjectives: List QuestObjective,
-        questReward: QuestReward,
-        questEvents: List QuestEvent,
-    },
+    questId: String,
+    questName: String,
+    questObjectives: List QuestObjective,
+    questReward: QuestReward,
+    questEvents: List QuestEvent,
 }
 
 pub def decodeQuest(): Decoder Quest =
-    succeed((id) -> (nm) -> (objs) -> (rew) -> (evs) -> MkQuest {
-        questId: id,
-        questName: nm,
-        questObjectives: objs,
-        questReward: rew,
-        questEvents: evs,
+    Decoder((v) -> {
+        let fs = asObj(v)?;
+        Ok(Quest {
+            questId: reqStr(fs, "id")?,
+            questName: reqStr(fs, "name")?,
+            questObjectives: defList(fs, "objectives", decodeQuestObjective())?,
+            questReward: defField(fs, "reward", decodeQuestReward(), emptyQuestReward())?,
+            questEvents: reqField(fs, "events", list(decodeQuestEvent()))?,
+        })
     })
-        |> req("id", str)
-        |> req("name", str)
-        |> withDefault("objectives", list(decodeQuestObjective()), Nil)
-        |> withDefault("reward", decodeQuestReward(), emptyQuestReward())
-        |> req("events", list(decodeQuestEvent()))
 
 instance Configurable Quest {
     def configId(q) = q.questId
@@ -222,81 +203,49 @@ instance Configurable Quest {
 // ============================================================================
 
 pub data PlayerStoryState {
-    MkPlayerStoryState {
-        storyQuestStages: OrdMap String String,
-        storyFlags: OrdSet String,
-        storyHiddenNpcs: OrdSet String,
-        storyJobStreaks: OrdMap String Int,
-    },
+    storyQuestStages: Map String String,
+    storyFlags: Set String,
+    storyHiddenNpcs: Set String,
+    storyJobStreaks: Map String Int,
 }
 
 pub def newPlayerStoryState(): PlayerStoryState =
-    MkPlayerStoryState {
-        storyQuestStages: mapEmpty(),
-        storyFlags: setEmpty(),
-        storyHiddenNpcs: setEmpty(),
-        storyJobStreaks: mapEmpty(),
+    PlayerStoryState {
+        storyQuestStages: mapNew(),
+        storyFlags: mapNew(),
+        storyHiddenNpcs: mapNew(),
+        storyJobStreaks: mapNew(),
     }
 
-pub def newPlayerStoryStateFor(chars: OrdMap String Character): PlayerStoryState = {
-    let hidden = setFromList(mapKeys(mapFilter(chars, (c) -> c.charInitiallyHidden)));
-    MkPlayerStoryState {
-        storyQuestStages: mapEmpty(),
-        storyFlags: setEmpty(),
+pub def newPlayerStoryStateFor(chars: Map String Character): PlayerStoryState = {
+    let hidden: Set String = mapNew();
+    listForEach(mapEntriesList(chars), (p) -> match p {
+        (cid, c) -> if (c.charNpc.charInitiallyHidden) mapInsert(hidden, cid, ()),
+    });
+    PlayerStoryState {
+        storyQuestStages: mapNew(),
+        storyFlags: mapNew(),
         storyHiddenNpcs: hidden,
-        storyJobStreaks: mapEmpty(),
+        storyJobStreaks: mapNew(),
     }
 }
 
-pub def storyQuestStagesL(): Lens PlayerStoryState (OrdMap String String) =
-    lens((s) -> s.storyQuestStages, (s, v) -> MkPlayerStoryState {
-        storyQuestStages: v,
-        storyFlags: s.storyFlags,
-        storyHiddenNpcs: s.storyHiddenNpcs,
-        storyJobStreaks: s.storyJobStreaks,
-    })
-
-pub def storyFlagsL(): Lens PlayerStoryState (OrdSet String) =
-    lens((s) -> s.storyFlags, (s, v) -> MkPlayerStoryState {
-        storyQuestStages: s.storyQuestStages,
-        storyFlags: v,
-        storyHiddenNpcs: s.storyHiddenNpcs,
-        storyJobStreaks: s.storyJobStreaks,
-    })
-
-pub def storyHiddenNpcsL(): Lens PlayerStoryState (OrdSet String) =
-    lens((s) -> s.storyHiddenNpcs, (s, v) -> MkPlayerStoryState {
-        storyQuestStages: s.storyQuestStages,
-        storyFlags: s.storyFlags,
-        storyHiddenNpcs: v,
-        storyJobStreaks: s.storyJobStreaks,
-    })
-
-pub def storyJobStreaksL(): Lens PlayerStoryState (OrdMap String Int) =
-    lens((s) -> s.storyJobStreaks, (s, v) -> MkPlayerStoryState {
-        storyQuestStages: s.storyQuestStages,
-        storyFlags: s.storyFlags,
-        storyHiddenNpcs: s.storyHiddenNpcs,
-        storyJobStreaks: v,
-    })
-
 pub def decodePlayerStoryState(): Decoder PlayerStoryState =
-    succeed((qs) -> (fl) -> (hn) -> (js) -> MkPlayerStoryState {
-        storyQuestStages: qs,
-        storyFlags: fl,
-        storyHiddenNpcs: hn,
-        storyJobStreaks: js,
+    Decoder((v) -> {
+        let fs = asObj(v)?;
+        Ok(PlayerStoryState {
+            storyQuestStages: defField(fs, "quest_stages", decodeStrMap(str), mapNew())?,
+            storyFlags: defField(fs, "flags", decodeSet(str), mapNew())?,
+            storyHiddenNpcs: defField(fs, "hidden_npcs", decodeSet(str), mapNew())?,
+            storyJobStreaks: defField(fs, "job_streaks", decodeStrMap(int), mapNew())?,
+        })
     })
-        |> withDefault("quest_stages", decodeStrOrdMap(str), mapEmpty())
-        |> withDefault("flags", decodeOrdSet(str), setEmpty())
-        |> withDefault("hidden_npcs", decodeOrdSet(str), setEmpty())
-        |> withDefault("job_streaks", decodeStrOrdMap(int), mapEmpty())
 
 instance Encode PlayerStoryState {
     def encode(s) = object([
-        "quest_stages" := encodeStrOrdMap(s.storyQuestStages),
-        "flags"        := encodeOrdSet(s.storyFlags),
-        "hidden_npcs"  := encodeOrdSet(s.storyHiddenNpcs),
-        "job_streaks"  := encodeStrOrdMap(s.storyJobStreaks),
+        "quest_stages" := encodeStrMap(s.storyQuestStages),
+        "flags"        := encodeStrSet(s.storyFlags),
+        "hidden_npcs"  := encodeStrSet(s.storyHiddenNpcs),
+        "job_streaks"  := encodeStrMap(s.storyJobStreaks),
     ])
 }

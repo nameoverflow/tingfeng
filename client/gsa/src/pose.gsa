@@ -2,16 +2,15 @@
 
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
-use std.list.{listLen, listRev, listAppend, listMap}
+use std.list.{listLen, listRev, listAppend, listMap, listFold}
+use std.map.{Map, mapNew, mapGet, mapInsert}
 use std.codec.{Value, VNull, VStr, VArr, VObj}
 use json.parse
 use prelude.{
-    Ord, Ordering, compare,
     sin, cos, acos, atan2, sqrt, degToRad,
     absFloat, minInt, maxInt, clampInt, minFloat, maxFloat, clampFloat, fmodPos,
     optOr, listContainsStr, listNthOr, listConcatMap, intRange
 }
-use ordmap.{OrdMap, mapEmpty, mapLookup, mapLookupOr, mapKeys, mapFromList}
 use crema.gfx.{Vec2, vec2}
 use protocol.{vLookup, vFloat, fStr, fFloat, fFloatOr}
 
@@ -21,18 +20,6 @@ pub data CombatStyle {
     StyleBlade,
     StyleSpear,
     StyleStaff,
-}
-
-def styleRank(s: CombatStyle): Int = match s {
-    StyleFist -> 0,
-    StyleSword -> 1,
-    StyleBlade -> 2,
-    StyleSpear -> 3,
-    StyleStaff -> 4,
-}
-
-instance Ord CombatStyle {
-    def compare(a, b) = compare(styleRank(a), styleRank(b))
 }
 
 pub def combatStyleText(s: CombatStyle): String = match s {
@@ -217,21 +204,54 @@ def applyPartial(p: PartialParams, base: PoseParams): PoseParams = MkPoseParams 
     ppTassel: optOr(p.pmTassel, base.ppTassel),
 }
 
+data RigPartials {
+    rpFist: PartialParams,
+    rpSword: PartialParams,
+    rpBlade: PartialParams,
+    rpSpear: PartialParams,
+    rpStaff: PartialParams,
+}
+
+def emptyRigPartials(): RigPartials = {
+    let e = emptyPartial();
+    RigPartials { rpFist: e, rpSword: e, rpBlade: e, rpSpear: e, rpStaff: e }
+}
+
+def rigPartialFor(r: RigPartials, s: CombatStyle): PartialParams = match s {
+    StyleFist -> r.rpFist,
+    StyleSword -> r.rpSword,
+    StyleBlade -> r.rpBlade,
+    StyleSpear -> r.rpSpear,
+    StyleStaff -> r.rpStaff,
+}
+
+data StyleMaps {
+    smFist: Map String PoseParams,
+    smSword: Map String PoseParams,
+    smBlade: Map String PoseParams,
+    smSpear: Map String PoseParams,
+    smStaff: Map String PoseParams,
+}
+
+def styleMapFor(sm: StyleMaps, rig: CombatStyle): Map String PoseParams = match rig {
+    StyleFist -> sm.smFist,
+    StyleSword -> sm.smSword,
+    StyleBlade -> sm.smBlade,
+    StyleSpear -> sm.smSpear,
+    StyleStaff -> sm.smStaff,
+}
+
 data PoseDef {
-    MkPoseDef {
-        pdExtends: Option String,
-        pdBlend: Option (String, String, Float),
-        pdSet: PartialParams,
-        pdRigs: OrdMap CombatStyle PartialParams,
-    },
+    pdExtends: Option String,
+    pdBlend: Option (String, String, Float),
+    pdSet: PartialParams,
+    pdRigs: RigPartials,
 }
 
 pub data PoseLibrary {
-    MkPoseLibrary {
-        plBones: Bones,
-        plPoseOrder: List String,
-        plResolved: OrdMap (CombatStyle, String) PoseParams,
-    },
+    plBones: Bones,
+    plPoseOrder: List String,
+    plResolved: StyleMaps,
 }
 
 pub def allPoseIds(lib: PoseLibrary): List String = lib.plPoseOrder
@@ -491,22 +511,22 @@ def decodePartial(v: Value): PartialParams = match v {
     _ -> emptyPartial(),
 }
 
-def decodeRigsMap(v: Value): OrdMap CombatStyle PartialParams = match v {
+def decodeRigsMap(v: Value): RigPartials = match v {
     VObj(rfs) -> {
         let fp = match vLookup(rfs, "fist") { Some(fv) -> decodePartial(fv), None -> emptyPartial() };
         let sp = match vLookup(rfs, "sword") { Some(sv) -> decodePartial(sv), None -> emptyPartial() };
         let bp = match vLookup(rfs, "blade") { Some(bv) -> decodePartial(bv), None -> sp };
         let pp = match vLookup(rfs, "spear") { Some(pv) -> decodePartial(pv), None -> sp };
         let stp = match vLookup(rfs, "staff") { Some(stv) -> decodePartial(stv), None -> sp };
-        mapFromList([(StyleFist, fp), (StyleSword, sp), (StyleBlade, bp), (StyleSpear, pp), (StyleStaff, stp)])
+        RigPartials { rpFist: fp, rpSword: sp, rpBlade: bp, rpSpear: pp, rpStaff: stp }
     },
-    _ -> mapEmpty(),
+    _ -> emptyRigPartials(),
 }
 
 def decodePoseDef(v: Value): PoseDef = match v {
     VObj(fs) -> {
         let setP = match vLookup(fs, "set") { Some(sv) -> decodePartial(sv), None -> emptyPartial() };
-        let rigsP = match vLookup(fs, "rigs") { Some(rv) -> decodeRigsMap(rv), None -> mapEmpty() };
+        let rigsP = match vLookup(fs, "rigs") { Some(rv) -> decodeRigsMap(rv), None -> emptyRigPartials() };
         let blendSpec = match vLookup(fs, "blend") {
             Some(VObj(bfs)) -> match (fStr(bfs, "from"), fStr(bfs, "to"), fFloat(bfs, "amount")) {
                 (Some(fId), Some(tId), Some(amt)) -> Some((fId, tId, amt)),
@@ -514,27 +534,27 @@ def decodePoseDef(v: Value): PoseDef = match v {
             },
             _ -> None,
         };
-        MkPoseDef {
+        PoseDef {
             pdExtends: fStr(fs, "extends"),
             pdBlend: blendSpec,
             pdSet: setP,
             pdRigs: rigsP,
         }
     },
-    _ -> MkPoseDef { pdExtends: None, pdBlend: None, pdSet: emptyPartial(), pdRigs: mapEmpty() },
+    _ -> PoseDef { pdExtends: None, pdBlend: None, pdSet: emptyPartial(), pdRigs: emptyRigPartials() },
 }
 
 def resolveOnePose(
-    posesDefs: OrdMap String PoseDef,
-    rigsMap: OrdMap CombatStyle PartialParams,
+    posesDefs: Map String PoseDef,
+    rigsMap: RigPartials,
     baseParams: PoseParams,
     rig: CombatStyle,
     pid: String,
     trail: List String
 ): PoseParams =
     if (listContainsStr(trail, pid)) baseParams
-    else match mapLookup(posesDefs, pid) {
-        None -> applyPartial(mapLookupOr(rigsMap, rig, emptyPartial()), baseParams),
+    else match mapGet(posesDefs, pid) {
+        None -> applyPartial(rigPartialFor(rigsMap, rig), baseParams),
         Some(pdef) -> {
             let nextTrail = Cons(pid, trail);
             let start = match pdef.pdBlend {
@@ -545,11 +565,11 @@ def resolveOnePose(
                 ),
                 None -> match pdef.pdExtends {
                     Some(extId) -> resolveOnePose(posesDefs, rigsMap, baseParams, rig, extId, nextTrail),
-                    None -> applyPartial(mapLookupOr(rigsMap, rig, emptyPartial()), baseParams),
+                    None -> applyPartial(rigPartialFor(rigsMap, rig), baseParams),
                 },
             };
             let withSet = applyPartial(pdef.pdSet, start);
-            applyPartial(mapLookupOr(pdef.pdRigs, rig, emptyPartial()), withSet)
+            applyPartial(rigPartialFor(pdef.pdRigs, rig), withSet)
         },
     }
 
@@ -569,31 +589,43 @@ pub def parsePoseLibrary(raw: String): Result PoseLibrary String = {
             let baseParams = applyPartial(decodePartial(baseVal), defaultBaseParams());
             let rigsMap = match vLookup(fs, "rigs") {
                 Some(rv) -> decodeRigsMap(rv),
-                None -> mapEmpty(),
+                None -> emptyRigPartials(),
             };
-            let posesDefs = match vLookup(fs, "poses") {
-                Some(VObj(pfs)) -> mapFromList(listMap(pfs, (p) -> match p { (k, v) -> (k, decodePoseDef(v)) })),
-                _ -> { let _ = Err("Missing poses map")?; mapEmpty() },
+            let pfs = match vLookup(fs, "poses") {
+                Some(VObj(xs)) -> xs,
+                _ -> { let _ = Err("Missing poses map")?; Nil },
             };
-            let pids = mapKeys(posesDefs);
-            let pairsFor = (st: CombatStyle) ->
-                listMap(pids, (pid) -> ((st, pid), resolveOnePose(posesDefs, rigsMap, baseParams, st, pid, Nil)));
-            let allPairs = listConcatMap([StyleFist, StyleSword, StyleBlade, StyleSpear, StyleStaff], pairsFor);
-            Ok(MkPoseLibrary {
+            let posesDefs: Map String PoseDef = mapNew();
+            let _ = listFold(pfs, (), (_, p) -> match p { (k, v) -> mapInsert(posesDefs, k, decodePoseDef(v)) });
+            let pids = listMap(pfs, (p) -> match p { (k, _) -> k });
+            let buildMap = (st: CombatStyle) -> {
+                let mp: Map String PoseParams = mapNew();
+                let _ = listFold(pids, (), (_, pid) -> mapInsert(mp, pid, resolveOnePose(posesDefs, rigsMap, baseParams, st, pid, Nil)));
+                mp
+            };
+            Ok(PoseLibrary {
                 plBones: bones,
                 plPoseOrder: pids,
-                plResolved: mapFromList(allPairs),
+                plResolved: StyleMaps {
+                    smFist: buildMap(StyleFist),
+                    smSword: buildMap(StyleSword),
+                    smBlade: buildMap(StyleBlade),
+                    smSpear: buildMap(StyleSpear),
+                    smStaff: buildMap(StyleStaff),
+                },
             })
         },
         _ -> Err("svg-poses.json root is not an object"),
     }
 }
 
-def lookupParams(lib: PoseLibrary, rig: CombatStyle, pid: String): PoseParams =
-    match mapLookup(lib.plResolved, (rig, pid)) {
+def lookupParams(lib: PoseLibrary, rig: CombatStyle, pid: String): PoseParams = {
+    let bucket = styleMapFor(lib.plResolved, rig);
+    match mapGet(bucket, pid) {
         Some(p) -> p,
-        None -> mapLookupOr(lib.plResolved, (rig, "idle"), defaultBaseParams()),
+        None -> optOr(mapGet(bucket, "idle"), defaultBaseParams()),
     }
+}
 
 pub def svgPose(lib: PoseLibrary, pid: String, rig: CombatStyle): SvgPose =
     poseFromParams(lib.plBones, lookupParams(lib, rig, pid))

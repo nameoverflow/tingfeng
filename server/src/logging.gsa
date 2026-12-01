@@ -6,7 +6,7 @@ use std.sync.{AtomicInt, atomicNew, atomicLoad, atomicStore}
 use sys.env.getEnv
 use sys.io.eprintLn
 use sys.time.nowMs
-use fp.strToUpperAscii
+use fp.strToLowerAscii
 
 pub data LogLevel {
     LevelDebug,
@@ -34,8 +34,8 @@ def configuredMinPriority(): Int = {
     else {
         let p = match getEnv("MUD_LOG_LEVEL") {
             Some(raw) -> {
-                let s = strToUpperAscii(raw);
-                if (s == "DEBUG") 0 else if (s == "ERROR") 2 else 1
+                let s = strToLowerAscii(raw);
+                if (s == "debug") 0 else if (s == "error") 2 else 1
             },
             None -> 1,
         };

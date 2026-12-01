@@ -2,15 +2,11 @@
 
 use std.option.{Option, Some, None}
 use std.result.{Ok, Err}
-use std.list.{listRev, listAppend, listNth, listFold}
+use std.list.{listRev, listNth, listFold}
 use std.buf.{bufNew, bufPushByte, bufPushStr, bufToString}
 use std.str.strTrim
 use std.codec.{Value, VInt, VFloat}
 
-pub use std.control.{
-    Functor, fmap, Applicative, pure, ap, Monad, (>>=),
-    MonadState, get, put, modify, (<$>), (<*>), voidM
-}
 pub use std.option.{unwrapOr as optOr, isSome as optIsSome, isNone as optIsNone}
 pub use std.list.{listIsEmpty, listFilter, listAll}
 pub use std.str.strContains
@@ -19,43 +15,6 @@ pub use crema.gfx.{
     absInt, minInt, maxInt, clampInt,
     absFloat, minFloat, maxFloat, clampFloat, clamp01,
     floorInt, ceilInt, utf8DecodeAt
-}
-
-// Total Ordering (`Ord`), `Semigroup`, `Monoid`, and `MonadWriter` (kept until Phase 2 removes OrdMap/ClientM)
-pub data Ordering { Lt, EqOrd, Gt }
-pub concept Ord a { def compare(x: a, y: a): Ordering }
-instance Ord Int { def compare(a, b) = if (a < b) Lt else if (a > b) Gt else EqOrd }
-instance Ord Int64 { def compare(a, b) = if (a < b) Lt else if (a > b) Gt else EqOrd }
-instance Ord Float { def compare(a, b) = if (a < b) Lt else if (a > b) Gt else EqOrd }
-instance Ord Bool { def compare(a, b) = if (a == b) EqOrd else if (b) Lt else Gt }
-def cmpStrAt(a: String, b: String, i: Int, na: Int, nb: Int): Ordering =
-    if (i >= na && i >= nb) EqOrd
-    else if (i >= na) Lt
-    else if (i >= nb) Gt
-    else {
-        let ba = strByteAt(a, i) & 255;
-        let bb = strByteAt(b, i) & 255;
-        if (ba < bb) Lt else if (ba > bb) Gt else cmpStrAt(a, b, i + 1, na, nb)
-    }
-instance Ord String { def compare(a, b) = if (a == b) EqOrd else cmpStrAt(a, b, 0, strLen(a), strLen(b)) }
-instance (Ord a, Ord b) => Ord (a, b) {
-    def compare(p1, p2) = match (p1, p2) {
-        ((a1, b1), (a2, b2)) -> match compare(a1, a2) { EqOrd -> compare(b1, b2), other -> other },
-    }
-}
-
-pub concept Semigroup a { def (<+>)(x: a, y: a): a }
-pub concept Monoid a : Semigroup a { def empty(): a }
-instance Semigroup (List a) { def (<+>)(xs, ys) = listAppend(xs, ys) }
-instance Monoid (List a) { def empty() = Nil }
-pub def mconcat(xs): forall a. (Monoid a) => List a -> a = listFold(xs, empty(), (acc, x) -> acc <+> x)
-
-pub concept MonadWriter w m : Monad m | m -> w { def tell(out: w): m Void }
-pub def (*>>)(ma: m a, mb: m b): m b = ma >>= (_) -> mb
-pub def whenM(cond: Bool, action: () -> m Void): m Void = if (cond) action() else pure(())
-pub def forEachM(xs: List a, f: a -> m Void): m Void = match xs {
-    Nil -> pure(()),
-    Cons(h, t) -> f(h) >>= (_) -> forEachM(t, f),
 }
 
 // Numeric & IEEE-754 Helpers

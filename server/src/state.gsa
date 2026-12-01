@@ -1,52 +1,28 @@
-// Transactional MTL `Game a` Monad (`MonadState GameState`, `MonadError GameException`,
-// `MonadWriter (List PlayerResp)`, `MonadRng`), Persistent `GameState`, and Lenses (`state`).
+// Direct-Style `GameState`, `GameCtx`, Structured `GameException`, and Player Initialization (`state`).
 
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
-use std.codec.{(|>)}
-use std.list.listAppend
+use std.list.{listLen, listNth}
+use std.vec.{Vec, vecNew, vecPush, vecToList}
+use std.map.{Map, mapNew, mapGet, mapInsert}
 use std.rand.{Rng, nextRange}
-use fp.{
-    Semigroup, (<+>),
-    Functor, fmap, (<$>),
-    Applicative, pure, ap,
-    Monad, (>>=), (*>>),
-    MonadState, get, put, modify,
-    MonadError, throwErr,
-    MonadWriter, tell,
-    MonadRng, rollRange,
-    Lens, lens, (~>>), view, set, over, setF, overF, useL, assignL, overL, optOr
-}
-use ordmap.{
-    OrdMap, OrdSet,
-    mapEmpty, mapLookup, mapInsert, mapUpdate, mapFromList,
-    setEmpty, setInsert, setFromList
-}
+use fp.{Set, mapFromList, setInsert, optOr, listForEach}
 use yaml.loadConfigurableFrom
 use entity.{
     CharAction, Attacking, Dialogue, Sparring,
-    Character, MkCharacter, Player, MkPlayer,
-    Direction, directionToText, Room, GameMap, Item,
-    genderToText,
-    roomPlayerL, mapRoomsL
+    Character, Player, Direction, directionToText, Room, GameMap, Item, genderToText
 }
 use creation.{
     CharacterCreationChoice, characterCreationConfigPath,
     loadCharacterCreationConfig, applyCharacterCreationChoice
 }
-use quest.{
-    PlayerStoryState, newPlayerStoryStateFor, storyFlagsL
-}
+use quest.{PlayerStoryState, newPlayerStoryStateFor}
 use world.{
     World, WorldException, MapNotFound, RoomNotFound, ItemNotFound, CharNotFound,
-    worldExceptionText, loadAllAssets, worldMapsL
+    worldExceptionText, loadAllAssets
 }
-use message.{
-    ErrorSummary, MkErrorSummary, ActionResp, PlayerResp
-}
-use combat.{
-    Battle, Combat, CombatException, combatExceptionText, runCombatPure
-}
+use message.{ErrorSummary, ActionResp, PlayerResp}
+use combat.{Battle, CombatException, combatExceptionText}
 
 // ============================================================================
 // Queued Training & Per-Player Ephemeral Runtime State
@@ -61,82 +37,61 @@ pub data TrainingAction {
 }
 
 pub data BusyTask {
-    MkBusyTask {
-        busyAction: TrainingAction,
-        busyRemaining: Int,
-        busyTimer: Float,
-        busyCompleted: Int,
-    },
+    busyAction: TrainingAction,
+    busyRemaining: Int,
+    busyTimer: Float,
+    busyCompleted: Int,
 }
 
 pub data PlayerRuntime {
-    MkPlayerRuntime {
-        runtimeRecoveryCarry: (Float, Float, Float),
-        runtimeInjuredRemaining: Float,
-        runtimeBusy: Option BusyTask,
-        runtimeCombatInsight: Int,
-    },
+    runtimeRecoveryCarry: (Float, Float, Float),
+    runtimeInjuredRemaining: Float,
+    runtimeBusy: Option BusyTask,
+    runtimeCombatInsight: Int,
 }
 
 pub def newPlayerRuntime(): PlayerRuntime =
-    MkPlayerRuntime {
+    PlayerRuntime {
         runtimeRecoveryCarry: (0.0, 0.0, 0.0),
         runtimeInjuredRemaining: 0.0,
         runtimeBusy: None,
         runtimeCombatInsight: 0,
     }
 
-pub def runtimeInjuredL(): Lens PlayerRuntime Float =
-    lens((r) -> r.runtimeInjuredRemaining, (r, v) -> MkPlayerRuntime {
-        runtimeRecoveryCarry: r.runtimeRecoveryCarry,
-        runtimeInjuredRemaining: v,
-        runtimeBusy: r.runtimeBusy,
-        runtimeCombatInsight: r.runtimeCombatInsight,
-    })
+pub def runtimeWithInjured(r: PlayerRuntime, v: Float): PlayerRuntime =
+    PlayerRuntime { runtimeRecoveryCarry: r.runtimeRecoveryCarry, runtimeInjuredRemaining: v, runtimeBusy: r.runtimeBusy, runtimeCombatInsight: r.runtimeCombatInsight }
 
-pub def runtimeBusyL(): Lens PlayerRuntime (Option BusyTask) =
-    lens((r) -> r.runtimeBusy, (r, v) -> MkPlayerRuntime {
-        runtimeRecoveryCarry: r.runtimeRecoveryCarry,
-        runtimeInjuredRemaining: r.runtimeInjuredRemaining,
-        runtimeBusy: v,
-        runtimeCombatInsight: r.runtimeCombatInsight,
-    })
+pub def runtimeWithBusy(r: PlayerRuntime, v: Option BusyTask): PlayerRuntime =
+    PlayerRuntime { runtimeRecoveryCarry: r.runtimeRecoveryCarry, runtimeInjuredRemaining: r.runtimeInjuredRemaining, runtimeBusy: v, runtimeCombatInsight: r.runtimeCombatInsight }
 
-pub def runtimeInsightL(): Lens PlayerRuntime Int =
-    lens((r) -> r.runtimeCombatInsight, (r, v) -> MkPlayerRuntime {
-        runtimeRecoveryCarry: r.runtimeRecoveryCarry,
-        runtimeInjuredRemaining: r.runtimeInjuredRemaining,
-        runtimeBusy: r.runtimeBusy,
-        runtimeCombatInsight: v,
-    })
+pub def runtimeWithInsight(r: PlayerRuntime, v: Int): PlayerRuntime =
+    PlayerRuntime { runtimeRecoveryCarry: r.runtimeRecoveryCarry, runtimeInjuredRemaining: r.runtimeInjuredRemaining, runtimeBusy: r.runtimeBusy, runtimeCombatInsight: v }
 
 // ============================================================================
-// Persistent `GameState` & Composable Lenses
+// `GameState` & Direct-Style `GameCtx`
 // ============================================================================
 
 pub data GameState {
-    MkGameState {
-        world: World,
-        players: OrdMap String Player,
-        battles: OrdMap String Battle,
-        respawn: OrdMap String Float,
-        stories: OrdMap String PlayerStoryState,
-        isolatedBattles: OrdSet String,
-        dirtyPlayers: OrdSet String,
-        playerRuntime: OrdMap String PlayerRuntime,
-    },
+    world: World,
+    players: Map String Player,
+    battles: Map String Battle,
+    respawn: Map String Float,
+    stories: Map String PlayerStoryState,
+    isolatedBattles: Set String,
+    dirtyPlayers: Set String,
+    playerRuntime: Map String PlayerRuntime,
 }
 
 pub def newGameState(w: World): GameState =
-    MkGameState {
+    GameState {
         world: w,
-        players: mapEmpty(),
-        battles: mapEmpty(),
-        respawn: mapEmpty(),
-        stories: mapEmpty(),
-        isolatedBattles: setEmpty(),
-        dirtyPlayers: setEmpty(),
-        playerRuntime: mapEmpty(),
+        players: mapNew(),
+        battles: mapNew(),
+        respawn: mapNew(),
+        stories: mapNew(),
+        isolatedBattles: mapNew(),
+        dirtyPlayers: mapNew(),
+        playerRuntime: mapNew(),
     }
 
 pub def loadGameState(basePath: String): Result GameState String =
@@ -145,64 +100,10 @@ pub def loadGameState(basePath: String): Result GameState String =
         Err(e) -> Err(e),
     }
 
-pub def gsWorldL(): Lens GameState World =
-    lens((s) -> s.world, (s, v) -> MkGameState {
-        world: v, players: s.players, battles: s.battles, respawn: s.respawn,
-        stories: s.stories, isolatedBattles: s.isolatedBattles, dirtyPlayers: s.dirtyPlayers, playerRuntime: s.playerRuntime,
-    })
-
-pub def gsPlayersL(): Lens GameState (OrdMap String Player) =
-    lens((s) -> s.players, (s, v) -> MkGameState {
-        world: s.world, players: v, battles: s.battles, respawn: s.respawn,
-        stories: s.stories, isolatedBattles: s.isolatedBattles, dirtyPlayers: s.dirtyPlayers, playerRuntime: s.playerRuntime,
-    })
-
-pub def gsBattlesL(): Lens GameState (OrdMap String Battle) =
-    lens((s) -> s.battles, (s, v) -> MkGameState {
-        world: s.world, players: s.players, battles: v, respawn: s.respawn,
-        stories: s.stories, isolatedBattles: s.isolatedBattles, dirtyPlayers: s.dirtyPlayers, playerRuntime: s.playerRuntime,
-    })
-
-pub def gsRespawnL(): Lens GameState (OrdMap String Float) =
-    lens((s) -> s.respawn, (s, v) -> MkGameState {
-        world: s.world, players: s.players, battles: s.battles, respawn: v,
-        stories: s.stories, isolatedBattles: s.isolatedBattles, dirtyPlayers: s.dirtyPlayers, playerRuntime: s.playerRuntime,
-    })
-
-pub def gsStoriesL(): Lens GameState (OrdMap String PlayerStoryState) =
-    lens((s) -> s.stories, (s, v) -> MkGameState {
-        world: s.world, players: s.players, battles: s.battles, respawn: s.respawn,
-        stories: v, isolatedBattles: s.isolatedBattles, dirtyPlayers: s.dirtyPlayers, playerRuntime: s.playerRuntime,
-    })
-
-pub def gsIsolatedBattlesL(): Lens GameState (OrdSet String) =
-    lens((s) -> s.isolatedBattles, (s, v) -> MkGameState {
-        world: s.world, players: s.players, battles: s.battles, respawn: s.respawn,
-        stories: s.stories, isolatedBattles: v, dirtyPlayers: s.dirtyPlayers, playerRuntime: s.playerRuntime,
-    })
-
-pub def gsDirtyPlayersL(): Lens GameState (OrdSet String) =
-    lens((s) -> s.dirtyPlayers, (s, v) -> MkGameState {
-        world: s.world, players: s.players, battles: s.battles, respawn: s.respawn,
-        stories: s.stories, isolatedBattles: s.isolatedBattles, dirtyPlayers: v, playerRuntime: s.playerRuntime,
-    })
-
-pub def gsPlayerRuntimeL(): Lens GameState (OrdMap String PlayerRuntime) =
-    lens((s) -> s.playerRuntime, (s, v) -> MkGameState {
-        world: s.world, players: s.players, battles: s.battles, respawn: s.respawn,
-        stories: s.stories, isolatedBattles: s.isolatedBattles, dirtyPlayers: s.dirtyPlayers, playerRuntime: v,
-    })
-
-pub def updateMapRoomInWorld(
-    wrld: World,
-    mid: String,
-    pos: (Int, Int),
-    f: Room -> Room
-): World = {
-    let updatedMaps = mapUpdate(wrld.maps, mid, (mp) ->
-        over(mapRoomsL(), (rs) -> mapUpdate(rs, pos, f), mp)
-    );
-    set(worldMapsL(), updatedMaps, wrld)
+pub data GameCtx {
+    gs: GameState,
+    rng: Cell Rng,
+    out: Vec PlayerResp,
 }
 
 // ============================================================================
@@ -229,7 +130,7 @@ def charActionCode(act: CharAction): String = match act {
 pub def gameExceptionText(err: GameException): String = match err {
     PlayerNotFound(pid) -> "Player not found: " + pid,
     BattleNotFound(bid) -> "Battle not found: " + bid,
-    UnableToInteract(ch, act) -> "Unable to " + charActionCode(act) + ": " + ch.charName,
+    UnableToInteract(ch, act) -> "Unable to " + charActionCode(act) + ": " + ch.charProfile.charName,
     UnableToMove(dir, room) -> "Unable to move " + directionToText(dir) + " in " + room.roomName,
     ExceptionInWorld(we) -> "Exception in world: " + worldExceptionText(we),
     ExceptionInCombat(ce) -> "Exception in combat: " + combatExceptionText(ce),
@@ -238,266 +139,128 @@ pub def gameExceptionText(err: GameException): String = match err {
 }
 
 pub def gameExceptionToSummary(err: GameException): ErrorSummary = match err {
-    PlayerNotFound(pid) ->
-        MkErrorSummary { errorSummaryCode: "player_not_found", errorSummaryParams: mapFromList([("playerId", pid)]) },
-    BattleNotFound(bid) ->
-        MkErrorSummary { errorSummaryCode: "battle_not_found", errorSummaryParams: mapFromList([("battleId", bid)]) },
-    UnableToInteract(ch, act) ->
-        MkErrorSummary {
-            errorSummaryCode: "unable_to_interact",
-            errorSummaryParams: mapFromList([("target", ch.charName), ("action", charActionCode(act))]),
-        },
-    UnableToMove(dir, room) ->
-        MkErrorSummary {
-            errorSummaryCode: "unable_to_move",
-            errorSummaryParams: mapFromList([("direction", directionToText(dir)), ("room", room.roomName)]),
-        },
-    ExceptionInWorld(we) ->
-        MkErrorSummary { errorSummaryCode: "world_exception", errorSummaryParams: mapFromList([("detail", worldExceptionText(we))]) },
-    ExceptionInCombat(ce) ->
-        MkErrorSummary { errorSummaryCode: "combat_exception", errorSummaryParams: mapFromList([("detail", combatExceptionText(ce))]) },
-    StructuredException(sum) ->
-        sum,
-    OtherException(msg) ->
-        MkErrorSummary { errorSummaryCode: "other", errorSummaryParams: mapFromList([("detail", msg)]) },
+    PlayerNotFound(pid) -> ErrorSummary { errorSummaryCode: "player_not_found", errorSummaryParams: mapFromList([("playerId", pid)]) },
+    BattleNotFound(bid) -> ErrorSummary { errorSummaryCode: "battle_not_found", errorSummaryParams: mapFromList([("battleId", bid)]) },
+    UnableToInteract(ch, act) -> ErrorSummary { errorSummaryCode: "unable_to_interact", errorSummaryParams: mapFromList([("target", ch.charProfile.charName), ("action", charActionCode(act))]) },
+    UnableToMove(dir, room) -> ErrorSummary { errorSummaryCode: "unable_to_move", errorSummaryParams: mapFromList([("direction", directionToText(dir)), ("room", room.roomName)]) },
+    ExceptionInWorld(we) -> ErrorSummary { errorSummaryCode: "world_exception", errorSummaryParams: mapFromList([("detail", worldExceptionText(we))]) },
+    ExceptionInCombat(ce) -> ErrorSummary { errorSummaryCode: "combat_exception", errorSummaryParams: mapFromList([("detail", combatExceptionText(ce))]) },
+    StructuredException(sum) -> sum,
+    OtherException(msg) -> ErrorSummary { errorSummaryCode: "other", errorSummaryParams: mapFromList([("detail", msg)]) },
 }
 
 // ============================================================================
-// Transactional MTL `Game a` Monad Instances
+// Direct-Style Execution & Accessor Helpers
 // ============================================================================
-
-pub data Game a {
-    MkGame((GameState, Rng) -> Result (a, GameState, Rng, List PlayerResp) GameException),
-}
 
 pub def runGameWithRng(
-    gs: GameState,
-    rng: Rng,
-    action: Game a
-): Result (a, GameState, Rng, List PlayerResp) GameException = match action {
-    MkGame(f) -> f(gs, rng),
+    gs: GameState, rng: Rng, action: GameCtx -> Result a GameException
+): Result (a, GameState, Rng, List PlayerResp) GameException = {
+    let ctx = GameCtx { gs: gs, rng: cellNew(rng), out: vecNew() };
+    let v = action(ctx)?;
+    Ok((v, ctx.gs, cellGet(ctx.rng), vecToList(ctx.out)))
 }
 
 pub def runGame(
-    gs: GameState,
-    rng: Rng,
-    action: Game a
-): Result (List PlayerResp, GameState, Rng) GameException =
-    match runGameWithRng(gs, rng, action) {
-        Ok((_, gs2, rng2, out)) -> Ok((out, gs2, rng2)),
-        Err(e) -> Err(e),
-    }
-
-instance Functor Game {
-    def fmap(f, ga) = MkGame((gs, r) -> match runGameWithRng(gs, r, ga) {
-        Ok((a, gs2, r2, out)) -> Ok((f(a), gs2, r2, out)),
-        Err(e) -> Err(e),
-    })
+    gs: GameState, rng: Rng, action: GameCtx -> Result a GameException
+): Result (List PlayerResp, GameState, Rng) GameException = {
+    let (_, gs2, rng2, out) = runGameWithRng(gs, rng, action)?;
+    Ok((out, gs2, rng2))
 }
 
-instance Applicative Game {
-    def pure(x) = MkGame((gs, r) -> Ok((x, gs, r, Nil)))
-    def ap(gf, ga) = MkGame((gs, r) -> match runGameWithRng(gs, r, gf) {
-        Err(e) -> Err(e),
-        Ok((f, gs2, r2, out1)) -> match runGameWithRng(gs2, r2, ga) {
-            Err(e2) -> Err(e2),
-            Ok((a, gs3, r3, out2)) -> Ok((f(a), gs3, r3, listAppend(out1, out2))),
-        },
-    })
+pub def emit(ctx: GameCtx, pid: String, resp: ActionResp): Void = vecPush(ctx.out, (pid, resp))
+
+pub def emitAll(ctx: GameCtx, resps: List PlayerResp): Void = listForEach(resps, (p) -> vecPush(ctx.out, p))
+
+pub def rollRange(ctx: GameCtx, lo: Int, hi: Int): Int = {
+    let (v, r2) = nextRange(cellGet(ctx.rng), lo, hi);
+    cellSet(ctx.rng, r2);
+    v
 }
 
-instance Monad Game {
-    def (>>=)(ga, k) = MkGame((gs, r) -> match runGameWithRng(gs, r, ga) {
-        Err(e) -> Err(e),
-        Ok((a, gs2, r2, out1)) -> match runGameWithRng(gs2, r2, k(a)) {
-            Err(e2) -> Err(e2),
-            Ok((v, gs3, r3, out2)) -> Ok((v, gs3, r3, listAppend(out1, out2))),
-        },
-    })
+pub def pickRandom(ctx: GameCtx, xs: List a): Option a =
+    if (listLen(xs) == 0) None else listNth(xs, rollRange(ctx, 0, listLen(xs) - 1))
+
+pub def errStructured(code: String, params: List (String, String)): Result a GameException =
+    Err(StructuredException(ErrorSummary { errorSummaryCode: code, errorSummaryParams: mapFromList(params) }))
+
+pub def getsPlayer(gs: GameState, pid: String): Result Player GameException =
+    match mapGet(gs.players, pid) { Some(p) -> Ok(p), None -> Err(PlayerNotFound(pid)) }
+
+pub def updatePlayer(gs: GameState, pid: String, f: Player -> Player): Void =
+    match mapGet(gs.players, pid) { Some(p) -> mapInsert(gs.players, pid, f(p)), None -> () }
+
+pub def getsBattle(gs: GameState, bid: String): Result Battle GameException =
+    match mapGet(gs.battles, bid) { Some(b) -> Ok(b), None -> Err(BattleNotFound(bid)) }
+
+pub def getsWorldMap(gs: GameState, mid: String): Result GameMap GameException =
+    match mapGet(gs.world.maps, mid) { Some(mp) -> Ok(mp), None -> Err(ExceptionInWorld(MapNotFound(mid))) }
+
+pub def getsWorldRoom(gs: GameState, mid: String, pos: (Int, Int)): Result Room GameException = {
+    let mp = getsWorldMap(gs, mid)?;
+    match mapGet(mp.mapRooms, pos) { Some(r) -> Ok(r), None -> Err(ExceptionInWorld(RoomNotFound(mid, pos))) }
 }
 
-instance MonadState GameState Game {
-    def get() = MkGame((gs, r) -> Ok((gs, gs, r, Nil)))
-    def put(gs2) = MkGame((_, r) -> Ok(((), gs2, r, Nil)))
-}
+pub def getsWorldChar(gs: GameState, cid: String): Result Character GameException =
+    match mapGet(gs.world.chars, cid) { Some(c) -> Ok(c), None -> Err(ExceptionInWorld(CharNotFound(cid))) }
 
-instance MonadError GameException Game {
-    def throwErr(err) = MkGame((_, _) -> Err(err))
-}
+pub def getsWorldItem(gs: GameState, iid: String): Result Item GameException =
+    match mapGet(gs.world.items, iid) { Some(i) -> Ok(i), None -> Err(ExceptionInWorld(ItemNotFound(iid))) }
 
-instance MonadWriter (List PlayerResp) Game {
-    def tell(out) = MkGame((gs, r) -> Ok(((), gs, r, out)))
-}
+pub def getPlayerRuntime(gs: GameState, pid: String): PlayerRuntime =
+    optOr(mapGet(gs.playerRuntime, pid), newPlayerRuntime())
 
-instance MonadRng Game {
-    def rollRange(lo, hi) = MkGame((gs, r) -> {
-        let (v, r2) = nextRange(r, lo, hi);
-        Ok((v, gs, r2, Nil))
-    })
-}
+pub def putPlayerRuntime(gs: GameState, pid: String, rt: PlayerRuntime): Void =
+    mapInsert(gs.playerRuntime, pid, rt)
 
-pub def tellGame(pid: String, resp: ActionResp): Game Void =
-    tell([(pid, resp)])
-
-pub def throwStructured(code: String, params: List (String, String)): Game a =
-    throwErr(StructuredException(MkErrorSummary {
-        errorSummaryCode: code,
-        errorSummaryParams: mapFromList(params),
-    }))
-
-// Atomic rollback: if `action` throws, `handler` runs on the untouched `(gs, r)`!
-pub def catchGame(action: Game a, handler: GameException -> Game a): Game a =
-    MkGame((gs, r) -> match runGameWithRng(gs, r, action) {
-        Ok(res) -> Ok(res),
-        Err(err) -> runGameWithRng(gs, r, handler(err)),
-    })
-
-pub def liftCombat(wrld: World, battle: Battle, ca: Combat a): Game (a, Battle, List PlayerResp) =
-    MkGame((gs, r) -> match runCombatPure(wrld, battle, r, ca) {
-        Ok((v, b2, r2, resps)) -> Ok(((v, b2, resps), gs, r2, Nil)),
-        Err(ce) -> Err(ExceptionInCombat(ce)),
-    })
-
-// ============================================================================
-// Domain State Accessors & Player Initialization
-// ============================================================================
-
-pub def getsPlayer(pid: String): Game Player =
-    get() >>= (gs) -> match mapLookup(gs.players, pid) {
-        Some(p) -> pure(p),
-        None -> throwErr(PlayerNotFound(pid)),
-    }
-
-pub def updatePlayer(pid: String, f: Player -> Player): Game Void =
-    overL(gsPlayersL(), (m) -> mapUpdate(m, pid, f))
-
-pub def getsBattle(bid: String): Game Battle =
-    get() >>= (gs) -> match mapLookup(gs.battles, bid) {
-        Some(b) -> pure(b),
-        None -> throwErr(BattleNotFound(bid)),
-    }
-
-pub def getsWorldMap(mid: String): Game GameMap =
-    get() >>= (gs) -> match mapLookup(gs.world.maps, mid) {
-        Some(mp) -> pure(mp),
-        None -> throwErr(ExceptionInWorld(MapNotFound(mid))),
-    }
-
-pub def getsWorldRoom(mid: String, pos: (Int, Int)): Game Room =
-    getsWorldMap(mid) >>= (mp) -> match mapLookup(mp.mapRooms, pos) {
-        Some(r) -> pure(r),
-        None -> throwErr(ExceptionInWorld(RoomNotFound(mid, pos))),
-    }
-
-pub def getsWorldChar(cid: String): Game Character =
-    get() >>= (gs) -> match mapLookup(gs.world.chars, cid) {
-        Some(c) -> pure(c),
-        None -> throwErr(ExceptionInWorld(CharNotFound(cid))),
-    }
-
-pub def getsWorldItem(iid: String): Game Item =
-    get() >>= (gs) -> match mapLookup(gs.world.items, iid) {
-        Some(i) -> pure(i),
-        None -> throwErr(ExceptionInWorld(ItemNotFound(iid))),
-    }
-
-pub def usePlayerRuntime(pid: String): Game PlayerRuntime =
-    ((gs: GameState) -> optOr(mapLookup(gs.playerRuntime, pid), newPlayerRuntime())) <$> get()
-
-pub def putPlayerRuntime(pid: String, rt: PlayerRuntime): Game Void =
-    overL(gsPlayerRuntimeL(), (m) -> mapInsert(m, pid, rt))
-
-pub def markPlayerDirty(pid: String): Game Void =
-    overL(gsDirtyPlayersL(), (s) -> setInsert(s, pid))
-
-def characterCreationFlags(choice: CharacterCreationChoice): OrdSet String =
-    setFromList([
-        "creation.gender." + genderToText(choice.creationGender),
-        "creation.origin." + choice.creationOrigin,
-        "creation.childhood1." + choice.creationChildhoodOne,
-        "creation.childhood2." + choice.creationChildhoodTwo,
-    ])
+pub def markPlayerDirty(gs: GameState, pid: String): Void =
+    setInsert(gs.dirtyPlayers, pid)
 
 pub def createDefaultPlayerWithCreation(
-    pid: String,
-    path: String,
-    creationChoice: Option CharacterCreationChoice
-): Game Void = {
-    let loaded: Result Player String = loadConfigurableFrom(path);
-    match loaded {
-        Err(e) -> throwErr(OtherException(e)),
-        Ok(rawPlayer) -> {
-            let c0 = rawPlayer.playerCharacter;
-            let namedChar = MkCharacter {
-                charId: "player$" + pid,
-                charName: c0.charName,
-                charDesc: c0.charDesc,
-                charGender: c0.charGender,
-                charAppearance: c0.charAppearance,
-                charDialogue: c0.charDialogue,
-                charActions: c0.charActions,
-                charInitiallyHidden: c0.charInitiallyHidden,
-                charRespawn: c0.charRespawn,
-                charHP: c0.charHP,
-                charMaxHP: c0.charMaxHP,
-                charQi: c0.charQi,
-                charMaxQi: c0.charMaxQi,
-                charJing: c0.charJing,
-                charQiRegen: c0.charQiRegen,
-                charInnate: c0.charInnate,
-                charStrength: c0.charStrength,
-                charAgility: c0.charAgility,
-                charVitality: c0.charVitality,
-                charEquipped: c0.charEquipped,
-                charEnabled: c0.charEnabled,
-                charTeaches: c0.charTeaches,
-                charTeachBonus: c0.charTeachBonus,
-                charTeachRequires: c0.charTeachRequires,
-                charShop: c0.charShop,
-                charRank: c0.charRank,
-                charRewardExpCeiling: c0.charRewardExpCeiling,
-                charFixedReward: c0.charFixedReward,
-                charArt: c0.charArt,
-                charStatus: c0.charStatus,
-            };
-            let withId = MkPlayer {
-                playerId: pid,
-                playerPosition: rawPlayer.playerPosition,
-                playerConcurrency: rawPlayer.playerConcurrency,
-                playerStatus: rawPlayer.playerStatus,
-                playerInventory: rawPlayer.playerInventory,
-                playerMoney: rawPlayer.playerMoney,
-                playerPotential: rawPlayer.playerPotential,
-                playerCombatExp: rawPlayer.playerCombatExp,
-                playerCharacter: namedChar,
-            };
-            let finalPlayerRes: Result Player GameException = match creationChoice {
-                None -> Ok(withId),
-                Some(ch) -> match loadCharacterCreationConfig(characterCreationConfigPath()) {
-                    Err(ce) -> Err(OtherException(ce)),
-                    Ok(cfg) -> Ok(applyCharacterCreationChoice(cfg, ch, withId)),
-                },
-            };
-            match finalPlayerRes {
-                Err(ge) -> throwErr(ge),
-                Ok(player) ->
-                    get() >>= (gs) -> {
-                        let baseStory = newPlayerStoryStateFor(gs.world.chars);
-                        let story = match creationChoice {
-                            None -> baseStory,
-                            Some(ch) -> baseStory |> overF(storyFlagsL(), (fl) -> fl <+> characterCreationFlags(ch)),
-                        };
-                        let (mid, pos) = player.playerPosition;
-                        overL(gsPlayersL(), (m) -> mapInsert(m, pid, player))
-                        *>> overL(gsStoriesL(), (m) -> mapInsert(m, pid, story))
-                        *>> overL(gsWorldL(), (w) ->
-                            updateMapRoomInWorld(w, mid, pos, overF(roomPlayerL(), (ps) -> setInsert(ps, pid)))
-                        )
-                    },
-            }
+    ctx: GameCtx, pid: String, path: String, creationChoice: Option CharacterCreationChoice
+): Result Void GameException = {
+    let rawPlayer: Player = (match loadConfigurableFrom(path) {
+        Err(e) -> Err(OtherException(e)),
+        Ok(p) -> Ok(p),
+    })?;
+    let c0 = rawPlayer.playerCharacter;
+    let namedChar = Character {
+        charId: "player$" + pid, charProfile: c0.charProfile, charVitals: c0.charVitals,
+        charInnate: c0.charInnate, charEquipped: c0.charEquipped, charEnabled: c0.charEnabled,
+        charArt: c0.charArt, charStatus: c0.charStatus, charNpc: c0.charNpc,
+    };
+    let withId = Player {
+        playerId: pid, playerPosition: rawPlayer.playerPosition, playerConcurrency: rawPlayer.playerConcurrency,
+        playerStatus: rawPlayer.playerStatus, playerInventory: rawPlayer.playerInventory,
+        playerMoney: rawPlayer.playerMoney, playerPotential: rawPlayer.playerPotential,
+        playerCombatExp: rawPlayer.playerCombatExp, playerCharacter: namedChar,
+    };
+    let player = (match creationChoice {
+        None -> Ok(withId),
+        Some(ch) -> match loadCharacterCreationConfig(characterCreationConfigPath()) {
+            Err(ce) -> Err(OtherException(ce)),
+            Ok(cfg) -> Ok(applyCharacterCreationChoice(cfg, ch, withId)),
         },
-    }
+    })?;
+    let story = newPlayerStoryStateFor(ctx.gs.world.chars);
+    match creationChoice {
+        None -> (),
+        Some(ch) -> {
+            setInsert(story.storyFlags, "creation.gender." + genderToText(ch.creationGender));
+            setInsert(story.storyFlags, "creation.origin." + ch.creationOrigin);
+            setInsert(story.storyFlags, "creation.childhood1." + ch.creationChildhoodOne);
+            setInsert(story.storyFlags, "creation.childhood2." + ch.creationChildhoodTwo)
+        },
+    };
+    mapInsert(ctx.gs.players, pid, player);
+    mapInsert(ctx.gs.stories, pid, story);
+    let (mid, pos) = player.playerPosition;
+    match world.lookupWorldRoom(ctx.gs.world, mid, pos) {
+        Some(room) -> setInsert(room.roomPlayer, pid),
+        None -> (),
+    };
+    Ok(())
 }
 
-pub def createDefaultPlayer(pid: String, path: String): Game Void =
-    createDefaultPlayerWithCreation(pid, path, None)
+pub def createDefaultPlayer(ctx: GameCtx, pid: String, path: String): Result Void GameException =
+    createDefaultPlayerWithCreation(ctx, pid, path, None)

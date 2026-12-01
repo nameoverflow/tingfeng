@@ -24,8 +24,7 @@ use state.{
     AppPage, PageGame, PageBattleLab, PagePoseSheet, pageEq,
     ClientCmd, CmdSendWs, CmdConnectWs, CmdCloseWs, CmdOpenConfigWs,
     CmdPlaySfx, CmdSaveLocal, CmdBlurInput,
-    AuthState, MkAuthState, WorldView, MkWorldView, BattleStateView, MkBattleStateView,
-    ClientModel, withAuth, withWorld, withBattle, markDirty, clearDirty,
+    ClientModel, markDirty, clearDirty,
     initClientModel, stepClientFrame, applyServerMessage, setDocumentHidden,
     panCameraBy, zoomCameraBy, handleTextInput, handleTextSubmit,
     handleKeyDown, handleUiAction, handleLabCommand, buildLabStateJson
@@ -91,218 +90,131 @@ def translateCmdList(cs: List ClientCmd): Cmd ClientMsg = match cs {
     _ -> cmdBatch(listMap(cs, translateClientCmd)),
 }
 
-def updateTingfengInner(msg: ClientMsg, m0: ClientModel): (ClientModel, Cmd ClientMsg) = match msg {
+def updateTingfengInner(msg: ClientMsg, m0: ClientModel): Cmd ClientMsg = match msg {
     MsgUi(kind, a1, a2) -> {
-        let (m1, cs) = handleUiAction(kind, a1, a2, m0);
+        let cs = handleUiAction(kind, a1, a2, m0);
         let scrollCmd =
             if (kind == "scroll_log_bottom") CmdScrollToBottom("log")
             else if (kind == "desktop_drawer" || kind == "char_subtab" || kind == "mobile_tab") CmdScrollTo("drawer", 0.0)
             else if (kind == "select_npc") CmdScrollTo("npc", 0.0)
             else if (kind == "create_step" || kind == "create_pick" || kind == "login_mode") CmdScrollTo("onboard", 0.0)
             else CmdNone;
-        (m1, cmdBatch([translateCmdList(cs), scrollCmd]))
+        cmdBatch([translateCmdList(cs), scrollCmd])
     },
     MsgGoExit(dir) ->
-        if (m0.cmAuth.auConnected && !m0.cmWorld.wvStoryActive)
-            (m0, cmdPerform(() -> tfHostSendNet(encodePlayerAction(ActGo(dir)))))
-        else
-            (m0, CmdNone),
-    MsgPanMap(dx, dy) -> (panCameraBy(dx, dy, m0), CmdNone),
-    MsgZoomWheel(dy) -> (zoomCameraBy(if (dy < 0.0) 1.09 else 0.92, m0), CmdNone),
-    MsgInputLogin(val) -> (handleTextInput("login", val, m0), CmdNone),
-    MsgSubmitLogin -> {
-        let (m1, cs) = handleTextSubmit("login", m0);
-        (m1, translateCmdList(cs))
-    },
-    MsgInputPassword(val) -> (handleTextInput("password", val, m0), CmdNone),
-    MsgSubmitPassword -> {
-        let (m1, cs) = handleTextSubmit("password", m0);
-        (m1, translateCmdList(cs))
-    },
-    MsgInputSay(val) -> (handleTextInput("say", val, m0), CmdNone),
-    MsgSubmitSay -> {
-        let (m1, cs) = handleTextSubmit("say", m0);
-        (m1, cmdBatch([translateCmdList(cs), CmdScrollToBottom("log")]))
-    },
-    MsgLab(cmd, a1, a2, a3, num) -> {
-        let (m1, cs) = handleLabCommand(cmd, a1, a2, a3, num, m0);
-        (m1, translateCmdList(cs))
-    },
+        if (cellGet(m0.cmAuth.auConnected) && !cellGet(m0.cmWorld.wvStoryActive))
+            cmdPerform(() -> tfHostSendNet(encodePlayerAction(ActGo(dir))))
+        else CmdNone,
+    MsgPanMap(dx, dy) -> { panCameraBy(dx, dy, m0); CmdNone },
+    MsgZoomWheel(dy) -> { zoomCameraBy(if (dy < 0.0) 1.09 else 0.92, m0); CmdNone },
+    MsgInputLogin(val) -> { handleTextInput("login", val, m0); CmdNone },
+    MsgSubmitLogin -> translateCmdList(handleTextSubmit("login", m0)),
+    MsgInputPassword(val) -> { handleTextInput("password", val, m0); CmdNone },
+    MsgSubmitPassword -> translateCmdList(handleTextSubmit("password", m0)),
+    MsgInputSay(val) -> { handleTextInput("say", val, m0); CmdNone },
+    MsgSubmitSay -> cmdBatch([translateCmdList(handleTextSubmit("say", m0)), CmdScrollToBottom("log")]),
+    MsgLab(cmd, a1, a2, a3, num) -> translateCmdList(handleLabCommand(cmd, a1, a2, a3, num, m0)),
     MsgLabScrub(ratio) -> {
-        let dur = match m0.cmBattle.btActiveTimeline { Some(tl) -> tl.tlDurationMs, None -> 0.0 };
-        let (m1, c1) = handleLabCommand("pause", "true", "", "", 0.0, m0);
-        let (m2, c2) = handleLabCommand("seek", "", "", "", ratio * dur, m1);
-        (m2, translateCmdList(listAppend(c1, c2)))
+        let dur = match cellGet(m0.cmBattle.btActiveTimeline) { Some(tl) -> tl.tlDurationMs, None -> 0.0 };
+        let c1 = handleLabCommand("pause", "true", "", "", 0.0, m0);
+        let c2 = handleLabCommand("seek", "", "", "", ratio * dur, m0);
+        translateCmdList(listAppend(c1, c2))
     },
-    MsgKeyDown(key) -> {
-        let (m1, cs) = handleKeyDown(key, m0);
-        (m1, translateCmdList(cs))
-    },
+    MsgKeyDown(key) -> translateCmdList(handleKeyDown(key, m0)),
     MsgNetOpen(mode, userRaw, pass) -> {
         let u = utf8Trim(userRaw);
         cellSet(activeWsModeRef, mode);
-        if (mode == "config_only") {
-            (m0, cmdPerform(() -> tfHostSendNet(encodeRequestCreationConfig())))
-        } else {
+        if (mode == "config_only") cmdPerform(() -> tfHostSendNet(encodeRequestCreationConfig()))
+        else {
             let mChoice = cellGet(pendingCreationRef);
             cellSet(pendingCreationRef, None);
-            let au0 = m0.cmAuth;
-            let wv0 = m0.cmWorld;
-            let m1 = markDirty(withWorld(
-                withAuth(m0, MkAuthState {
-                    auConnected: true,
-                    auConnecting: false,
-                    auUsername: u,
-                    auPassword: au0.auPassword,
-                    auRememberMe: au0.auRememberMe,
-                    auSessionToken: au0.auSessionToken,
-                    auAuthMode: au0.auAuthMode,
-                    auSessionReplaced: false,
-                    auLastError: au0.auLastError,
-                    auLoginMode: au0.auLoginMode,
-                    auCreateStep: au0.auCreateStep,
-                    auCreationCfg: au0.auCreationCfg,
-                    auCreateChoice: au0.auCreateChoice,
-                    auDevReset: au0.auDevReset,
-                }),
-                MkWorldView {
-                    wvRoomName: wv0.wvRoomName,
-                    wvRoomDesc: wv0.wvRoomDesc,
-                    wvRoomChars: wv0.wvRoomChars,
-                    wvRoomExits: wv0.wvRoomExits,
-                    wvMapOverview: wv0.wvMapOverview,
-                    wvMapCache: wv0.wvMapCache,
-                    wvRequestedInit: false,
-                    wvStoryActive: wv0.wvStoryActive,
-                    wvStoryQueue: wv0.wvStoryQueue,
-                    wvStoryDelayRemMs: wv0.wvStoryDelayRemMs,
-                    wvTransitionBanner: wv0.wvTransitionBanner,
-                    wvPendingMapOverview: wv0.wvPendingMapOverview,
-                    wvMapSwitchRemMs: wv0.wvMapSwitchRemMs,
-                }
-            ));
+            let au = m0.cmAuth;
+            cellSet(au.auConnected, true);
+            cellSet(au.auConnecting, false);
+            cellSet(au.auUsername, u);
+            cellSet(au.auSessionReplaced, false);
+            cellSet(m0.cmWorld.wvRequestedInit, false);
+            markDirty(m0);
+            let authMode = cellGet(au.auAuthMode);
             let payload = encodeAuthLogin(
-                u,
-                pass,
-                au0.auAuthMode,
-                au0.auSessionToken,
-                au0.auRememberMe,
-                au0.auAuthMode == "token",
-                mChoice
+                u, pass, authMode, cellGet(au.auSessionToken),
+                cellGet(au.auRememberMe), authMode == "token", mChoice
             );
-            (m1, cmdPerform(() -> tfHostSendNet(payload)))
+            cmdPerform(() -> tfHostSendNet(payload))
         }
     },
     MsgNetMessage(raw) -> match decodeServerMsg(raw) {
-        Err(_) -> (m0, CmdNone),
-        Ok(sm) -> {
-            let (m1, cs) = applyServerMessage(sm, m0);
-            (m1, translateCmdList(cs))
-        },
+        Err(_) -> CmdNone,
+        Ok(sm) -> translateCmdList(applyServerMessage(sm, m0)),
     },
     MsgNetClose -> {
         let lastMode = cellGet(activeWsModeRef);
-        let au0 = m0.cmAuth;
+        let au = m0.cmAuth;
+        let loc = cellGet(m0.cmVp.vpLocale);
         if (lastMode == "config_only") {
-            match au0.auCreationCfg {
+            match cellGet(au.auCreationCfg) {
                 None -> {
-                    let cfgErr = match au0.auLastError {
-                        Some(_) -> au0.auLastError,
-                        None -> Some(i18n.tr(m0.cmVp.vpLocale, "connection.config_failed")),
+                    cellSet(au.auConnecting, false);
+                    match cellGet(au.auLastError) {
+                        Some(_) -> (),
+                        None -> cellSet(au.auLastError, Some(i18n.tr(loc, "connection.config_failed"))),
                     };
-                    (markDirty(withAuth(m0, MkAuthState {
-                        auConnected: au0.auConnected,
-                        auConnecting: false,
-                        auUsername: au0.auUsername,
-                        auPassword: au0.auPassword,
-                        auRememberMe: au0.auRememberMe,
-                        auSessionToken: au0.auSessionToken,
-                        auAuthMode: au0.auAuthMode,
-                        auSessionReplaced: au0.auSessionReplaced,
-                        auLastError: cfgErr,
-                        auLoginMode: au0.auLoginMode,
-                        auCreateStep: au0.auCreateStep,
-                        auCreationCfg: au0.auCreationCfg,
-                        auCreateChoice: au0.auCreateChoice,
-                        auDevReset: au0.auDevReset,
-                    })), CmdNone)
+                    markDirty(m0); CmdNone
                 },
-                Some(_) -> (m0, CmdNone),
+                Some(_) -> CmdNone,
             }
-        } else if (m0.cmWorld.wvRoomName != "竹间试招") {
+        } else if (cellGet(m0.cmWorld.wvRoomName) != "竹间试招") {
             let errMsg =
-                if (au0.auConnecting || !au0.auConnected)
-                    Some(i18n.tr(m0.cmVp.vpLocale, "connection.failed"))
-                else match au0.auLastError {
-                    Some(_) -> au0.auLastError,
-                    None -> Some(i18n.tr(m0.cmVp.vpLocale, "connection.lost")),
+                if (cellGet(au.auConnecting) || !cellGet(au.auConnected))
+                    Some(i18n.tr(loc, "connection.failed"))
+                else match cellGet(au.auLastError) {
+                    Some(_) -> cellGet(au.auLastError),
+                    None -> Some(i18n.tr(loc, "connection.lost")),
                 };
-            let bt0 = m0.cmBattle;
-            let m1 = markDirty(withBattle(
-                withAuth(m0, MkAuthState {
-                    auConnected: false,
-                    auConnecting: false,
-                    auUsername: au0.auUsername,
-                    auPassword: au0.auPassword,
-                    auRememberMe: au0.auRememberMe,
-                    auSessionToken: au0.auSessionToken,
-                    auAuthMode: au0.auAuthMode,
-                    auSessionReplaced: au0.auSessionReplaced,
-                    auLastError: errMsg,
-                    auLoginMode: au0.auLoginMode,
-                    auCreateStep: au0.auCreateStep,
-                    auCreationCfg: au0.auCreationCfg,
-                    auCreateChoice: au0.auCreateChoice,
-                    auDevReset: au0.auDevReset,
-                }),
-                MkBattleStateView {
-                    btInBattle: false,
-                    btSnap: None,
-                    btCooldownSyncedMs: bt0.btCooldownSyncedMs,
-                    btActionLockUntilMs: bt0.btActionLockUntilMs,
-                    btPresentation: None,
-                    btPreEventSnap: None,
-                    btActiveTimeline: None,
-                    btTimelineElapsedMs: 0.0,
-                    btAppliedHits: 0,
-                    btNextTimelineId: bt0.btNextTimelineId,
-                    btQueue: Nil,
-                }
-            ));
-            (m1, CmdNone)
-        } else (m0, CmdNone)
+            cellSet(au.auConnected, false);
+            cellSet(au.auConnecting, false);
+            cellSet(au.auLastError, errMsg);
+            let bt = m0.cmBattle;
+            cellSet(bt.btInBattle, false);
+            cellSet(bt.btSnap, None);
+            cellSet(bt.btPresentation, None);
+            cellSet(bt.btPreEventSnap, None);
+            cellSet(bt.btActiveTimeline, None);
+            cellSet(bt.btTimelineElapsedMs, 0.0);
+            cellSet(bt.btAppliedHits, 0);
+            cellSet(bt.btQueue, Nil);
+            markDirty(m0); CmdNone
+        } else CmdNone
     },
-    MsgSetHidden(hidden) -> {
-        let (m1, cs) = setDocumentHidden(hidden, m0);
-        (m1, translateCmdList(cs))
-    },
+    MsgSetHidden(hidden) -> translateCmdList(setDocumentHidden(hidden, m0)),
 }
 
 def updateTingfeng(msg: ClientMsg, m0: ClientModel): (ClientModel, Cmd ClientMsg) = {
-    let (m1, cmd) = updateTingfengInner(msg, m0);
+    let cmd = updateTingfengInner(msg, m0);
     // `crema.app.rtDispatch` already sets `rtDirty = true` after `appUpdate`.
     // Clear model-side `uiDirty` here so the next `tickTingfeng` frame only emits
     // `cmdRedraw()` when per-frame simulation actually advances visuals.
-    (clearDirty(m1), cmd)
+    clearDirty(m0);
+    (m0, cmd)
 }
 
 def tickTingfeng(dtMs: Float, vp: Rect, m0: ClientModel): (ClientModel, Cmd ClientMsg) = {
-    let (m1, cs) = stepClientFrame(dtMs, vp.rw, vp.rh, m0);
+    let cs = stepClientFrame(dtMs, vp.rw, vp.rh, m0);
     let baseCmd = translateCmdList(cs);
-    if (m1.cmUi.uiDirty) (clearDirty(m1), cmdBatch([baseCmd, cmdRedraw()]))
-    else (m1, baseCmd)
+    if (cellGet(m0.cmUi.uiDirty)) { clearDirty(m0); (m0, cmdBatch([baseCmd, cmdRedraw()])) }
+    else (m0, baseCmd)
 }
 
 def buildAppConfig(poseLib: PoseLibrary, cat: ActionCatalog): AppConfig ClientModel ClientMsg = MkAppConfig {
     appTheme: tingfengTheme(false),
-    appDynamicTheme: Some((m) -> tingfengTheme(m.cmBattle.btInBattle || pageEq(m.cmVp.vpPage, PageBattleLab))),
+    appDynamicTheme: Some((m) -> tingfengTheme(cellGet(m.cmBattle.btInBattle) || pageEq(m.cmVp.vpPage, PageBattleLab))),
     appInit: (vp) -> {
         let page = cellGet(seededPageRef);
         let red = cellGet(seededReducedRef);
         let m0 = initClientModel(page, poseLib, cat, vp.rw, vp.rh, red);
         if (pageEq(page, PageBattleLab)) {
-            let (m1, cs) = handleLabCommand("seed", "female", "male", "", 0.0, m0);
-            (m1, translateCmdList(cs))
+            let cs = handleLabCommand("seed", "female", "male", "", 0.0, m0);
+            (m0, translateCmdList(cs))
         } else (m0, CmdNone)
     },
     appUpdate: updateTingfeng,

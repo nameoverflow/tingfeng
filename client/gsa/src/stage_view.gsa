@@ -19,7 +19,7 @@ use crema.ui.{
     Element, CanvasHit, canvasHit, fillSpace, canvasStage
 }
 use prelude.{atan2, degToRad, fmodPos, optOr, optIsSome, listFind, utf8CharCount}
-use ordmap.{OrdMap, mapEmpty, mapInsert, mapLookup, mapLookupOr, mapFromList}
+use std.map.{Map, mapNew, mapGet, mapInsert}
 use i18n.{Locale, tr}
 use protocol.{
     Direction, dirEq, directionText, directionLabel, directionGridDelta,
@@ -107,9 +107,9 @@ def drawMountainRidge(
 pub def drawAtmosphere(dl: DrawList, vp: Rect, m: ClientModel): Void = {
     let w = vp.rw;
     let h = vp.rh;
-    let tSec = m.cmVp.vpClockMs / 1000.0;
-    let camShiftX = m.cmCam.camX - m.cmCam.panX;
-    let camShiftY = m.cmCam.camY - m.cmCam.panY;
+    let tSec = cellGet(m.cmVp.vpClockMs) / 1000.0;
+    let camShiftX = cellGet(m.cmCam.camX) - cellGet(m.cmCam.panX);
+    let camShiftY = cellGet(m.cmCam.camY) - cellGet(m.cmCam.panY);
 
     // Pale moon / mist halo in the upper sky
     let moonX = vp.rx + w * 0.78 - camShiftX * 0.015;
@@ -125,7 +125,7 @@ pub def drawAtmosphere(dl: DrawList, vp: Rect, m: ClientModel): Void = {
     drawMountainRidge(dl, vp, h * 0.74, 20.0, 0.17, camShiftX + 560.0, rgba(102, 95, 84, 38));
     drawFillRect(dl, rect(vp.rx, vp.ry + h * 0.78, w, h * 0.22), 0.0, rgba(235, 226, 208, 52));
 
-    if (!m.cmVp.vpReducedMotion) {
+    if (!cellGet(m.cmVp.vpReducedMotion)) {
         let i = cellNew(1);
         while (cellGet(i) <= 12) {
             let idx = cellGet(i);
@@ -257,11 +257,12 @@ pub def renderOnboardingStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: Clie
     let w = stageRect.rw;
     let h = stageRect.rh;
     let isWide = w > 900.0;
-    let cc = m.cmAuth.auCreateChoice;
-    let prof = if (m.cmAuth.auLoginMode == "create") parseVisualProfile(cc.ccGender) else ProfileFemale;
+    let cc = cellGet(m.cmAuth.auCreateChoice);
+    let prof = if (cellGet(m.cmAuth.auLoginMode) == "create") parseVisualProfile(cc.ccGender) else ProfileFemale;
+    let clockMs = cellGet(m.cmVp.vpClockMs);
     let pose =
-        if (m.cmVp.vpReducedMotion) svgPose(m.cmPoseLib, "idle", StyleSword)
-        else idleBreathPose(m.cmPoseLib, StyleSword, m.cmVp.vpClockMs);
+        if (cellGet(m.cmVp.vpReducedMotion)) svgPose(m.cmPoseLib, "idle", StyleSword)
+        else idleBreathPose(m.cmPoseLib, StyleSword, clockMs);
     let ax = stageRect.rx + (if (isWide) w * 0.68 else w * 0.50);
     let ay = stageRect.ry + (if (isWide) h * 0.74 else h * 0.90);
     let sc = if (isWide) 1.46 else 0.72;
@@ -269,8 +270,8 @@ pub def renderOnboardingStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: Clie
     drawInkActor(
         dl, ax, ay, sc, 0.0,
         hexColor("#c2b59c"), colPaperWarm,
-        0.0, 0.95, pose, WeaponJian, prof, m.cmVp.vpLookStyle,
-        (0.0, 0.0), (0.0, 0.0), m.cmVp.vpClockMs
+        0.0, 0.95, pose, WeaponJian, prof, cellGet(m.cmVp.vpLookStyle),
+        (0.0, 0.0), (0.0, 0.0), clockMs
     );
     if (isWide) {
         let tx = stageRect.rx + w * 0.87;
@@ -469,17 +470,19 @@ pub def renderMapStage(
     m: ClientModel
 ): List (CanvasHit ClientMsg) = {
     let hitsOut: Vec (CanvasHit ClientMsg) = vecNew();
-    let loc = m.cmVp.vpLocale;
-    let isMobile = m.cmVp.vpWidth <= 768.0;
+    let loc = cellGet(m.cmVp.vpLocale);
+    let isMobile = cellGet(m.cmVp.vpWidth) <= 768.0;
     let vx = stageRect.rx;
     let vy = stageRect.ry;
     let vw = stageRect.rw;
     let vh = stageRect.rh;
-    let zoom = m.cmCam.mapZoom;
+    let zoom = cellGet(m.cmCam.mapZoom);
     let effZoom = zoom * (if (isMobile) 0.72 else 1.0);
     let baseCenterY = vy + vh * (if (isMobile) 0.48 else 0.32);
-    let centerX = vx + vw * 0.5 + m.cmCam.panX - m.cmCam.camX * effZoom;
-    let centerY = baseCenterY + m.cmCam.panY - m.cmCam.camY * effZoom;
+    let panX = cellGet(m.cmCam.panX);
+    let panY = cellGet(m.cmCam.panY);
+    let centerX = vx + vw * 0.5 + panX - cellGet(m.cmCam.camX) * effZoom;
+    let centerY = baseCenterY + panY - cellGet(m.cmCam.camY) * effZoom;
 
     // Subtle Song-dynasty cartographic grid & compass watermark
     let gridStep = 64.0 * maxFloat(0.65, minFloat(1.4, effZoom));
@@ -504,18 +507,19 @@ pub def renderMapStage(
     drawLine(dl, compX, compY - 20.0, compX, compY + 20.0, 0.8, compCol, false);
     drawLine(dl, compX - 20.0, compY, compX + 20.0, compY, 0.8, compCol, false);
     crema.gfx.drawText(dl, compX, compY - 23.0, fontSerif(9.5, 700), AlignCenter, compCol, "北");
-    let tSec = m.cmVp.vpClockMs / 1000.0;
-    let pulse = if (m.cmVp.vpReducedMotion) 1.0 else 1.0 + 0.12 * sin(tSec * 2.8);
-    let storyLocked = m.cmWorld.wvStoryActive;
+    let tSec = cellGet(m.cmVp.vpClockMs) / 1000.0;
+    let pulse = if (cellGet(m.cmVp.vpReducedMotion)) 1.0 else 1.0 + 0.12 * sin(tSec * 2.8);
+    let storyLocked = cellGet(m.cmWorld.wvStoryActive);
     let inFrustum = (sx: Float, sy: Float) ->
         sx >= vx - 180.0 && sx <= vx + vw + 180.0 && sy >= vy - 120.0 && sy <= vy + vh + 120.0;
 
-    let rName = m.cmWorld.wvRoomName;
+    let rName = cellGet(m.cmWorld.wvRoomName);
+    let roomExits = cellGet(m.cmWorld.wvRoomExits);
     let mapValid = (mo: MapOverview) ->
         !prelude.listIsEmpty(mo.moRooms)
             && (strLen(rName) == 0 || optIsSome(listFind(mo.moRooms, (r) -> posEq(r.mrPos, mo.moCurrentPos) && r.mrRoomName == rName)));
 
-    match m.cmWorld.wvMapOverview {
+    match cellGet(m.cmWorld.wvMapOverview) {
         Some(mo) if (mapValid(mo)) -> {
             let curPos = mo.moCurrentPos;
             let (curWx, curWy) = worldPosFromGrid(curPos);
@@ -528,19 +532,20 @@ pub def renderMapStage(
             let (_, curW, curH) = roomPlaqueSize(curDispName, true, isMobile, zoom);
 
             let sameMapExit = (e: RoomExit) -> strLen(e.reMapId) == 0 || e.reMapId == mo.moMapId;
-            let exitByRoomId = mapFromList(prelude.listFilterMap(m.cmWorld.wvRoomExits, (e) ->
-                if (sameMapExit(e) && strLen(e.reRoomId) > 0) Some((e.reRoomId, e.reDirection)) else None
-            ));
-            let exitByPos = mapFromList(prelude.listFilterMap(m.cmWorld.wvRoomExits, (e) ->
-                if (sameMapExit(e)) match e.rePos { Some(p) -> Some((p, e.reDirection)), None -> None }
-                else None
-            ));
+            let exitByRoomId: Map String Direction = mapNew();
+            let exitByPos: Map (Int, Int) Direction = mapNew();
+            forEach(roomExits, (e) -> {
+                if (sameMapExit(e)) {
+                    if (strLen(e.reRoomId) > 0) mapInsert(exitByRoomId, e.reRoomId, e.reDirection) else ();
+                    match e.rePos { Some(p) -> mapInsert(exitByPos, p, e.reDirection), None -> () }
+                } else ()
+            });
 
             let preCovered: Cell (List Direction) = cellNew(Nil);
             forEach(mo.moRooms, (r) -> {
-                let mDir = match mapLookup(exitByRoomId, r.mrRoomId) {
+                let mDir = match mapGet(exitByRoomId, r.mrRoomId) {
                     Some(d) -> Some(d),
-                    None -> mapLookup(exitByPos, r.mrPos),
+                    None -> mapGet(exitByPos, r.mrPos),
                 };
                 match mDir {
                     Some(d) -> cellSet(preCovered, Cons(d, cellGet(preCovered))),
@@ -549,7 +554,7 @@ pub def renderMapStage(
             });
             forEach(mo.moEdges, (e) -> {
                 if (strLen(e.meToMapId) > 0 && e.meToMapId != mo.moMapId && posEq(e.meFrom, curPos)) {
-                    if (optIsSome(listFind(m.cmWorld.wvRoomExits, (ex) -> dirEq(ex.reDirection, e.meDirection)))) {
+                    if (optIsSome(listFind(roomExits, (ex) -> dirEq(ex.reDirection, e.meDirection)))) {
                         cellSet(preCovered, Cons(e.meDirection, cellGet(preCovered)))
                     } else ()
                 } else ()
@@ -558,18 +563,16 @@ pub def renderMapStage(
 
             // PASS 1: Roads & cross-map portal dashed lines
             let isSameEdge = (e: MapEdge) -> strLen(e.meToMapId) == 0 || e.meToMapId == mo.moMapId;
-            let sameTargetsRev: Cell (OrdMap (Int, Int) (List (Int, Int))) = cellNew(mapEmpty());
+            let sameTargets: Map (Int, Int) (List (Int, Int)) = mapNew();
             forEach(mo.moEdges, (e) -> {
                 if (isSameEdge(e)) {
-                    let curM = cellGet(sameTargetsRev);
-                    let prev = mapLookupOr(curM, e.meFrom, Nil);
-                    cellSet(sameTargetsRev, mapInsert(curM, e.meFrom, Cons(e.meTo, prev)))
+                    let prev = optOr(mapGet(sameTargets, e.meFrom), Nil);
+                    mapInsert(sameTargets, e.meFrom, Cons(e.meTo, prev))
                 } else ()
             });
-            let sameTargets = cellGet(sameTargetsRev);
             forEach(mo.moEdges, (e) -> {
                 if (isSameEdge(e)) {
-                    let hasReverse = optIsSome(listFind(mapLookupOr(sameTargets, e.meTo, Nil), (p) -> posEq(p, e.meFrom)));
+                    let hasReverse = optIsSome(listFind(optOr(mapGet(sameTargets, e.meTo), Nil), (p) -> posEq(p, e.meFrom)));
                     if (posLess(e.meFrom, e.meTo) || !hasReverse) {
                         let (x1, y1) = worldPosFromGrid(e.meFrom);
                         let (x2, y2) = worldPosFromGrid(e.meTo);
@@ -595,7 +598,7 @@ pub def renderMapStage(
                         let sx2 = centerX + x2 * effZoom;
                         let sy2 = centerY + y2 * effZoom;
                         let isFromCur = posEq(e.meFrom, curPos)
-                            && optIsSome(listFind(m.cmWorld.wvRoomExits, (ex) -> dirEq(ex.reDirection, e.meDirection)));
+                            && optIsSome(listFind(roomExits, (ex) -> dirEq(ex.reDirection, e.meDirection)));
                         let lw = if (isFromCur) 1.6 else 1.1;
                         let al = if (isFromCur) 0.88 else 0.52;
                         drawLine(dl, sx1, sy1, sx2, sy2, lw, withAlpha(colGold, al), true)
@@ -603,7 +606,7 @@ pub def renderMapStage(
                 }
             });
 
-            forEach(m.cmWorld.wvRoomExits, (ex) -> {
+            forEach(roomExits, (ex) -> {
                 let d = ex.reDirection;
                 if (!dirInList(coveredDirsList, d)) {
                     let (cpx, cpy) = curPos;
@@ -630,9 +633,9 @@ pub def renderMapStage(
                     let sx = centerX + wx * effZoom;
                     let sy = centerY + wy * effZoom;
                     if (inFrustum(sx, sy)) {
-                        let mDir = match mapLookup(exitByRoomId, r.mrRoomId) {
+                        let mDir = match mapGet(exitByRoomId, r.mrRoomId) {
                             Some(d) -> Some(d),
-                            None -> mapLookup(exitByPos, pos),
+                            None -> mapGet(exitByPos, pos),
                         };
                         let hov = match mDir {
                             Some(d) -> !storyLocked && hoveredKey == exitHitKey(d),
@@ -661,7 +664,7 @@ pub def renderMapStage(
                         let sx2 = centerX + x2 * effZoom;
                         let sy2 = centerY + y2 * effZoom;
                         let isFromCur = posEq(e.meFrom, curPos)
-                            && optIsSome(listFind(m.cmWorld.wvRoomExits, (ex) -> dirEq(ex.reDirection, d)));
+                            && optIsSome(listFind(roomExits, (ex) -> dirEq(ex.reDirection, d)));
                         let hov = isFromCur && !storyLocked && hoveredKey == exitHitKey(d);
                         let destRoom =
                             if (strLen(e.meToRoomName) > 0) e.meToRoomName
@@ -693,7 +696,7 @@ pub def renderMapStage(
                 } else ()
             });
 
-            forEach(m.cmWorld.wvRoomExits, (ex) -> {
+            forEach(roomExits, (ex) -> {
                 let d = ex.reDirection;
                 if (!dirInList(coveredDirsList, d)) {
                     let (cpx, cpy) = curPos;
@@ -729,12 +732,12 @@ pub def renderMapStage(
             emitDirBadges(dl, hitsOut, storyLocked, badgesVec)
         },
         _ -> {
-            let cx = vx + vw * 0.5 + m.cmCam.panX;
-            let cy = baseCenterY + m.cmCam.panY;
+            let cx = vx + vw * 0.5 + panX;
+            let cy = baseCenterY + panY;
             let dispRoom = if (strLen(rName) == 0) tr(loc, "app.title") else rName;
             let (curFont, curW, curH) = roomPlaqueSize(dispRoom, true, isMobile, zoom);
 
-            forEach(m.cmWorld.wvRoomExits, (ex) -> {
+            forEach(roomExits, (ex) -> {
                 let (wx, wy) = worldPosFromGrid(directionGridDelta(ex.reDirection));
                 let isCross = strLen(ex.reMapId) > 0;
                 let lCol = if (isCross) colGold else colJade;
@@ -742,7 +745,7 @@ pub def renderMapStage(
             });
 
             let badgesVec: Vec DirBadge = vecNew();
-            forEach(m.cmWorld.wvRoomExits, (ex) -> {
+            forEach(roomExits, (ex) -> {
                 let d = ex.reDirection;
                 let (wx, wy) = worldPosFromGrid(directionGridDelta(d));
                 let exX = cx + wx * effZoom;
@@ -769,7 +772,7 @@ pub def renderMapStage(
     };
 
     // Story transition banner inside stage
-    match m.cmWorld.wvTransitionBanner {
+    match cellGet(m.cmWorld.wvTransitionBanner) {
         None -> (),
         Some((txt, remMs)) -> {
             let al = minFloat(1.0, remMs / 350.0);
@@ -792,22 +795,25 @@ pub def renderBattleStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: ClientMo
     let h = stageRect.rh;
     let ox = stageRect.rx;
     let oy = stageRect.ry;
-    let isMobile = m.cmVp.vpWidth <= 768.0;
-    let pStyle = match m.cmBattle.btSnap { Some(bs) -> parseCombatStyle(bs.bsPlayer.cbStyle), None -> StyleFist };
-    let eStyle = match m.cmBattle.btSnap { Some(bs) -> parseCombatStyle(bs.bsEnemy.cbStyle), None -> StyleSword };
-    let pWeapon = match m.cmBattle.btSnap { Some(bs) -> parseWeaponVisual(bs.bsPlayer.cbWeaponVisual, pStyle), None -> parseWeaponVisual("", pStyle) };
-    let eWeapon = match m.cmBattle.btSnap { Some(bs) -> parseWeaponVisual(bs.bsEnemy.cbWeaponVisual, eStyle), None -> parseWeaponVisual("", eStyle) };
-    let pProf = match m.cmBattle.btSnap {
+    let isMobile = cellGet(m.cmVp.vpWidth) <= 768.0;
+    let mSnap = cellGet(m.cmBattle.btSnap);
+    let clockMs = cellGet(m.cmVp.vpClockMs);
+    let lookStyle = cellGet(m.cmVp.vpLookStyle);
+    let pStyle = match mSnap { Some(bs) -> parseCombatStyle(bs.bsPlayer.cbStyle), None -> StyleFist };
+    let eStyle = match mSnap { Some(bs) -> parseCombatStyle(bs.bsEnemy.cbStyle), None -> StyleSword };
+    let pWeapon = match mSnap { Some(bs) -> parseWeaponVisual(bs.bsPlayer.cbWeaponVisual, pStyle), None -> parseWeaponVisual("", pStyle) };
+    let eWeapon = match mSnap { Some(bs) -> parseWeaponVisual(bs.bsEnemy.cbWeaponVisual, eStyle), None -> parseWeaponVisual("", eStyle) };
+    let pProf = match mSnap {
         Some(bs) -> parseVisualProfile(bs.bsPlayer.cbGender),
-        None -> parseVisualProfile(m.cmHero.hsStats.psGender),
+        None -> parseVisualProfile(cellGet(m.cmHero.hsStats).psGender),
     };
-    let eProf = match m.cmBattle.btSnap { Some(bs) -> parseVisualProfile(bs.bsEnemy.cbGender), None -> ProfileMale };
+    let eProf = match mSnap { Some(bs) -> parseVisualProfile(bs.bsEnemy.cbGender), None -> ProfileMale };
 
     let idleP = idleVisual(m.cmCatalog, pStyle, pWeapon, pProf);
     let idleE = idleVisual(m.cmCatalog, eStyle, eWeapon, eProf);
-    let mTl = m.cmBattle.btActiveTimeline;
-    let elapsed = m.cmBattle.btTimelineElapsedMs;
-    let reduced = m.cmVp.vpReducedMotion;
+    let mTl = cellGet(m.cmBattle.btActiveTimeline);
+    let elapsed = cellGet(m.cmBattle.btTimelineElapsedMs);
+    let reduced = cellGet(m.cmVp.vpReducedMotion);
     let scene = sampleBattleScene(mTl, elapsed, idleP, idleE, reduced);
 
     // Frame the full retreat on both sides, including the rear foot, weapon,
@@ -819,8 +825,8 @@ pub def renderBattleStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: ClientMo
 
     let pFig = scene.scPlayer;
     let eFig = scene.scEnemy;
-    let pPose = sampleSvgPose(m.cmPoseLib, mTl, SidePlayer, elapsed, pFig.fsVisual.avStyle, pFig.fsVisual.avWeapon, pFig.fsFrameId, reduced, m.cmVp.vpClockMs);
-    let ePose = sampleSvgPose(m.cmPoseLib, mTl, SideEnemy, elapsed, eFig.fsVisual.avStyle, eFig.fsVisual.avWeapon, eFig.fsFrameId, reduced, m.cmVp.vpClockMs);
+    let pPose = sampleSvgPose(m.cmPoseLib, mTl, SidePlayer, elapsed, pFig.fsVisual.avStyle, pFig.fsVisual.avWeapon, pFig.fsFrameId, reduced, clockMs);
+    let ePose = sampleSvgPose(m.cmPoseLib, mTl, SideEnemy, elapsed, eFig.fsVisual.avStyle, eFig.fsVisual.avWeapon, eFig.fsFrameId, reduced, clockMs);
 
     let pWorldX = sideHome(SidePlayer) + pFig.fsX;
     let eWorldX = sideHome(SideEnemy) + eFig.fsX;
@@ -852,9 +858,9 @@ pub def renderBattleStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: ClientMo
         match mTl {
             Some(tl) ->
                 if (sideEq(tl.tlTargetSide, SidePlayer)) {
-                    drawInkActor(dl, stageCx + sideHome(SidePlayer) * fitScale, floorAt(sideHome(SidePlayer)), fitScale, 0.0, colJadeBright, colPaper, 0.0, scene.scGhost * 0.65, pPose, pFig.fsVisual.avWeapon, pProf, m.cmVp.vpLookStyle, (0.0, 0.0), (0.0, 0.0), m.cmVp.vpClockMs)
+                    drawInkActor(dl, stageCx + sideHome(SidePlayer) * fitScale, floorAt(sideHome(SidePlayer)), fitScale, 0.0, colJadeBright, colPaper, 0.0, scene.scGhost * 0.65, pPose, pFig.fsVisual.avWeapon, pProf, lookStyle, (0.0, 0.0), (0.0, 0.0), clockMs)
                 } else {
-                    drawInkActor(dl, stageCx + sideHome(SideEnemy) * fitScale, floorAt(sideHome(SideEnemy)), 0.0 - fitScale, 0.0, colDust, colPaper, 0.0, scene.scGhost * 0.65, ePose, eFig.fsVisual.avWeapon, eProf, m.cmVp.vpLookStyle, (0.0, 0.0), (0.0, 0.0), m.cmVp.vpClockMs)
+                    drawInkActor(dl, stageCx + sideHome(SideEnemy) * fitScale, floorAt(sideHome(SideEnemy)), 0.0 - fitScale, 0.0, colDust, colPaper, 0.0, scene.scGhost * 0.65, ePose, eFig.fsVisual.avWeapon, eProf, lookStyle, (0.0, 0.0), (0.0, 0.0), clockMs)
                 },
             None -> (),
         }
@@ -899,7 +905,7 @@ pub def renderBattleStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: ClientMo
             let priorAnchors = (sample: (Float, battle.SceneSample)) -> match sample {
                 (t, sc) -> {
                     let f = if (sideEq(side, SidePlayer)) sc.scPlayer else sc.scEnemy;
-                    let p = sampleSvgPose(m.cmPoseLib, mTl, side, t, f.fsVisual.avStyle, f.fsVisual.avWeapon, f.fsFrameId, false, m.cmVp.vpClockMs - (elapsed - t));
+                    let p = sampleSvgPose(m.cmPoseLib, mTl, side, t, f.fsVisual.avStyle, f.fsVisual.avWeapon, f.fsFrameId, false, clockMs - (elapsed - t));
                     anchors(p, f)
                 },
             };
@@ -928,9 +934,9 @@ pub def renderBattleStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: ClientMo
     };
     let (eHair, eTassel) = attachmentAngles(SideEnemy, ePose, eFig, eHasHair, eHasTassel);
     let (pHair, pTassel) = attachmentAngles(SidePlayer, pPose, pFig, pHasHair, pHasTassel);
-    let hairClock = if (reduced) 0.0 else if (optIsSome(mTl)) elapsed else m.cmVp.vpClockMs;
-    drawInkActor(dl, ex, ey, 0.0 - fitScale, eFig.fsAngle, eFill, outlineCol, eFig.fsFlash, eFig.fsAlpha, ePose, eFig.fsVisual.avWeapon, eProf, m.cmVp.vpLookStyle, eHair, eTassel, hairClock + 360.0);
-    drawInkActor(dl, px, py, fitScale, pFig.fsAngle, pFill, outlineCol, pFig.fsFlash, pFig.fsAlpha, pPose, pFig.fsVisual.avWeapon, pProf, m.cmVp.vpLookStyle, pHair, pTassel, hairClock);
+    let hairClock = if (reduced) 0.0 else if (optIsSome(mTl)) elapsed else clockMs;
+    drawInkActor(dl, ex, ey, 0.0 - fitScale, eFig.fsAngle, eFill, outlineCol, eFig.fsFlash, eFig.fsAlpha, ePose, eFig.fsVisual.avWeapon, eProf, lookStyle, eHair, eTassel, hairClock + 360.0);
+    drawInkActor(dl, px, py, fitScale, pFig.fsAngle, pFill, outlineCol, pFig.fsFlash, pFig.fsAlpha, pPose, pFig.fsVisual.avWeapon, pProf, lookStyle, pHair, pTassel, hairClock);
 
     // Tapered slash ribbon (`OP_RIBBON`), parry guard ring & focus aura
     match mTl {
@@ -985,10 +991,12 @@ pub def renderBattleStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: ClientMo
 
     // Shockwave & ink particles
     let fx = m.cmFx;
-    if (!reduced && fx.fxShockAge < 0.44 && fx.fxShockPower > 0.05) {
-        let age = fx.fxShockAge;
-        let pwr = minFloat(1.2, fx.fxShockPower);
-        let (su, sv) = fx.fxShockPos;
+    let shockAge = cellGet(fx.fxShockAge);
+    let shockPower = cellGet(fx.fxShockPower);
+    if (!reduced && shockAge < 0.44 && shockPower > 0.05) {
+        let age = shockAge;
+        let pwr = minFloat(1.2, shockPower);
+        let (su, sv) = cellGet(fx.fxShockPos);
         let sx = stageCx + su * fitScale;
         let sy = floorAt(su) + sv * fitScale;
         let rad1 = (18.0 + age * 260.0) * fitScale;
@@ -1001,7 +1009,7 @@ pub def renderBattleStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: ClientMo
         drawCircle(dl, sx, sy, rad2, 0, withAlpha(col2, al2), 1.2)
     } else ();
 
-    forEach(fx.fxParticles, (p) -> {
+    forEach(cellGet(fx.fxParticles), (p) -> {
         let al = maxFloat(0.0, 1.0 - p.ipLife / maxFloat(0.01, p.ipMaxLife));
         let rad = p.ipRadius * (0.55 + 0.45 * al);
         drawCircle(dl, stageCx + p.ipX * fitScale, floorAt(p.ipX) + p.ipY * fitScale, rad * fitScale, withAlpha(hexColor(p.ipColor), al), 0, 0.0)
@@ -1019,7 +1027,7 @@ pub def renderBattleStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: ClientMo
                 if (tl.tlKind != "effect_tick") {
                     let lbl = tl.tlLabel;
                     let bw = maxFloat(118.0, intToFloat(utf8CharCount(lbl)) * 18.5 + 40.0);
-                    let hasTopEffs = match m.cmBattle.btSnap {
+                    let hasTopEffs = match mSnap {
                         Some(bs) -> !prelude.listIsEmpty(bs.bsPlayer.cbEffects) || !prelude.listIsEmpty(bs.bsEnemy.cbEffects),
                         None -> false,
                     };
@@ -1080,7 +1088,7 @@ pub def viewPoseSheet(_vp: Rect, m: ClientModel): Element ClientMsg =
             let pose = svgPose(m.cmPoseLib, pid, StyleSword);
             drawRect(dl, rect(cx - cellW * 0.46, cy - 118.0, cellW * 0.92, 150.0), 3.0, withAlpha(colPaper, 0.96), hexColor("#c8bca4"), 1.1);
             drawLine(dl, cx - cellW * 0.36, cy, cx + cellW * 0.36, cy, 1.2, withAlpha(colDust, 0.55), false);
-            drawInkActor(dl, cx, cy, 0.58, 0.0, hexColor("#1e2320"), colPaper, 0.0, 1.0, pose, WeaponJian, ProfileFemale, m.cmVp.vpLookStyle, (0.0, 0.0), (0.0, 0.0), 0.0);
+            drawInkActor(dl, cx, cy, 0.58, 0.0, hexColor("#1e2320"), colPaper, 0.0, 1.0, pose, WeaponJian, ProfileFemale, cellGet(m.cmVp.vpLookStyle), (0.0, 0.0), (0.0, 0.0), 0.0);
             drawText(dl, cx, cy + 22.0, fontSans(11.5, 600), AlignCenter, hexColor("#3d352c"), pid)
         });
         Nil

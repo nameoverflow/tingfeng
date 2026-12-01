@@ -3,7 +3,6 @@
 use std.option.{Option, Some, None}
 use std.list.{listFold, listMap}
 use std.map.{Map, mapNew, mapGet, mapInsert}
-use ordmap.{OrdMap, mapLookup, mapToAscList}
 use prelude.{strReplace, strToLowerAscii}
 
 pub data Locale { Zh, En }
@@ -152,15 +151,20 @@ pub def formatArtType(loc: Locale, raw: String): String = {
     if (v == k) raw else v
 }
 
-pub def formatSystemMsg(loc: Locale, code: String, params: OrdMap String String): String = {
-    let effCode = if (code == "training_finished") match mapLookup(params, "reason") {
+def lookupParam(params: List (String, String), key: String): Option String = match params {
+    Nil -> None,
+    Cons((k, v), rest) -> if (k == key) Some(v) else lookupParam(rest, key),
+}
+
+pub def formatSystemMsg(loc: Locale, code: String, params: List (String, String)): String = {
+    let effCode = if (code == "training_finished") match lookupParam(params, "reason") {
         Some("halted") -> "training_stopped",
         Some(_) -> "training_halted",
         None -> "training_finished",
     } else code;
     let key = "system." + effCode;
     if (tr(loc, key) == key) trParams(loc, "system.unknown", [("code", code)])
-    else trParams(loc, key, listMap(mapToAscList(params), (p) -> match p {
+    else trParams(loc, key, listMap(params, (p) -> match p {
         (k, v) -> if (k == "action") {
             let ak = "training.action." + v;
             let al = tr(loc, ak);
@@ -180,17 +184,17 @@ def localizeDirectionParam(loc: Locale, raw: String): String =
         _ -> raw,
     }
 
-pub def formatErrorMsg(loc: Locale, code: String, params: OrdMap String String): String = {
+pub def formatErrorMsg(loc: Locale, code: String, params: List (String, String)): String = {
     let key = "error." + code;
     if (tr(loc, key) == key) {
-        match mapLookup(params, "message") {
+        match lookupParam(params, "message") {
             Some(m) if (strLen(m) > 0) -> m,
-            _ -> match mapLookup(params, "detail") {
+            _ -> match lookupParam(params, "detail") {
                 Some(d) if (strLen(d) > 0) -> d,
                 _ -> trParams(loc, "error.unknown", [("code", code)]),
             },
         }
-    } else trParams(loc, key, listMap(mapToAscList(params), (p) -> match p {
+    } else trParams(loc, key, listMap(params, (p) -> match p {
         (k, v) ->
             if (k == "direction") (k, localizeDirectionParam(loc, v))
             else if (k == "action") (k, match v {

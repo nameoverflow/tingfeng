@@ -4,7 +4,9 @@
 
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
-use std.list.{listLen, listMap}
+use std.list.{listLen, listMap, listFold}
+use std.map.{Map, mapNew, mapInsert, mapLen, mapKeys, mapValues}
+use std.vec.vecToList
 use std.str.{intToStr, floatToStr}
 use sys.fs.{readFile, fileExists}
 use sys.env.{argCount, argAt}
@@ -14,7 +16,6 @@ use prelude.{
     sin, cos, pi, absFloat, jsRound,
     optOr, optIsSome, listFilter, listNthOr, listAll
 }
-use ordmap.{mapSize, mapElems, setFromList, setSize, setToAscList}
 use protocol.{CombatResult, ResHit, CombatEvt, MkCombatEvt}
 use pose.{
     CombatStyle, StyleFist, StyleSword, StyleBlade, StyleSpear, StyleStaff,
@@ -76,12 +77,13 @@ pub def runPortraitSpec(rootDir: String): Result Void String = {
                 while (match cellGet(sCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
                     match cellGet(sCur) {
                         Cons(score, sRest) -> {
-                            let ids = setFromList(listMap(names, (nm) -> portraitScoreFile(gender, score, nm)));
+                            let ids: Map String Bool = mapNew();
+                            let _ = listFold(names, (), (_, nm) -> mapInsert(ids, portraitScoreFile(gender, score, nm), true));
                             let expectedCount = if (score >= 8) 3 else 1;
-                            if (setSize(ids) != expectedCount) {
+                            if (mapLen(ids) != expectedCount) {
                                 cellSet(errOpt, Some("wrong number of variants for " + gender + ", " + intToStr(score)))
                             } else {
-                                let pCur = cellNew(setToAscList(ids));
+                                let pCur = cellNew(vecToList(mapKeys(ids)));
                                 while (match cellGet(pCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
                                     match cellGet(pCur) {
                                         Cons(pid, pRest) -> {
@@ -131,11 +133,11 @@ pub def runBattleSpec(rootDir: String): Result Void String = {
     let poseLib = parsePoseLibrary(poseRaw)?;
     let catalog: ActionCatalog = parseActionCatalog(stagingRaw, [fistRaw, swordRaw, weaponsRaw, effRaw])?;
 
-    let allActs = mapElems(catalog.acActions);
+    let allActs = vecToList(mapValues(catalog.acActions));
     let attacks = listFilter(allActs, (a) -> isTravelMotion(a.adActorMotion));
     ensure("loaded attack actions", listLen(attacks) >= 10)?;
     printLn(
-        "✓ Loaded " + intToStr(mapSize(catalog.acActions))
+        "✓ Loaded " + intToStr(mapLen(catalog.acActions))
         + " actions & " + intToStr(listLen(allPoseIds(poseLib)))
         + " SVG poses in Geisha"
     );

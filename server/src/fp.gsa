@@ -1,89 +1,22 @@
-// Higher-Kinded & Multi-Param Effect Prelude (`fp`), built on Geisha's `std.control`
-// (Kind checking, Superclasses `Functor -> Applicative -> Monad`, Multi-Param Concepts & FunDeps).
+// Core Pure Helpers, Deterministic Sorting, `Map`/`Set` Utilities, and Flat `VObj` Decoders (`fp`).
 
 use std.option.{Option, Some, None, unwrapOr, isSome, isNone}
 use std.math.{floor, ceil}
 use std.result.{Result, Ok, Err}
-use std.list.{listRev, listAppend, listLen, listNth}
+use std.list.{listRev, listAppend, listFold, listMap}
+use std.vec.{Vec, vecLen, vecPop, vecToList}
+use std.map.{
+    Map, Hash, mapNew, mapGet, mapContains, mapInsert, mapRemove,
+    mapEntries, mapKeys, mapValues
+}
 use std.buf.{bufNew, bufPushByte, bufToString}
-pub use std.control.{
-    Functor, fmap,
-    Applicative, pure, ap,
-    Monad, (>>=),
-    MonadState, get, put, modify,
-    MonadReader, ask,
-    MonadError, throwErr,
-    (<$>), (<*>), voidM, sequenceM
+use std.codec.{
+    Value, VNull, VObj, DecodeErr, makeErr, Decoder, run,
+    str, int, i64, float, bool, list
 }
 
 // ============================================================================
-// Total Ordering (`Ord`)
-// ============================================================================
-
-pub data Ordering {
-    Lt,
-    EqOrd,
-    Gt,
-}
-
-pub concept Ord a {
-    def compare(x: a, y: a): Ordering
-}
-
-pub def ordEq(a: t, b: t): Bool = match compare(a, b) {
-    EqOrd -> true,
-    _ -> false,
-}
-
-instance Ord Int {
-    def compare(a, b) = if (a < b) Lt else if (a > b) Gt else EqOrd
-}
-
-instance Ord Int64 {
-    def compare(a, b) = if (a < b) Lt else if (a > b) Gt else EqOrd
-}
-
-instance Ord Float {
-    def compare(a, b) = if (a < b) Lt else if (a > b) Gt else EqOrd
-}
-
-instance Ord Bool {
-    def compare(a, b) = match (a, b) {
-        (false, true) -> Lt,
-        (true, false) -> Gt,
-        _ -> EqOrd,
-    }
-}
-
-def compareStrBytes(a: String, b: String, idx: Int, na: Int, nb: Int): Ordering =
-    if (idx >= na && idx >= nb) EqOrd
-    else if (idx >= na) Lt
-    else if (idx >= nb) Gt
-    else {
-        let ba = strByteAt(a, idx) & 255;
-        let bb = strByteAt(b, idx) & 255;
-        if (ba < bb) Lt
-        else if (ba > bb) Gt
-        else compareStrBytes(a, b, idx + 1, na, nb)
-    }
-
-instance Ord String {
-    def compare(a, b) =
-        if (a == b) EqOrd
-        else compareStrBytes(a, b, 0, strLen(a), strLen(b))
-}
-
-instance (Ord a, Ord b) => Ord (a, b) {
-    def compare(p1, p2) = match (p1, p2) {
-        ((a1, b1), (a2, b2)) -> match compare(a1, a2) {
-            EqOrd -> compare(b1, b2),
-            other -> other,
-        },
-    }
-}
-
-// ============================================================================
-// Semigroup & Monoid (with Superclass `Monoid a : Semigroup a`!)
+// Semigroup & Monoid (Stat Modifiers, Creation Bonuses, World Validation)
 // ============================================================================
 
 pub concept Semigroup a {
@@ -102,108 +35,186 @@ instance Monoid (List a) {
     def empty() = Nil
 }
 
-// Superclass expansion: `Monoid a` automatically entails `Semigroup a` (`<+>`)!
 pub def foldMapList(xs: List a, f: a -> m): m = match xs {
     Nil -> empty(),
     Cons(h, t) -> f(h) <+> foldMapList(t, f),
 }
 
 // ============================================================================
-// Multi-Param Domain Effect Concepts (`MonadWriter`, `MonadRng`)
+// Deterministic String Comparison & Merge Sort (`sortListBy`)
 // ============================================================================
 
-pub concept MonadWriter w m : Monad m | m -> w {
-    def tell(out: w): m Void
-}
-
-pub concept MonadRng m : Monad m {
-    def rollRange(lo: Int, hi: Int): m Int
-}
-
-// Sequencing operator (`*>>` avoids clashing with Int bitwise `>>`)
-pub def (*>>)(ma: m a, mb: m b): m b =
-    ma >>= (_) -> mb
-
-// Polymorphic monadic traversals over any `Monad m` / `MonadRng m`
-pub def pickRandom(xs: List a): m (Option a) =
-    if (listLen(xs) == 0) pure(None)
-    else rollRange(0, listLen(xs) - 1) >>= (idx) -> pure(listNth(xs, idx))
-
-pub def mapListM(xs: List a, f: a -> m b): m (List b) = match xs {
-    Nil -> pure(Nil),
-    Cons(h, t) ->
-        f(h) >>= (y) ->
-        mapListM(t, f) >>= (ys) ->
-        pure(Cons(y, ys)),
-}
-
-pub def forEachM(xs: List a, f: a -> m Void): m Void = match xs {
-    Nil -> pure(()),
-    Cons(h, t) -> f(h) >>= (_) -> forEachM(t, f),
-}
-
-pub def filterM(xs: List a, pred: a -> m Bool): m (List a) = match xs {
-    Nil -> pure(Nil),
-    Cons(h, t) ->
-        pred(h) >>= (keep) ->
-        filterM(t, pred) >>= (rest) ->
-        pure(if (keep) Cons(h, rest) else rest),
-}
-
-pub def allM(xs: List a, pred: a -> m Bool): m Bool = match xs {
-    Nil -> pure(true),
-    Cons(h, t) ->
-        pred(h) >>= (ok) ->
-        if (ok) allM(t, pred) else pure(false),
-}
-
-pub def foldM(xs: List a, init: b, f: (b, a) -> m b): m b = match xs {
-    Nil -> pure(init),
-    Cons(h, t) -> f(init, h) >>= (acc) -> foldM(t, acc, f),
-}
-
-pub def whenM(cond: Bool, action: () -> m Void): m Void =
-    if (cond) action() else pure(())
-
-pub def unlessM(cond: Bool, action: () -> m Void): m Void =
-    if (!cond) action() else pure(())
-
-// ============================================================================
-// First-Class Composable Lenses (`Lens s a`) + Polymorphic `MonadState` Zooming
-// ============================================================================
-
-pub data Lens s a {
-    MkLens { viewL: s -> a, setL: (s, a) -> s },
-}
-
-pub def lens(getter: s -> a, setter: (s, a) -> s): Lens s a =
-    MkLens { viewL: getter, setL: setter }
-
-pub def (~>>)(outer: Lens s a, inner: Lens a b): Lens s b =
-    MkLens {
-        viewL: (s) -> inner.viewL(outer.viewL(s)),
-        setL: (s, b) -> outer.setL(s, inner.setL(outer.viewL(s), b)),
+pub def compareStr(a: String, b: String): Int =
+    if (a == b) 0
+    else {
+        let na = strLen(a);
+        let nb = strLen(b);
+        let lim = minInt(na, nb);
+        let i = cellNew(0);
+        let res = cellNew(0);
+        while (cellGet(i) < lim && cellGet(res) == 0) {
+            let d = (strByteAt(a, cellGet(i)) & 255) - (strByteAt(b, cellGet(i)) & 255);
+            if (d != 0) cellSet(res, d);
+            cellSet(i, cellGet(i) + 1)
+        };
+        if (cellGet(res) != 0) cellGet(res) else na - nb
     }
 
-pub def view(l: Lens s a, s: s): a = l.viewL(s)
+def mergeSorted(xs: List a, ys: List a, cmp: (a, a) -> Int): List a = match (xs, ys) {
+    (Nil, _) -> ys,
+    (_, Nil) -> xs,
+    (Cons(x, xr), Cons(y, yr)) ->
+        if (cmp(x, y) <= 0) Cons(x, mergeSorted(xr, ys, cmp))
+        else Cons(y, mergeSorted(xs, yr, cmp)),
+}
 
-pub def set(l: Lens s a, val: a, s: s): s = l.setL(s, val)
+def splitHalf(xs: List a, a1: List a, a2: List a): (List a, List a) = match xs {
+    Nil -> (a1, a2),
+    Cons(x, rest) -> splitHalf(rest, a2, Cons(x, a1)),
+}
 
-pub def over(l: Lens s a, f: a -> a, s: s): s = l.setL(s, f(l.viewL(s)))
+pub def sortListBy(xs: List a, cmp: (a, a) -> Int): List a = match xs {
+    Nil -> Nil,
+    Cons(_, Nil) -> xs,
+    _ -> {
+        let (l, r) = splitHalf(xs, Nil, Nil);
+        mergeSorted(sortListBy(l, cmp), sortListBy(r, cmp), cmp)
+    },
+}
 
-pub def setF(l: Lens s a, val: a): s -> s = (s) -> l.setL(s, val)
+// ============================================================================
+// `Map k v` & `Set k` (`Map k Void`) Helpers
+// ============================================================================
 
-pub def overF(l: Lens s a, f: a -> a): s -> s = (s) -> l.setL(s, f(l.viewL(s)))
+pub type Set k = Map k Void
 
-// Polymorphic Lens-over-`MonadState` (`s` resolved from `m` via `m -> s` FunDep!)
-pub def useL(l: Lens s a): m a =
-    get() >>= (s) -> pure(view(l, s))
+pub def listForEach(xs: List a, f: a -> Void): Void = listFold(xs, (), (_, x) -> f(x))
 
-pub def assignL(l: Lens s a, val: a): m Void =
-    modify((s) -> set(l, val, s))
+pub def mapFromList(pairs): forall k v. (Hash k) => List (k, v) -> Map k v = {
+    let m: Map k v = mapNew();
+    listForEach(pairs, (p) -> match p { (k, v) -> mapInsert(m, k, v) });
+    m
+}
 
-pub def overL(l: Lens s a, f: a -> a): m Void =
-    modify((s) -> over(l, f, s))
+pub def mapClone(m): forall k v. (Hash k) => Map k v -> Map k v = {
+    let out: Map k v = mapNew();
+    listForEach(vecToList(mapEntries(m)), (p) -> match p { (k, v) -> mapInsert(out, k, v) });
+    out
+}
+
+pub def mapUnionLeft(a, b): forall k v. (Hash k) => (Map k v, Map k v) -> Map k v = {
+    let out = mapClone(b);
+    listForEach(vecToList(mapEntries(a)), (p) -> match p { (k, v) -> mapInsert(out, k, v) });
+    out
+}
+
+pub def mapUpdateVal(m, key, f): forall k v. (Hash k) => (Map k v, k, v -> v) -> Void =
+    match mapGet(m, key) {
+        Some(v) -> mapInsert(m, key, f(v)),
+        None -> (),
+    }
+
+pub def mapMapNew(m, f): forall k v w. (Hash k) => (Map k v, v -> w) -> Map k w = {
+    let out: Map k w = mapNew();
+    listForEach(vecToList(mapEntries(m)), (p) -> match p { (k, v) -> mapInsert(out, k, f(v)) });
+    out
+}
+
+pub def mapFilterNew(m, pred): forall k v. (Hash k) => (Map k v, v -> Bool) -> Map k v = {
+    let out: Map k v = mapNew();
+    listForEach(vecToList(mapEntries(m)), (p) -> match p {
+        (k, v) -> if (pred(v)) mapInsert(out, k, v),
+    });
+    out
+}
+
+pub def mapEntriesSortedBy(m: Map k v, cmp: (k, k) -> Int): List (k, v) =
+    sortListBy(vecToList(mapEntries(m)), (a, b) -> match (a, b) { ((k1, _), (k2, _)) -> cmp(k1, k2) })
+
+pub def mapEntriesSortedStr(m: Map String v): List (String, v) =
+    mapEntriesSortedBy(m, compareStr)
+
+pub def mapKeysSortedStr(m: Map String v): List String =
+    sortListBy(vecToList(mapKeys(m)), compareStr)
+
+pub def mapValuesList(m: Map k v): List v = vecToList(mapValues(m))
+pub def mapKeysList(m: Map k v): List k = vecToList(mapKeys(m))
+pub def mapEntriesList(m: Map k v): List (k, v) = vecToList(mapEntries(m))
+
+pub def setFromList(xs): forall k. (Hash k) => List k -> Set k = {
+    let s: Set k = mapNew();
+    listForEach(xs, (k) -> mapInsert(s, k, ()));
+    s
+}
+
+pub def setInsert(s, k): forall k. (Hash k) => (Set k, k) -> Void = mapInsert(s, k, ())
+
+pub def setRemove(s, k): forall k. (Hash k) => (Set k, k) -> Void = {
+    let _ = mapRemove(s, k);
+    ()
+}
+
+pub def setToSortedStrList(s: Set String): List String = mapKeysSortedStr(s)
+
+pub def vecTruncate(v: Vec a, targetLen: Int): Void =
+    while (vecLen(v) > targetLen) {
+        let _ = vecPop(v);
+        ()
+    }
+
+// ============================================================================
+// Direct `VObj` Field-Lookup Decoder Helpers (Replaces Multi-Part Tuple Packing)
+// ============================================================================
+
+pub def asObj(v: Value): Result (List (String, Value)) DecodeErr = match v {
+    VObj(fs) -> Ok(fs),
+    _ -> Err(makeErr("$", "expected object")),
+}
+
+pub def lookupField(fs: List (String, Value), key: String): Option Value = match fs {
+    Nil -> None,
+    Cons((k, v), rest) -> if (k == key) Some(v) else lookupField(rest, key),
+}
+
+def wrapFieldErr(key: String, e: DecodeErr): DecodeErr =
+    makeErr("$." + key + (if (e.path == "$") "" else strSlice(e.path, 1, strLen(e.path))), e.message)
+
+pub def reqField(fs: List (String, Value), key: String, dec: Decoder a): Result a DecodeErr =
+    match lookupField(fs, key) {
+        None -> Err(makeErr("$." + key, "missing required field '" + key + "'")),
+        Some(v) -> match run(dec, v) {
+            Ok(x) -> Ok(x),
+            Err(e) -> Err(wrapFieldErr(key, e)),
+        },
+    }
+
+pub def optField(fs: List (String, Value), key: String, dec: Decoder a): Result (Option a) DecodeErr =
+    match lookupField(fs, key) {
+        None -> Ok(None),
+        Some(VNull) -> Ok(None),
+        Some(v) -> match run(dec, v) {
+            Ok(x) -> Ok(Some(x)),
+            Err(e) -> Err(wrapFieldErr(key, e)),
+        },
+    }
+
+pub def defField(fs: List (String, Value), key: String, dec: Decoder a, fallback: a): Result a DecodeErr =
+    match optField(fs, key, dec)? {
+        Some(x) -> Ok(x),
+        None -> Ok(fallback),
+    }
+
+pub def reqStr(fs: List (String, Value), k: String): Result String DecodeErr = reqField(fs, k, str)
+pub def reqInt(fs: List (String, Value), k: String): Result Int DecodeErr = reqField(fs, k, int)
+pub def reqFloat(fs: List (String, Value), k: String): Result Float DecodeErr = reqField(fs, k, float)
+pub def optStr(fs: List (String, Value), k: String): Result (Option String) DecodeErr = optField(fs, k, str)
+pub def optInt(fs: List (String, Value), k: String): Result (Option Int) DecodeErr = optField(fs, k, int)
+pub def defStr(fs: List (String, Value), k: String, d: String): Result String DecodeErr = defField(fs, k, str, d)
+pub def defInt(fs: List (String, Value), k: String, d: Int): Result Int DecodeErr = defField(fs, k, int, d)
+pub def defI64(fs: List (String, Value), k: String, d: Int64): Result Int64 DecodeErr = defField(fs, k, i64, d)
+pub def defFloat(fs: List (String, Value), k: String, d: Float): Result Float DecodeErr = defField(fs, k, float, d)
+pub def defBool(fs: List (String, Value), k: String, d: Bool): Result Bool DecodeErr = defField(fs, k, bool, d)
+pub def defList(fs: List (String, Value), k: String, d: Decoder a): Result (List a) DecodeErr = defField(fs, k, list(d), Nil)
 
 // ============================================================================
 // Numeric, Rounding, Option, List & UTF-8 String Utilities
@@ -220,12 +231,10 @@ pub def clampFloat(lo: Float, hi: Float, x: Float): Float = maxFloat(lo, minFloa
 pub def floorDiv(a: Int, b: Int): Int = {
     let q = a / b;
     let r = a % b;
-    if (r != 0 && ((r < 0 && b > 0) || (r > 0 && b < 0))) q - 1
-    else q
+    if (r != 0 && ((r < 0 && b > 0) || (r > 0 && b < 0))) q - 1 else q
 }
 
 pub def floorInt(x: Float): Int = floatToInt(floor(x))
-
 pub def ceilInt(x: Float): Int = floatToInt(ceil(x))
 
 pub def roundInt(x: Float): Int = {
@@ -238,23 +247,15 @@ pub def roundInt(x: Float): Int = {
 }
 
 pub def optOr(opt: Option a, fallback: a): a = unwrapOr(opt, fallback)
-
-pub def optOrElse(opt: Option a, fallback: Option a): Option a = match opt {
-    Some(x) -> Some(x),
-    None -> fallback,
-}
-
+pub def optOrElse(opt: Option a, fallback: Option a): Option a = match opt { Some(x) -> Some(x), None -> fallback }
 pub def optIsSome(opt: Option a): Bool = isSome(opt)
-
 pub def optIsNone(opt: Option a): Bool = isNone(opt)
+pub def optMap(opt: Option a, f: a -> b): Option b = match opt { Some(x) -> Some(f(x)), None -> None }
 
 pub def listFind(xs: List a, pred: a -> Bool): Option a = match xs {
     Nil -> None,
     Cons(h, t) -> if (pred(h)) Some(h) else listFind(t, pred),
 }
-
-pub def listForEach(xs: List a, f: a -> Void): Void =
-    std.list.listFold(xs, (), (_, x) -> f(x))
 
 def filterMapLoop(xs: List a, f: a -> Option b, acc: List b): List b = match xs {
     Nil -> listRev(acc),
@@ -264,8 +265,7 @@ def filterMapLoop(xs: List a, f: a -> Option b, acc: List b): List b = match xs 
     },
 }
 
-pub def listFilterMap(xs: List a, f: a -> Option b): List b =
-    filterMapLoop(xs, f, Nil)
+pub def listFilterMap(xs: List a, f: a -> Option b): List b = filterMapLoop(xs, f, Nil)
 
 pub def listConcatMap(xs: List a, f: a -> List b): List b = match xs {
     Nil -> Nil,
@@ -277,8 +277,7 @@ def zipWithLoop(xs: List a, ys: List b, f: (a, b) -> c, acc: List c): List c = m
     _ -> listRev(acc),
 }
 
-pub def listZipWith(xs: List a, ys: List b, f: (a, b) -> c): List c =
-    zipWithLoop(xs, ys, f, Nil)
+pub def listZipWith(xs: List a, ys: List b, f: (a, b) -> c): List c = zipWithLoop(xs, ys, f, Nil)
 
 pub def listContainsStr(xs: List String, target: String): Bool = match xs {
     Nil -> false,
@@ -287,12 +286,12 @@ pub def listContainsStr(xs: List String, target: String): Bool = match xs {
 
 pub def listMaxInt(xs: List Int, fallback: Int): Int = match xs {
     Nil -> fallback,
-    Cons(h, t) -> std.list.listFold(t, h, (acc, x) -> maxInt(acc, x)),
+    Cons(h, t) -> listFold(t, h, (acc, x) -> maxInt(acc, x)),
 }
 
 pub def listMinInt(xs: List Int, fallback: Int): Int = match xs {
     Nil -> fallback,
-    Cons(h, t) -> std.list.listFold(t, h, (acc, x) -> minInt(acc, x)),
+    Cons(h, t) -> listFold(t, h, (acc, x) -> minInt(acc, x)),
 }
 
 pub def strToLowerAscii(s: String): String = {
@@ -301,21 +300,7 @@ pub def strToLowerAscii(s: String): String = {
     let i = cellNew(0);
     while (cellGet(i) < n) {
         let c = strByteAt(s, cellGet(i));
-        let lc = if (c >= 65 && c <= 90) c + 32 else c;
-        bufPushByte(b, lc);
-        cellSet(i, cellGet(i) + 1)
-    };
-    bufToString(b)
-}
-
-pub def strToUpperAscii(s: String): String = {
-    let n = strLen(s);
-    let b = bufNew();
-    let i = cellNew(0);
-    while (cellGet(i) < n) {
-        let c = strByteAt(s, cellGet(i));
-        let uc = if (c >= 97 && c <= 122) c - 32 else c;
-        bufPushByte(b, uc);
+        bufPushByte(b, if (c >= 65 && c <= 90) c + 32 else c);
         cellSet(i, cellGet(i) + 1)
     };
     bufToString(b)
@@ -326,10 +311,7 @@ pub def utf8CharCount(s: String): Int = {
     let count = cellNew(0);
     let i = cellNew(0);
     while (cellGet(i) < n) {
-        let b = strByteAt(s, cellGet(i)) & 255;
-        if ((b & 192) != 128) {
-            cellSet(count, cellGet(count) + 1)
-        } else ();
+        if ((strByteAt(s, cellGet(i)) & 192) != 128) cellSet(count, cellGet(count) + 1);
         cellSet(i, cellGet(i) + 1)
     };
     cellGet(count)

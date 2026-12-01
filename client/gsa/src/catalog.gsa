@@ -2,11 +2,11 @@
 
 use std.option.{Option, Some, None, andThenOption}
 use std.result.{Result, Ok, Err}
-use std.list.{listRev, listMap}
+use std.list.{listRev, listMap, listFold}
+use std.map.{Map, mapNew, mapGet, mapInsert}
 use std.codec.{Value, VObj}
 use json.parse
-use prelude.{listIsEmpty, listFilterMap, listConcatMap}
-use ordmap.{OrdMap, mapEmpty, mapSingleton, mapLookup, mapLookupOr, mapKeys, mapFromList}
+use prelude.{optOr, listIsEmpty, listFilterMap, listConcatMap}
 use protocol.{
     CombatResult, ResHit, ResDodge, ResParry, ResEffect,
     vLookup, fStr, fStrOr, fIntOr, fFloat, fFloatOr, fArr, fStrList
@@ -86,22 +86,37 @@ pub data StagingProfile {
     },
 }
 
+pub data TargetReactions {
+    trHit: TargetReaction,
+    trDodge: TargetReaction,
+    trParry: TargetReaction,
+    trEffect: TargetReaction,
+}
+
+pub def defaultReactions(): TargetReactions = TargetReactions {
+    trHit: ReactHit, trDodge: ReactDodge, trParry: ReactParry, trEffect: ReactEffect,
+}
+
+pub def reactionForResult(tr: TargetReactions, res: CombatResult): TargetReaction = match res {
+    ResHit -> tr.trHit, ResDodge -> tr.trDodge, ResParry -> tr.trParry, ResEffect -> tr.trEffect,
+}
+
 pub data ActionDef {
     MkActionDef {
         adId: String, adLabel: String, adStyle: CombatStyle, adFrames: List FrameHold,
         adImpactFrame: Int, adDurationMs: Float, adTags: List String, adActorMotion: String,
         adKeyPoses: Option KeyPosesDef, adApproach: Option ApproachDef,
         adHits: List HitDef, adPoseTrack: List PoseKey, adOffsetTrack: List OffsetKey,
-        adTargetReaction: OrdMap CombatResult TargetReaction,
+        adTargetReaction: TargetReactions,
         adChoreography: Choreography, adStaging: Option Value,
     },
 }
 
 pub data ActionCatalog {
     MkActionCatalog {
-        acActions: OrdMap String ActionDef,
+        acActions: Map String ActionDef,
         acOrder: List String,
-        acPresets: OrdMap String StagingProfile,
+        acPresets: Map String StagingProfile,
     },
 }
 
@@ -185,8 +200,8 @@ pub def applyStagingOverride(ov: Value, base: StagingProfile): StagingProfile = 
 }
 
 pub def stagingFor(cat: ActionCatalog, weight: String, overrides: List (Option Value)): StagingProfile = {
-    let base = mapLookupOr(cat.acPresets, weight, defaultLightStaging());
-    std.list.listFold(overrides, base, (acc, mOv) -> match mOv {
+    let base = optOr(mapGet(cat.acPresets, weight), defaultLightStaging());
+    listFold(overrides, base, (acc, mOv) -> match mOv {
         Some(ov) -> applyStagingOverride(ov, acc),
         None -> acc,
     })
@@ -261,14 +276,14 @@ def decChoreo(v: Value): Choreography = match v {
 def reactOr(fs: List (String, Value), k: String, defR: TargetReaction): TargetReaction =
     match fStr(fs, k) { Some(s) -> parseReaction(s), None -> defR }
 
-def decReactions(v: Value): OrdMap CombatResult TargetReaction = match v {
-    VObj(fs) -> mapFromList([
-        (ResHit, reactOr(fs, "hit", ReactHit)),
-        (ResDodge, reactOr(fs, "dodge", ReactDodge)),
-        (ResParry, reactOr(fs, "parry", ReactParry)),
-        (ResEffect, reactOr(fs, "effect", ReactEffect))
-    ]),
-    _ -> mapEmpty(),
+def decReactions(v: Value): TargetReactions = match v {
+    VObj(fs) -> TargetReactions {
+        trHit: reactOr(fs, "hit", ReactHit),
+        trDodge: reactOr(fs, "dodge", ReactDodge),
+        trParry: reactOr(fs, "parry", ReactParry),
+        trEffect: reactOr(fs, "effect", ReactEffect),
+    },
+    _ -> defaultReactions(),
 }
 
 def decAction(v: Value): Option ActionDef = match v {
@@ -289,7 +304,7 @@ def decAction(v: Value): Option ActionDef = match v {
                 adHits: listFilterMap(fArr(fs, "hits"), decHitDef),
                 adPoseTrack: listFilterMap(fArr(fs, "poseTrack"), decPoseKey),
                 adOffsetTrack: listFilterMap(fArr(fs, "offsetTrack"), decOffsetKey),
-                adTargetReaction: match vLookup(fs, "targetReaction") { Some(tv) -> decReactions(tv), None -> mapEmpty() },
+                adTargetReaction: match vLookup(fs, "targetReaction") { Some(tv) -> decReactions(tv), None -> defaultReactions() },
                 adChoreography: choreo, adStaging: vLookup(fs, "staging"),
             })
         },
@@ -307,32 +322,34 @@ def parseManifestsLoop(raws: List String, accRev: List Value): Result (List Valu
 
 pub def parseActionCatalog(stagingRaw: String, manifestRaws: List String): Result ActionCatalog String = {
     let stgVal = parse(stagingRaw)?;
-    let presets = match stgVal {
+    let presets: Map String StagingProfile = mapNew();
+    match stgVal {
         VObj(sm) -> match vLookup(sm, "presets") {
             Some(VObj(pfs)) -> {
-                let pm = mapFromList(pfs);
-                let light = match mapLookup(pm, "light") {
+                let light = match vLookup(pfs, "light") {
                     Some(lv) -> applyStagingOverride(lv, defaultLightStaging()),
                     None -> defaultLightStaging(),
                 };
-                let keys = mapKeys(pm);
-                mapFromList(listMap(keys, (k) -> {
-                    let prof = match mapLookup(pm, k) {
-                        Some(VObj(vfs)) -> {
-                            let parent = match fStr(vfs, "extends") {
-                                Some("light") -> light,
-                                _ -> defaultLightStaging(),
-                            };
-                            applyStagingOverride(VObj(vfs), parent)
-                        },
-                        _ -> light,
-                    };
-                    (k, prof)
-                }))
+                let _ = listFold(pfs, (), (_, kv) -> match kv {
+                    (k, val) -> {
+                        let prof = match val {
+                            VObj(vfs) -> {
+                                let parent = match fStr(vfs, "extends") {
+                                    Some("light") -> light,
+                                    _ -> defaultLightStaging(),
+                                };
+                                applyStagingOverride(VObj(vfs), parent)
+                            },
+                            _ -> light,
+                        };
+                        mapInsert(presets, k, prof)
+                    },
+                });
+                ()
             },
-            _ -> mapSingleton("light", defaultLightStaging()),
+            _ -> mapInsert(presets, "light", defaultLightStaging()),
         },
-        _ -> mapSingleton("light", defaultLightStaging()),
+        _ -> mapInsert(presets, "light", defaultLightStaging()),
     };
     let manifests = parseManifestsLoop(manifestRaws, Nil)?;
     let actions = listConcatMap(manifests, (mv) -> match mv {
@@ -340,7 +357,8 @@ pub def parseActionCatalog(stagingRaw: String, manifestRaws: List String): Resul
         _ -> Nil,
     });
     let order = listMap(actions, (a) -> a.adId);
-    let mp = mapFromList(listMap(actions, (a) -> (a.adId, a)));
+    let mp: Map String ActionDef = mapNew();
+    let _ = listFold(actions, (), (_, a) -> mapInsert(mp, a.adId, a));
     Ok(MkActionCatalog {
         acActions: mp,
         acOrder: order,
@@ -385,7 +403,7 @@ def fallbackAction(style: CombatStyle): ActionDef = MkActionDef {
     adHits: Nil,
     adPoseTrack: Nil,
     adOffsetTrack: Nil,
-    adTargetReaction: mapEmpty(),
+    adTargetReaction: defaultReactions(),
     adChoreography: MkChoreography {
         chLaunchAtMs: 0.0, chHitStopMs: 0.0, chRecoverAtMs: 360.0, chRestAtMs: 640.0,
         chReach: 0.0, chContactY: 110.0, chWeight: "quiet",
@@ -394,9 +412,9 @@ def fallbackAction(style: CombatStyle): ActionDef = MkActionDef {
 }
 
 pub def battleActionFor(cat: ActionCatalog, aid: String, fallbackStyle: CombatStyle): ActionDef =
-    match mapLookup(cat.acActions, aid) {
+    match mapGet(cat.acActions, aid) {
         Some(a) -> a,
-        None -> match mapLookup(cat.acActions, defaultActionIdForStyle(fallbackStyle)) {
+        None -> match mapGet(cat.acActions, defaultActionIdForStyle(fallbackStyle)) {
             Some(defAct) -> defAct,
             None -> fallbackAction(fallbackStyle),
         },

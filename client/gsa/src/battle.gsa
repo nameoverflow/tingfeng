@@ -12,7 +12,6 @@ use prelude.{
     listFind, listFindIndex, listFilter, listTake, listSumFloat, intRange,
     utf8Trim, utf8CharCount
 }
-use ordmap.mapLookupOr
 use protocol.{
     CombatResult, ResHit, ResDodge, ResParry, ResEffect, combatResEq,
     CombatHit, MkCombatHit, CombatEvt
@@ -26,7 +25,7 @@ use pose.{
 }
 use catalog.{
     PinPoint, PinHand, PinFoot, PinBlade,
-    TargetReaction, ReactHit, ReactDodge, ReactParry, ReactEffect, ReactNone, reactEq,
+    TargetReaction, ReactHit, ReactDodge, ReactParry, ReactEffect, ReactNone, reactEq, reactionForResult,
     FrameHold, PoseKey, MkPoseKey,
     OffsetEase, EaseCut, EaseOut, easeEq, OffsetKey, MkOffsetKey,
     ApproachDef, KeyPosesDef, Choreography, MkChoreography,
@@ -385,7 +384,7 @@ pub def resolveCombatTimeline(
                     ch -> ch.chResult,
                 }
             } else ev.ceResult;
-        let react = mapLookupOr(action.adTargetReaction, res, resultReaction(res));
+        let react = reactionForResult(action.adTargetReaction, res);
         let stg = stagingFor(cat, c0.chWeight, [action.adStaging, ev.ceStagingOverride, hStg]);
         let dmg = listNthOr(dmgParts, idx, None);
         let hl = listNthOr(healParts, idx, None);

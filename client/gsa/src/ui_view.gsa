@@ -2,7 +2,8 @@
 // Replaces 1,700+ lines of imperative coordinate/tape code with composable `Element ClientMsg` trees.
 
 use std.option.{Option, Some, None}
-use std.list.{listLen, listAppend, listMap}
+use std.list.{listLen, listAppend, listMap, listFold}
+use std.map.mapGet
 use std.str.{intToStr, strJoin}
 use crema.gfx.{
     Vec2, Rect, rect,
@@ -24,10 +25,9 @@ use crema.ui.{
     imageBox, interactive, textInput, canvasStage, canvasInteractive
 }
 use prelude.{
-    mconcat, floorMod, optIsSome, optIsNone, listIsEmpty, listNthOr, listFind, listFilter, listTake, listConcatMap,
+    floorMod, optIsSome, optIsNone, listIsEmpty, listNthOr, listFind, listFilter, listTake, listConcatMap,
     utf8Trim, strReplace, listContainsStr
 }
-use ordmap.mapLookup
 use i18n.{isZh, tr, trParams, artRankTitle, formatArtType}
 use protocol.{
     CreationBonus, CreationOption,
@@ -163,12 +163,12 @@ def portraitUrl(gender: String, score: Int, name: String): String =
 def busyTargetDisplayName(m: ClientModel, bi: BusyInfo): String =
     if (bi.biAction == "meditate" || strLen(bi.biTarget) == 0) ""
     else if (strLen(bi.biTargetName) > 0) bi.biTargetName
-    else match listFind(m.cmHero.hsArts, (a) -> a.aiId == bi.biTarget) {
+    else match listFind(cellGet(m.cmHero.hsArts), (a) -> a.aiId == bi.biTarget) {
         Some(a) -> a.aiName,
-        None -> match listFind(m.cmHero.hsInventory, (it) -> it.iiId == bi.biTarget) {
+        None -> match listFind(cellGet(m.cmHero.hsInventory), (it) -> it.iiId == bi.biTarget) {
             Some(it) -> it.iiName,
             None -> {
-                let allTeach = listConcatMap(m.cmWorld.wvRoomChars, (rc) -> rc.rcTeaches);
+                let allTeach = listConcatMap(cellGet(m.cmWorld.wvRoomChars), (rc) -> rc.rcTeaches);
                 match listFind(allTeach, (ta) -> ta.taId == bi.biTarget) {
                     Some(ta) -> ta.taName,
                     None -> bi.biTarget,
@@ -178,7 +178,7 @@ def busyTargetDisplayName(m: ClientModel, bi: BusyInfo): String =
     }
 
 def busyActionTitle(m: ClientModel, bi: BusyInfo): String = {
-    let actLbl = tr(m.cmVp.vpLocale, "training.action." + bi.biAction);
+    let actLbl = tr(cellGet(m.cmVp.vpLocale), "training.action." + bi.biAction);
     let tName = busyTargetDisplayName(m, bi);
     let tot = bi.biCompleted + bi.biRemaining;
     if (strLen(tName) > 0)
@@ -195,23 +195,25 @@ def fmtTenthSec(sec: Float): String = {
 }
 
 def presentedVitals(m: ClientModel): (Int, Int, Int, Int) = {
-    let st = m.cmHero.hsStats;
-    let bt = m.cmBattle;
-    let hp = match (bt.btInBattle, bt.btPresentation, bt.btSnap) {
+    let st = cellGet(m.cmHero.hsStats);
+    let inB = cellGet(m.cmBattle.btInBattle);
+    let mPres = cellGet(m.cmBattle.btPresentation);
+    let mSnap = cellGet(m.cmBattle.btSnap);
+    let hp = match (inB, mPres, mSnap) {
         (true, Some(pr), _) -> pr.prPlayerHp,
         (true, None, Some(bs)) -> bs.bsPlayer.cbHp,
         _ -> st.psHp,
     };
-    let mhp = match (bt.btInBattle, bt.btSnap) {
+    let mhp = match (inB, mSnap) {
         (true, Some(bs)) -> bs.bsPlayer.cbMaxHp,
         _ -> st.psMaxHp,
     };
-    let qi = match (bt.btInBattle, bt.btPresentation, bt.btSnap) {
+    let qi = match (inB, mPres, mSnap) {
         (true, Some(pr), _) -> pr.prPlayerQi,
         (true, None, Some(bs)) -> bs.bsPlayer.cbQi,
         _ -> st.psQi,
     };
-    let mqi = match (bt.btInBattle, bt.btSnap) {
+    let mqi = match (inB, mSnap) {
         (true, Some(bs)) -> bs.bsPlayer.cbMaxQi,
         _ -> st.psMaxQi,
     };
@@ -219,26 +221,27 @@ def presentedVitals(m: ClientModel): (Int, Int, Int, Int) = {
 }
 
 def enemyVitals(m: ClientModel): (String, Int, Int, Int, Int) = {
-    let bt = m.cmBattle;
-    let name = match bt.btSnap { Some(bs) -> bs.bsEnemy.cbName, None -> "对手" };
-    let hp = match (bt.btPresentation, bt.btSnap) {
+    let mPres = cellGet(m.cmBattle.btPresentation);
+    let mSnap = cellGet(m.cmBattle.btSnap);
+    let name = match mSnap { Some(bs) -> bs.bsEnemy.cbName, None -> "对手" };
+    let hp = match (mPres, mSnap) {
         (Some(pr), _) -> pr.prEnemyHp,
         (None, Some(bs)) -> bs.bsEnemy.cbHp,
         _ -> 0,
     };
-    let mhp = match bt.btSnap { Some(bs) -> bs.bsEnemy.cbMaxHp, None -> 1 };
-    let qi = match (bt.btPresentation, bt.btSnap) {
+    let mhp = match mSnap { Some(bs) -> bs.bsEnemy.cbMaxHp, None -> 1 };
+    let qi = match (mPres, mSnap) {
         (Some(pr), _) -> pr.prEnemyQi,
         (None, Some(bs)) -> bs.bsEnemy.cbQi,
         _ -> 0,
     };
-    let mqi = match bt.btSnap { Some(bs) -> bs.bsEnemy.cbMaxQi, None -> 1 };
+    let mqi = match mSnap { Some(bs) -> bs.bsEnemy.cbMaxQi, None -> 1 };
     (name, hp, mhp, qi, mqi)
 }
 
-def currentMapName(m: ClientModel): String = match m.cmWorld.wvMapOverview {
+def currentMapName(m: ClientModel): String = match cellGet(m.cmWorld.wvMapOverview) {
     Some(mo) -> {
-        let rn = m.cmWorld.wvRoomName;
+        let rn = cellGet(m.cmWorld.wvRoomName);
         let matchesCur = strLen(rn) == 0 || optIsSome(listFind(mo.moRooms, (r) -> {
             let (rx, ry) = r.mrPos;
             let (cx, cy) = mo.moCurrentPos;
@@ -317,15 +320,15 @@ def viewCombatantCard(
 }
 
 def viewBattleTopBar(th: Theme, m: ClientModel, isMob: Bool): Element ClientMsg = {
-    let zh = isZh(m.cmVp.vpLocale);
+    let zh = isZh(cellGet(m.cmVp.vpLocale));
     let (pHp, pMaxHp, pQi, pMaxQi) = presentedVitals(m);
     let (eName, eHp, eMaxHp, eQi, eMaxQi) = enemyVitals(m);
     let pEffs = liveEffectsOf(m, true);
     let eEffs = liveEffectsOf(m, false);
-    let pName = if (strLen(m.cmAuth.auUsername) == 0) "行者" else m.cmAuth.auUsername;
-    let sndLbl = trBi(zh, if (m.cmVp.vpSoundOn) "音效：开" else "音效：关", if (m.cmVp.vpSoundOn) "SFX On" else "SFX Off");
-    let pCard = viewCombatantCard(th, pName, pHp, pMaxHp, m.cmFx.fxPlayerHpTrail, pQi, pMaxQi, m.cmFx.fxPlayerApAnim, pEffs, m.cmFx.fxPlayerHitFlashMs > 0.0);
-    let eCard = viewCombatantCard(th, eName, eHp, eMaxHp, m.cmFx.fxEnemyHpTrail, eQi, eMaxQi, m.cmFx.fxEnemyApAnim, eEffs, m.cmFx.fxEnemyHitFlashMs > 0.0);
+    let pName = if (strLen(cellGet(m.cmAuth.auUsername)) == 0) "行者" else cellGet(m.cmAuth.auUsername);
+    let sndLbl = trBi(zh, if (cellGet(m.cmVp.vpSoundOn)) "音效：开" else "音效：关", if (cellGet(m.cmVp.vpSoundOn)) "SFX On" else "SFX Off");
+    let pCard = viewCombatantCard(th, pName, pHp, pMaxHp, cellGet(m.cmFx.fxPlayerHpTrail), pQi, pMaxQi, cellGet(m.cmFx.fxPlayerApAnim), pEffs, cellGet(m.cmFx.fxPlayerHitFlashMs) > 0.0);
+    let eCard = viewCombatantCard(th, eName, eHp, eMaxHp, cellGet(m.cmFx.fxEnemyHpTrail), eQi, eMaxQi, cellGet(m.cmFx.fxEnemyApAnim), eEffs, cellGet(m.cmFx.fxEnemyHitFlashMs) > 0.0);
 
     if (isMob) {
         col([wGrow(1.0), gap(4.0)], [
@@ -348,8 +351,8 @@ def viewBattleSkills(m: ClientModel, isMob: Bool): Element ClientMsg = {
     let evals = evalSkillState(m);
     if (listIsEmpty(evals)) emptyEl()
     else {
-        let zh = isZh(m.cmVp.vpLocale);
-        let btnW = if (isMob) minFloat(116.0, (m.cmVp.vpWidth - 36.0) / 3.0) else 124.0;
+        let zh = isZh(cellGet(m.cmVp.vpLocale));
+        let btnW = if (isMob) minFloat(116.0, (cellGet(m.cmVp.vpWidth) - 36.0) / 3.0) else 124.0;
         let cards = listMapIndexed(evals, (idx, ev) -> {
             let sk = ev.seSkill;
             let al = if (ev.seReady || ev.seQueued) 0.98 else 0.56;
@@ -385,7 +388,7 @@ def viewBattleSkills(m: ClientModel, isMob: Bool): Element ClientMsg = {
                 ])
             )
         });
-        let availRowW = if (isMob) maxFloat(btnW, m.cmVp.vpWidth - 20.0) else minFloat(760.0, m.cmVp.vpWidth - 32.0);
+        let availRowW = if (isMob) maxFloat(btnW, cellGet(m.cmVp.vpWidth) - 20.0) else minFloat(760.0, cellGet(m.cmVp.vpWidth) - 32.0);
         wrapRow([wFixed(availRowW), alignX(AlignMid), gap(8.0)], 6.0, cards)
     }
 }
@@ -394,27 +397,27 @@ def viewBattleLabDock(th: Theme, m: ClientModel, isMob: Bool): Element ClientMsg
     let acts = labActionOrder(m);
     let curActId =
         if (listIsEmpty(acts)) "rig.fist.punch_a"
-        else listNthOr(acts, floorMod(m.cmLab.labActionIdx, listLen(acts)), "rig.fist.punch_a");
-    let curActLbl = match mapLookup(m.cmCatalog.acActions, curActId) {
+        else listNthOr(acts, floorMod(cellGet(m.cmLab.labActionIdx), listLen(acts)), "rig.fist.punch_a");
+    let curActLbl = match mapGet(m.cmCatalog.acActions, curActId) {
         Some(ad) -> ad.adLabel,
         None -> curActId,
     };
-    let outLbl = listNthOr(["命中", "闪避", "招架", "效果"], floorMod(m.cmLab.labOutcomeIdx, 4), "命中");
-    let sideLbl = listNthOr(["行者", "守擂人"], floorMod(m.cmLab.labSideIdx, 2), "行者");
-    let lookLbl = if (lookEq(m.cmVp.vpLookStyle, LookMaiden)) "发髻披发" else "高马尾";
+    let outLbl = listNthOr(["命中", "闪避", "招架", "效果"], floorMod(cellGet(m.cmLab.labOutcomeIdx), 4), "命中");
+    let sideLbl = listNthOr(["行者", "守擂人"], floorMod(cellGet(m.cmLab.labSideIdx), 2), "行者");
+    let lookLbl = if (lookEq(cellGet(m.cmVp.vpLookStyle), LookMaiden)) "发髻披发" else "高马尾";
     let ws = allWeaponVisuals();
     let wn = maxInt(1, listLen(ws));
-    let pWpnLbl = "行者:" + weaponVisualLabel(listNthOr(ws, floorMod(m.cmLab.labPlayerWeaponIdx, wn), WeaponUnarmed));
-    let eWpnLbl = "守擂:" + weaponVisualLabel(listNthOr(ws, floorMod(m.cmLab.labEnemyWeaponIdx, wn), WeaponJian));
+    let pWpnLbl = "行者:" + weaponVisualLabel(listNthOr(ws, floorMod(cellGet(m.cmLab.labPlayerWeaponIdx), wn), WeaponUnarmed));
+    let eWpnLbl = "守擂:" + weaponVisualLabel(listNthOr(ws, floorMod(cellGet(m.cmLab.labEnemyWeaponIdx), wn), WeaponJian));
 
-    let dur = match m.cmBattle.btActiveTimeline { Some(tl) -> tl.tlDurationMs, None -> 0.0 };
-    let elap = m.cmBattle.btTimelineElapsedMs;
+    let dur = match cellGet(m.cmBattle.btActiveTimeline) { Some(tl) -> tl.tlDurationMs, None -> 0.0 };
+    let elap = cellGet(m.cmBattle.btTimelineElapsedMs);
     let ratio = if (dur > 0.1) clamp01(elap / dur) else 0.0;
     let tLbl = "时间轴 " + intToStr(roundInt(elap)) + " / " + intToStr(roundInt(dur)) + " ms";
 
     let row1 = row([wGrow(1.0), gap(6.0), alignY(AlignMid)], [
         woodBtn("lab-demo", [wFixed(104.0)], 28.0, 12.0, TonePrimary, false, "播放完整交锋", MsgLab("demo", "", "", "", 0.0)),
-        woodBtn("lab-pause", [wFixed(56.0)], 28.0, 12.0, ToneDefault, false, if (m.cmLab.labPaused) "继续" else "暂停", MsgLab("pause", if (m.cmLab.labPaused) "false" else "true", "", "", 0.0)),
+        woodBtn("lab-pause", [wFixed(56.0)], 28.0, 12.0, ToneDefault, false, if (cellGet(m.cmLab.labPaused)) "继续" else "暂停", MsgLab("pause", if (cellGet(m.cmLab.labPaused)) "false" else "true", "", "", 0.0)),
         woodBtn("lab-prev", [wFixed(28.0)], 28.0, 14.0, ToneDefault, false, "‹", MsgUi("lab_cycle_action", "prev", "")),
         box([wGrow(1.0), hFixed(28.0), padXY(8.0, 4.0), bg(colPaperTint), border(1.0, colBorderTint), rounded(3.0), centerContent()],
             textAligned(fontSans(11.5, 600), AlignCenter, colInkDark, curActLbl)
@@ -445,7 +448,7 @@ def viewBattleLabDock(th: Theme, m: ClientModel, isMob: Bool): Element ClientMsg
     );
 
     flatCard(th, [wGrow(1.0), maxW(900.0), pad(10.0), gap(8.0)], [
-        if (isMob || m.cmVp.vpWidth < 920.0) col([wGrow(1.0), gap(6.0)], [row1, row2])
+        if (isMob || cellGet(m.cmVp.vpWidth) < 920.0) col([wGrow(1.0), gap(6.0)], [row1, row2])
         else row([wGrow(1.0), gap(8.0), alignY(AlignMid)], [row1, row2]),
         row([wGrow(1.0), gap(10.0), alignY(AlignMid)], [
             label(fontSans(11.5, 600), colSubInk, tLbl),
@@ -494,10 +497,10 @@ def inkUnderlineInput(
     ])
 
 def viewLoginBody(th: Theme, m: ClientModel, zh: Bool): Element ClientMsg = {
-    let uTxt = m.cmAuth.auUsername;
-    let pTxt = m.cmAuth.auPassword;
-    let passFlag = if (m.cmAuth.auDevReset) "reset" else "";
-    let goLbl = if (m.cmAuth.auConnecting) trBi(zh, "入世中…", "Joining…") else trBi(zh, "踏入江湖", "Enter Jianghu");
+    let uTxt = cellGet(m.cmAuth.auUsername);
+    let pTxt = cellGet(m.cmAuth.auPassword);
+    let passFlag = if (cellGet(m.cmAuth.auDevReset)) "reset" else "";
+    let goLbl = if (cellGet(m.cmAuth.auConnecting)) trBi(zh, "入世中…", "Joining…") else trBi(zh, "踏入江湖", "Enter Jianghu");
     col([wGrow(1.0), gap(16.0)], [
         col([wGrow(1.0), gap(4.0)], [
             serifHeading(28.0, colInk, trBi(zh, "重入江湖", "Return to Jianghu")),
@@ -518,32 +521,32 @@ def viewLoginBody(th: Theme, m: ClientModel, zh: Bool): Element ClientMsg = {
             Some(MsgSubmitPassword)
         ),
         row([wGrow(1.0), gap(12.0), alignY(AlignMid)], [
-            woodBtn("btn-login-go", [wFixed(132.0)], 38.0, 13.5, TonePrimary, m.cmAuth.auConnecting, goLbl, MsgUi("login_submit", uTxt, passFlag)),
+            woodBtn("btn-login-go", [wFixed(132.0)], 38.0, 13.5, TonePrimary, cellGet(m.cmAuth.auConnecting), goLbl, MsgUi("login_submit", uTxt, passFlag)),
             growSpacer(),
             checkboxRow(
-                "chk-remember-me", m.cmAuth.auRememberMe, MsgUi("toggle_remember_me", "", ""),
+                "chk-remember-me", cellGet(m.cmAuth.auRememberMe), MsgUi("toggle_remember_me", "", ""),
                 14.0, 6.0, 9.5, colJadeDeep, 0, 1.0, colMuted, colPaperCream, 11.5, colSubInk, trBi(zh, "七日免密", "7d")
             ),
             checkboxRow(
-                "chk-dev-reset", m.cmAuth.auDevReset, MsgUi("toggle_dev_reset", "", ""),
+                "chk-dev-reset", cellGet(m.cmAuth.auDevReset), MsgUi("toggle_dev_reset", "", ""),
                 13.0, 5.0, 9.0, colDanger, 0, 0.9, hexColor("#9c8f7c"), colPaperCream, 11.0, hexColor("#8a7e6d"), trBi(zh, "重开", "Reset")
             )
         ]),
-        errorBanner(m.cmAuth.auLastError, colDanger)
+        errorBanner(cellGet(m.cmAuth.auLastError), colDanger)
     ])
 }
 
 def viewCreateBody(th: Theme, m: ClientModel, zh: Bool): Element ClientMsg =
-    match m.cmAuth.auCreationCfg {
+    match cellGet(m.cmAuth.auCreationCfg) {
         None -> col([wGrow(1.0), gap(12.0)], [
             label(fontSans(13.0, 400), colSubInk, trBi(zh, "正在向服务端读取身世配置…", "Loading creation config…")),
-            errorBanner(m.cmAuth.auLastError, colCinnabar),
+            errorBanner(cellGet(m.cmAuth.auLastError), colCinnabar),
             woodBtn("btn-retry-cfg", [wFixed(96.0)], 32.0, 12.5, ToneDefault, false, trBi(zh, "重试读取", "Retry"), MsgUi("request_creation_cfg", "", ""))
         ]),
         Some(cfg) -> {
-            let step = m.cmAuth.auCreateStep;
-            let cc = m.cmAuth.auCreateChoice;
-            let uTxt = m.cmAuth.auUsername;
+            let step = cellGet(m.cmAuth.auCreateStep);
+            let cc = cellGet(m.cmAuth.auCreateChoice);
+            let uTxt = cellGet(m.cmAuth.auUsername);
             let stepLabels = if (zh) ["名号", "性别", "出身", "幼年", "后来", "预览"] else ["Name", "Sex", "Origin", "Early", "Youth", "Done"];
             let stepper = row([wGrow(1.0), gap(4.0)], listMapIndexed(stepLabels, (i, lbl) ->
                 woodBtn(
@@ -571,7 +574,7 @@ def viewCreateBody(th: Theme, m: ClientModel, zh: Bool): Element ClientMsg =
                         textInput(
                             th, "password", [wGrow(1.0), hFixed(36.0)],
                             trBi(zh, "设置登录密码（至少4位）…", "Set password (4+ chars)…"),
-                            m.cmAuth.auPassword,
+                            cellGet(m.cmAuth.auPassword),
                             (v) -> MsgInputPassword(v),
                             Some(MsgSubmitPassword)
                         ),
@@ -581,7 +584,7 @@ def viewCreateBody(th: Theme, m: ClientModel, zh: Bool): Element ClientMsg =
                             woodBtn("btn-rand-female", [wFixed(64.0)], 30.0, 12.0, ToneDefault, false, trBi(zh, "女名", "Female"), MsgUi("random_name", "female", "")),
                             woodBtn("btn-rand-unisex", [wFixed(64.0)], 30.0, 12.0, ToneDefault, false, trBi(zh, "雅名", "Poetic"), MsgUi("random_name", "unisex", ""))
                         ]),
-                        errorBanner(m.cmAuth.auLastError, colCinnabar)
+                        errorBanner(cellGet(m.cmAuth.auLastError), colCinnabar)
                     ])
                 } else if (step == 1) {
                     let who = if (strLen(uTxt) == 0) "无名客" else uTxt;
@@ -626,13 +629,12 @@ def viewCreateBody(th: Theme, m: ClientModel, zh: Bool): Element ClientMsg =
                         Some(o) -> o.coBonus,
                         None -> protocol.emptyBonus(),
                     };
-                    let tot: CreationBonus = mconcat([
-                        cfg.cfgBaseStats,
+                    let tot: CreationBonus = listFold([
                         bonusOf(cc.ccOrigin, cfg.cfgOrigins),
                         bonusOf(cc.ccChildhood1, cfg.cfgChildhood1),
                         bonusOf(cc.ccChildhood2, cfg.cfgChildhood2)
-                    ]);
-                    let passFlag = if (m.cmAuth.auDevReset) "reset" else "";
+                    ], cfg.cfgBaseStats, protocol.addBonus);
+                    let passFlag = if (cellGet(m.cmAuth.auDevReset)) "reset" else "";
                     col([wGrow(1.0), gap(10.0)], [
                         heading(th, 17.0, trBi(zh, "入世预览", "Character Preview")),
                         row([wGrow(1.0), pad(10.0), gap(12.0), bg(colPaperTint), border(1.0, colBorderTint), rounded(3.0), alignY(AlignMid)], [
@@ -650,12 +652,12 @@ def viewCreateBody(th: Theme, m: ClientModel, zh: Bool): Element ClientMsg =
                             ])
                         ]),
                         checkboxRow(
-                            "chk-create-dev-reset", m.cmAuth.auDevReset, MsgUi("toggle_dev_reset", "", ""),
+                            "chk-create-dev-reset", cellGet(m.cmAuth.auDevReset), MsgUi("toggle_dev_reset", "", ""),
                             16.0, 8.0, 11.0, colJadeBright, hexColor("#fcf9f2"), 1.1, colHint, colPaperLight, 12.0, colSubInk,
                             trBi(zh, "测试重开存档（需 MUD_DEV_MODE=1）", "Dev reset save")
                         ),
-                        errorBanner(m.cmAuth.auLastError, colCinnabar),
-                        woodBtn("btn-create-submit", [wGrow(1.0)], 38.0, 13.5, TonePrimary, m.cmAuth.auConnecting, trBi(zh, "确认踏入江湖", "Create & Enter"), MsgUi("create_submit", uTxt, passFlag))
+                        errorBanner(cellGet(m.cmAuth.auLastError), colCinnabar),
+                        woodBtn("btn-create-submit", [wGrow(1.0)], 38.0, 13.5, TonePrimary, cellGet(m.cmAuth.auConnecting), trBi(zh, "确认踏入江湖", "Create & Enter"), MsgUi("create_submit", uTxt, passFlag))
                     ])
                 };
 
@@ -664,8 +666,8 @@ def viewCreateBody(th: Theme, m: ClientModel, zh: Bool): Element ClientMsg =
     }
 
 def viewOnboarding(th: Theme, vp: Rect, m: ClientModel): Element ClientMsg = {
-    let zh = isZh(m.cmVp.vpLocale);
-    let isCreate = m.cmAuth.auLoginMode == "create";
+    let zh = isZh(cellGet(m.cmVp.vpLocale));
+    let isCreate = cellGet(m.cmAuth.auLoginMode) == "create";
     let isWide = vp.rw > 900.0;
     let maxCardBodyH = maxFloat(160.0, vp.rh - 180.0);
     let formW = minFloat(380.0, vp.rw - 40.0);
@@ -727,13 +729,13 @@ def viewOnboarding(th: Theme, vp: Rect, m: ClientModel): Element ClientMsg = {
 // ============================================================================
 
 def viewDesktopHeader(th: Theme, m: ClientModel, floating: Bool): Element ClientMsg = {
-    let zh = isZh(m.cmVp.vpLocale);
-    let st = m.cmHero.hsStats;
+    let zh = isZh(cellGet(m.cmVp.vpLocale));
+    let st = cellGet(m.cmHero.hsStats);
     let (presHp, presMaxHp, presQi, presMaxQi) = presentedVitals(m);
     let hpPct = intToFloat(presHp) / intToFloat(maxInt(1, presMaxHp));
     let qiPct = intToFloat(presQi) / intToFloat(maxInt(1, presMaxQi));
-    let pillActive = m.cmUi.uiDesktopDrawer == "character";
-    let activeQ = listLen(listFilter(m.cmHero.hsQuests, (q) -> !q.qiCompleted));
+    let pillActive = cellGet(m.cmUi.uiDesktopDrawer) == "character";
+    let activeQ = listLen(listFilter(cellGet(m.cmHero.hsQuests), (q) -> !q.qiCompleted));
     let dotSep = if (floating) "·" else " · ";
     let questLbl = trBi(zh, "任务", "Quests") + (if (activeQ > 0) dotSep + intToStr(activeQ) else "");
     let vSep = box([fixedSize(1.0, if (floating) 16.0 else 18.0), bg(rgba(124, 110, 88, if (floating) 72 else 58))], emptyEl());
@@ -746,9 +748,9 @@ def viewDesktopHeader(th: Theme, m: ClientModel, floating: Bool): Element Client
                 [bg(rgba(28, 25, 21, 12))],
                 Some(MsgUi("desktop_drawer", "character", "")),
                 row([gap(7.0), alignY(AlignMid)], [
-                    imageBox(portraitUrl(st.psGender, st.psAppearance, m.cmAuth.auUsername), 26.0, 26.0, 2.5),
+                    imageBox(portraitUrl(st.psGender, st.psAppearance, cellGet(m.cmAuth.auUsername)), 26.0, 26.0, 2.5),
                     col([wFixed(84.0), gap(2.5)], [
-                        label(fontSerif(12.5, 700), colInk, m.cmAuth.auUsername),
+                        label(fontSerif(12.5, 700), colInk, cellGet(m.cmAuth.auUsername)),
                         vitalBar([], 3.5, clamp01(hpPct), 0.0, colHpDark, colHpDark, 0, ""),
                         vitalBar([], 3.0, clamp01(qiPct), 0.0, colQiDark, colQiDark, 0, "")
                     ])
@@ -766,9 +768,9 @@ def viewDesktopHeader(th: Theme, m: ClientModel, floating: Bool): Element Client
                 [bg(rgba(28, 25, 21, 12))],
                 Some(MsgUi("desktop_drawer", "character", "")),
                 row([gap(9.0), alignY(AlignMid)], [
-                    imageBox(portraitUrl(st.psGender, st.psAppearance, m.cmAuth.auUsername), 32.0, 32.0, 3.0),
+                    imageBox(portraitUrl(st.psGender, st.psAppearance, cellGet(m.cmAuth.auUsername)), 32.0, 32.0, 3.0),
                     col([wFixed(104.0), gap(3.0)], [
-                        label(fontSerif(13.5, 700), colInk, m.cmAuth.auUsername),
+                        label(fontSerif(13.5, 700), colInk, cellGet(m.cmAuth.auUsername)),
                         vitalBar([], 4.5, clamp01(hpPct), 0.0, colHpDark, colHpLight, 0, ""),
                         vitalBar([], 3.5, clamp01(qiPct), 0.0, colQiDark, colQiLight, 0, "")
                     ]),
@@ -778,8 +780,8 @@ def viewDesktopHeader(th: Theme, m: ClientModel, floating: Bool): Element Client
         };
 
     let busyChip = match st.psBusy {
-        Some(bi) if (!m.cmBattle.btInBattle) -> {
-            let ageS = maxFloat(0.0, (m.cmVp.vpClockMs - m.cmHero.hsBusySyncedAtMs) / 1000.0);
+        Some(bi) if (!cellGet(m.cmBattle.btInBattle)) -> {
+            let ageS = maxFloat(0.0, (cellGet(m.cmVp.vpClockMs) - cellGet(m.cmHero.hsBusySyncedAtMs)) / 1000.0);
             let remS = maxFloat(0.0, bi.biSeconds - ageS);
             let lbl = busyActionTitle(m, bi) + dotSep + intToStr(ceilInt(remS)) + "s";
             woodBtn("hdr-busy", [], if (floating) 28.0 else 30.0, if (floating) 11.0 else 11.5, ToneJade, false, lbl, MsgUi("desktop_drawer", "arts", ""))
@@ -790,15 +792,15 @@ def viewDesktopHeader(th: Theme, m: ClientModel, floating: Bool): Element Client
     let btnH = if (floating) 28.0 else 30.0;
     let rightBtns =
         if (floating) [
-            woodBtn("hdr-arts", [], btnH, 12.0, if (m.cmUi.uiDesktopDrawer == "arts") ToneActive else ToneGhost, false, trBi(zh, "武学", "Arts"), MsgUi("desktop_drawer", "arts", "")),
-            woodBtn("hdr-quests", [], btnH, 12.0, if (m.cmUi.uiDesktopDrawer == "quests") ToneActive else ToneGhost, false, questLbl, MsgUi("desktop_drawer", "quests", "")),
+            woodBtn("hdr-arts", [], btnH, 12.0, if (cellGet(m.cmUi.uiDesktopDrawer) == "arts") ToneActive else ToneGhost, false, trBi(zh, "武学", "Arts"), MsgUi("desktop_drawer", "arts", "")),
+            woodBtn("hdr-quests", [], btnH, 12.0, if (cellGet(m.cmUi.uiDesktopDrawer) == "quests") ToneActive else ToneGhost, false, questLbl, MsgUi("desktop_drawer", "quests", "")),
             woodBtn("hdr-save", [], btnH, 11.5, ToneGhost, false, trBi(zh, "存档", "Save"), MsgUi("save_now", "", "")),
             woodBtn("hdr-logout", [], btnH, 11.5, ToneGhost, false, trBi(zh, "登出", "Exit"), MsgUi("logout", "", "")),
             woodBtn("hdr-loc", [wFixed(34.0)], btnH, 11.0, ToneGhost, false, trBi(zh, "EN", "中"), MsgUi("toggle_locale", "", ""))
         ] else [
-            woodBtn("hdr-char", [wFixed(58.0)], btnH, 12.5, if (m.cmUi.uiDesktopDrawer == "character") ToneActive else ToneGhost, false, trBi(zh, "行囊", "Hero"), MsgUi("desktop_drawer", "character", "")),
-            woodBtn("hdr-arts", [wFixed(58.0)], btnH, 12.5, if (m.cmUi.uiDesktopDrawer == "arts") ToneActive else ToneGhost, false, trBi(zh, "武学", "Arts"), MsgUi("desktop_drawer", "arts", "")),
-            woodBtn("hdr-quests", [], btnH, 12.5, if (m.cmUi.uiDesktopDrawer == "quests") ToneActive else ToneGhost, false, questLbl, MsgUi("desktop_drawer", "quests", "")),
+            woodBtn("hdr-char", [wFixed(58.0)], btnH, 12.5, if (cellGet(m.cmUi.uiDesktopDrawer) == "character") ToneActive else ToneGhost, false, trBi(zh, "行囊", "Hero"), MsgUi("desktop_drawer", "character", "")),
+            woodBtn("hdr-arts", [wFixed(58.0)], btnH, 12.5, if (cellGet(m.cmUi.uiDesktopDrawer) == "arts") ToneActive else ToneGhost, false, trBi(zh, "武学", "Arts"), MsgUi("desktop_drawer", "arts", "")),
+            woodBtn("hdr-quests", [], btnH, 12.5, if (cellGet(m.cmUi.uiDesktopDrawer) == "quests") ToneActive else ToneGhost, false, questLbl, MsgUi("desktop_drawer", "quests", "")),
             vSep,
             woodBtn("hdr-save", [wFixed(54.0)], btnH, 12.0, ToneJade, false, trBi(zh, "存档", "Save"), MsgUi("save_now", "", "")),
             woodBtn("hdr-logout", [wFixed(54.0)], btnH, 12.0, ToneGhost, false, trBi(zh, "登出", "Exit"), MsgUi("logout", "", "")),
@@ -807,7 +809,7 @@ def viewDesktopHeader(th: Theme, m: ClientModel, floating: Bool): Element Client
 
     let outerMods =
         if (floating) [
-            wFixed(minFloat(820.0, m.cmVp.vpWidth - 48.0)),
+            wFixed(minFloat(820.0, cellGet(m.cmVp.vpWidth) - 48.0)),
             padXY(12.0, 5.0), gap(8.0), alignY(AlignMid),
             bg(rgba(251, 248, 241, 234)),
             border(0.9, rgba(124, 110, 88, 102)),
@@ -829,15 +831,15 @@ def viewDesktopHeader(th: Theme, m: ClientModel, floating: Bool): Element Client
 }
 
 def viewMobileHeader(th: Theme, m: ClientModel): Element ClientMsg = {
-    let zh = isZh(m.cmVp.vpLocale);
+    let zh = isZh(cellGet(m.cmVp.vpLocale));
     let (presHp, presMaxHp, presQi, presMaxQi) = presentedVitals(m);
     let hpPct = intToFloat(presHp) / intToFloat(maxInt(1, presMaxHp));
     let qiPct = intToFloat(presQi) / intToFloat(maxInt(1, presMaxQi));
     let mName = currentMapName(m);
-    let rName = m.cmWorld.wvRoomName;
+    let rName = cellGet(m.cmWorld.wvRoomName);
     let titleTxt =
-        if (m.cmBattle.btInBattle) {
-            match m.cmBattle.btSnap {
+        if (cellGet(m.cmBattle.btInBattle)) {
+            match cellGet(m.cmBattle.btSnap) {
                 Some(bs) -> bs.bsEnemy.cbName,
                 None -> trBi(zh, "交锋", "Battle"),
             }
@@ -866,16 +868,16 @@ def viewMobileHeader(th: Theme, m: ClientModel): Element ClientMsg = {
 }
 
 def viewMobileTabbar(th: Theme, m: ClientModel): Element ClientMsg = {
-    let zh = isZh(m.cmVp.vpLocale);
-    let activeQ = listLen(listFilter(m.cmHero.hsQuests, (q) -> !q.qiCompleted));
-    let ageS = maxFloat(0.0, (m.cmVp.vpClockMs - m.cmHero.hsStatsSyncedAtMs) / 1000.0);
-    let liveInj = maxInt(0, m.cmHero.hsStats.psInjuredSeconds - floorInt(ageS));
-    let inB = m.cmBattle.btInBattle;
+    let zh = isZh(cellGet(m.cmVp.vpLocale));
+    let activeQ = listLen(listFilter(cellGet(m.cmHero.hsQuests), (q) -> !q.qiCompleted));
+    let ageS = maxFloat(0.0, (cellGet(m.cmVp.vpClockMs) - cellGet(m.cmHero.hsStatsSyncedAtMs)) / 1000.0);
+    let liveInj = maxInt(0, cellGet(m.cmHero.hsStats).psInjuredSeconds - floorInt(ageS));
+    let inB = cellGet(m.cmBattle.btInBattle);
 
     let tabs = [
-        ("world", trBi(zh, if (inB) "交锋" else "江湖", if (inB) "Duel" else "World"), inB && m.cmUi.uiMobileTab != "world", 0),
-        ("log", trBi(zh, "纪事", "Log"), false, m.cmUi.uiUnreadLogs),
-        ("arts", trBi(zh, "武学", "Arts"), optIsSome(m.cmHero.hsStats.psBusy), 0),
+        ("world", trBi(zh, if (inB) "交锋" else "江湖", if (inB) "Duel" else "World"), inB && cellGet(m.cmUi.uiMobileTab) != "world", 0),
+        ("log", trBi(zh, "纪事", "Log"), false, cellGet(m.cmUi.uiUnreadLogs)),
+        ("arts", trBi(zh, "武学", "Arts"), optIsSome(cellGet(m.cmHero.hsStats).psBusy), 0),
         ("character", trBi(zh, "角色", "Hero"), liveInj > 0, 0),
         ("quests", trBi(zh, "任务", "Quests"), false, activeQ)
     ];
@@ -885,7 +887,7 @@ def viewMobileTabbar(th: Theme, m: ClientModel): Element ClientMsg = {
         bg(withAlpha(th.thSurfaceTop, 0.99)), border(0.75, rgba(130, 118, 98, 68))
     ], listMap(tabs, (item) -> match item {
         (tid, lbl, hasDot, badgeCnt) -> {
-            let act = m.cmUi.uiMobileTab == tid;
+            let act = cellGet(m.cmUi.uiMobileTab) == tid;
             let colIcon = if (act) colCinnabar else colSubInk;
             interactive(
                 "mtab:" + tid,
@@ -940,7 +942,7 @@ def viewMobileTabbar(th: Theme, m: ClientModel): Element ClientMsg = {
 }
 
 def viewMapControls(m: ClientModel, vertical: Bool): Element ClientMsg = {
-    let zh = isZh(m.cmVp.vpLocale);
+    let zh = isZh(cellGet(m.cmVp.vpLocale));
     let panned = isCameraPanned(m);
     let (bw, bh, bf, padB) = if (vertical) (32.0, 28.0, 15.0, 4.0) else (26.0, 24.0, 13.5, 2.0);
     let zoomBtns = [
@@ -965,13 +967,13 @@ def viewMessageDock(
     compact: Bool,
     logPinnedBottom: Bool
 ): Element ClientMsg = {
-    let zh = isZh(m.cmVp.vpLocale);
-    let ch = m.cmUi.uiLogChannel;
+    let zh = isZh(cellGet(m.cmVp.vpLocale));
+    let ch = cellGet(m.cmUi.uiLogChannel);
     let chMatch = (k: String) ->
         if (compact || ch == "all") true
         else if (ch == "story") (k == "story" || k == "dialogue" || k == "reward" || k == "move" || k == "combat")
         else (k == "say" || k == "system" || k == "error");
-    let shownLogs = listFilter(m.cmUi.uiLogs, (l) -> chMatch(l.llKind));
+    let shownLogs = listFilter(cellGet(m.cmUi.uiLogs), (l) -> chMatch(l.llKind));
     let logItems =
         if (listIsEmpty(shownLogs))
             [label(fontSerif(12.5, 400), colHint,
@@ -1011,25 +1013,25 @@ def viewMessageDock(
         else row([wGrow(1.0), gap(12.0), alignY(AlignMid)], [
             chTab("all", trBi(zh, "全部", "All"), false),
             chTab("story", trBi(zh, "话本", "Story"), false),
-            chTab("chat", trBi(zh, "传音", "Chat"), m.cmUi.uiUnreadChat),
+            chTab("chat", trBi(zh, "传音", "Chat"), cellGet(m.cmUi.uiUnreadChat)),
             growSpacer(),
             if (!isMob)
                 woodBtn(
                     "btn-log-expand", [wFixed(46.0)], 22.0, 10.5, ToneGhost, false,
-                    if (m.cmUi.uiLogExpanded) trBi(zh, "收起", "Fold") else trBi(zh, "展卷", "More"),
+                    if (cellGet(m.cmUi.uiLogExpanded)) trBi(zh, "收起", "Fold") else trBi(zh, "展卷", "More"),
                     MsgUi("toggle_log_expand", "", "")
                 )
             else emptyEl(),
             woodBtn("btn-say-clear", [wFixed(42.0)], 22.0, 10.5, ToneGhost, false, trBi(zh, "清屏", "Clear"), MsgUi("clear_logs", "", ""))
         ]);
 
-    let canType = !m.cmWorld.wvStoryActive && optIsNone(m.cmUi.uiSelectedNpc) && (isMob || strLen(m.cmUi.uiDesktopDrawer) == 0);
-    let draft = m.cmUi.uiSayDraft;
+    let canType = !cellGet(m.cmWorld.wvStoryActive) && optIsNone(cellGet(m.cmUi.uiSelectedNpc)) && (isMob || strLen(cellGet(m.cmUi.uiDesktopDrawer)) == 0);
+    let draft = cellGet(m.cmUi.uiSayDraft);
     let ph = trBi(zh, "输入发言，回车发送…", "Say something…");
 
     let dockSizeMod =
         if (isMob) [wGrow(1.0), hFixed(dockH)]
-        else [wFixed(minFloat(680.0, m.cmVp.vpWidth - 48.0)), hFixed(dockH)];
+        else [wFixed(minFloat(680.0, cellGet(m.cmVp.vpWidth) - 48.0)), hFixed(dockH)];
 
     let inputRow =
         if (compact) emptyEl()
@@ -1047,7 +1049,7 @@ def viewMessageDock(
                         ),
                         box([wGrow(1.0), hFixed(1.0), bg(rgba(124, 110, 88, 64))], emptyEl())
                     ]),
-                woodBtn("btn-say-send", [wFixed(52.0)], 26.0, 11.5, TonePrimary, m.cmWorld.wvStoryActive, trBi(zh, "发送", "Send"), MsgUi("send_say_draft", "", ""))
+                woodBtn("btn-say-send", [wFixed(52.0)], 26.0, 11.5, TonePrimary, cellGet(m.cmWorld.wvStoryActive), trBi(zh, "发送", "Send"), MsgUi("send_say_draft", "", ""))
             ])
         ]);
 
@@ -1082,10 +1084,10 @@ def viewMessageDock(
 // ============================================================================
 
 def viewBusyBannerCard(m: ClientModel, zh: Bool): Element ClientMsg =
-    match m.cmHero.hsStats.psBusy {
+    match cellGet(m.cmHero.hsStats).psBusy {
         None -> emptyEl(),
         Some(bi) -> {
-            let ageS = maxFloat(0.0, (m.cmVp.vpClockMs - m.cmHero.hsBusySyncedAtMs) / 1000.0);
+            let ageS = maxFloat(0.0, (cellGet(m.cmVp.vpClockMs) - cellGet(m.cmHero.hsBusySyncedAtMs)) / 1000.0);
             let remS = maxFloat(0.0, bi.biSeconds - ageS);
             let stepS = maxFloat(0.2, bi.biStepSeconds);
             let fillSpan = maxFloat(0.2, stepS - 0.12);
@@ -1102,14 +1104,14 @@ def viewBusyBannerCard(m: ClientModel, zh: Bool): Element ClientMsg =
     }
 
 def viewCharDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
-    let st = m.cmHero.hsStats;
-    let idle = m.cmAuth.auConnected && !m.cmBattle.btInBattle && !m.cmWorld.wvStoryActive && optIsNone(st.psBusy);
-    if (m.cmUi.uiCharSubTab == "inventory") {
+    let st = cellGet(m.cmHero.hsStats);
+    let idle = cellGet(m.cmAuth.auConnected) && !cellGet(m.cmBattle.btInBattle) && !cellGet(m.cmWorld.wvStoryActive) && optIsNone(st.psBusy);
+    if (cellGet(m.cmUi.uiCharSubTab) == "inventory") {
         let invList =
-            if (listIsEmpty(m.cmHero.hsInventory))
+            if (listIsEmpty(cellGet(m.cmHero.hsInventory)))
                 [label(fontSans(12.5, 400), colHint, trBi(zh, "行囊空空如也。", "Inventory is empty."))]
             else
-                listMap(m.cmHero.hsInventory, (it) -> {
+                listMap(cellGet(m.cmHero.hsInventory), (it) -> {
                     let lbl = it.iiName + " ×" + intToStr(it.iiAmount) + (if (it.iiEquipped) trBi(zh, " · 已佩带", " · Eq") else "");
                     let useLbl = if (optIsSome(it.iiEquipSlot)) (if (it.iiEquipped) trBi(zh, "卸下", "Unequip") else trBi(zh, "佩带", "Equip")) else trBi(zh, "使用", "Use");
                     row([
@@ -1118,7 +1120,7 @@ def viewCharDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
                     ], [
                         box([wGrow(1.0)], label(fontSans(12.5, 600), colInkDark, lbl)),
                         if (it.iiUsable)
-                            woodBtn("inv-use:" + it.iiId, [wFixed(54.0)], 26.0, 11.5, ToneDefault, m.cmBattle.btInBattle || m.cmWorld.wvStoryActive, useLbl, MsgUi("use", it.iiId, ""))
+                            woodBtn("inv-use:" + it.iiId, [wFixed(54.0)], 26.0, 11.5, ToneDefault, cellGet(m.cmBattle.btInBattle) || cellGet(m.cmWorld.wvStoryActive), useLbl, MsgUi("use", it.iiId, ""))
                         else emptyEl(),
                         if (it.iiStudyable)
                             woodBtn("inv-study:" + it.iiId, [wFixed(54.0)], 26.0, 11.5, ToneJade, !idle, trBi(zh, "研读", "Study"), MsgUi("study", it.iiId, ""))
@@ -1130,12 +1132,12 @@ def viewCharDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
             row([wGrow(1.0), padXY(12.0, 8.0), alignY(AlignMid), bg(colPaperTint), border(1.0, colBorderTint), rounded(3.0)], [
                 label(fontSans(13.0, 600), colSubInk, trBi(zh, "随身碎银", "Silver")),
                 growSpacer(),
-                label(fontSans(14.0, 700), colGold, intToStr(m.cmHero.hsMoney))
+                label(fontSans(14.0, 700), colGold, intToStr(cellGet(m.cmHero.hsMoney)))
             ])
         ], invList))
     } else {
         let (presHp, presMaxHp, presQi, presMaxQi) = presentedVitals(m);
-        let ageS = maxFloat(0.0, (m.cmVp.vpClockMs - m.cmHero.hsStatsSyncedAtMs) / 1000.0);
+        let ageS = maxFloat(0.0, (cellGet(m.cmVp.vpClockMs) - cellGet(m.cmHero.hsStatsSyncedAtMs)) / 1000.0);
         let liveInj = maxInt(0, st.psInjuredSeconds - floorInt(ageS));
         let pEffs = liveEffectsOf(m, true);
         let appTxt = if (strLen(st.psAppearanceText) == 0) "容貌 " + intToStr(st.psAppearance) else st.psAppearanceText;
@@ -1149,10 +1151,10 @@ def viewCharDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
         col([wGrow(1.0), gap(10.0)], [
             viewBusyBannerCard(m, zh),
             row([wGrow(1.0), pad(10.0), gap(10.0), alignY(AlignMid), bg(colPaperTint), border(1.0, colBorderTint), rounded(3.0)], [
-                imageBox(portraitUrl(st.psGender, st.psAppearance, m.cmAuth.auUsername), 64.0, 64.0, 3.0),
+                imageBox(portraitUrl(st.psGender, st.psAppearance, cellGet(m.cmAuth.auUsername)), 64.0, 64.0, 3.0),
                 col([wGrow(1.0), gap(4.0)], [
-                    label(fontSerif(15.5, 700), colInkDark, m.cmAuth.auUsername),
-                    label(fontSans(12.0, 400), colSubInk, tr(m.cmVp.vpLocale, "gender." + st.psGender) + " · " + appTxt),
+                    label(fontSerif(15.5, 700), colInkDark, cellGet(m.cmAuth.auUsername)),
+                    label(fontSans(12.0, 400), colSubInk, tr(cellGet(m.cmVp.vpLocale), "gender." + st.psGender) + " · " + appTxt),
                     if (liveInj > 0)
                         label(fontSans(11.5, 700), colCinnabar, "重伤未愈 " + intToStr(liveInj) + "s")
                     else if (st.psCombatInsight > 0)
@@ -1173,7 +1175,7 @@ def viewCharDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
                 ])
             ]),
             row([wGrow(1.0), gap(7.0)], [
-                statCell(trBi(zh, "碎银", "Silver"), m.cmHero.hsMoney),
+                statCell(trBi(zh, "碎银", "Silver"), cellGet(m.cmHero.hsMoney)),
                 statCell(trBi(zh, "潜能", "Potential"), st.psPotential),
                 statCell(trBi(zh, "实战经验", "Exp"), st.psCombatExp)
             ]),
@@ -1192,10 +1194,10 @@ def viewCharDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
                     label(fontSans(11.5, 700), colStone, trBi(zh, "账号与存档", "Account & Save")),
                     growSpacer(),
                     label(fontSans(11.0, 500), colJadeBright,
-                        if (strLen(m.cmAuth.auSessionToken) > 0) trBi(zh, "已保持登录", "Session Saved")
+                        if (strLen(cellGet(m.cmAuth.auSessionToken)) > 0) trBi(zh, "已保持登录", "Session Saved")
                         else trBi(zh, "单次登录", "Session Only"))
                 ]),
-                match m.cmHero.hsSaveNotice {
+                match cellGet(m.cmHero.hsSaveNotice) {
                     Some(msg) -> label(fontSans(11.5, 500), colJadeBright, msg),
                     None -> emptyEl(),
                 },
@@ -1209,14 +1211,14 @@ def viewCharDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
 }
 
 def viewArtsDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
-    let st = m.cmHero.hsStats;
-    let idle = m.cmAuth.auConnected && !m.cmBattle.btInBattle && !m.cmWorld.wvStoryActive && optIsNone(st.psBusy);
-    let loc = m.cmVp.vpLocale;
+    let st = cellGet(m.cmHero.hsStats);
+    let idle = cellGet(m.cmAuth.auConnected) && !cellGet(m.cmBattle.btInBattle) && !cellGet(m.cmWorld.wvStoryActive) && optIsNone(st.psBusy);
+    let loc = cellGet(m.cmVp.vpLocale);
     let cards =
-        if (listIsEmpty(m.cmHero.hsArts))
+        if (listIsEmpty(cellGet(m.cmHero.hsArts)))
             [label(fontSans(12.5, 400), colHint, trBi(zh, "尚未习得武学。", "No martial arts learned."))]
         else
-            listMap(m.cmHero.hsArts, (a) -> {
+            listMap(cellGet(m.cmHero.hsArts), (a) -> {
                 let blkTxt = match a.aiBlocker {
                     Some("combat_exp") -> trParams(loc, "art.blocker.combat_exp", [("required", intToStr(a.aiNextCombatExp))]),
                     Some("foundation") -> tr(loc, "art.blocker.foundation"),
@@ -1252,7 +1254,7 @@ def viewArtsDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
                                 if (a.aiEnabled)
                                     box([hFixed(25.0), padXY(6.0, 3.0), alignY(AlignMid)], label(fontSans(11.5, 700), colGold, trBi(zh, "✓ 已启用", "✓ On")))
                                 else
-                                    woodBtn("en:" + a.aiId, [wFixed(54.0)], 25.0, 11.5, TonePrimary, m.cmBattle.btInBattle, trBi(zh, "启用", "Enable"), MsgUi("enable", a.aiType, a.aiId))
+                                    woodBtn("en:" + a.aiId, [wFixed(54.0)], 25.0, 11.5, TonePrimary, cellGet(m.cmBattle.btInBattle), trBi(zh, "启用", "Enable"), MsgUi("enable", a.aiType, a.aiId))
                             ])
                         else emptyEl()
                     ]
@@ -1263,10 +1265,10 @@ def viewArtsDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
 }
 
 def viewQuestsDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg =
-    if (listIsEmpty(m.cmHero.hsQuests))
+    if (listIsEmpty(cellGet(m.cmHero.hsQuests)))
         label(fontSans(12.5, 400), colHint, trBi(zh, "暂无江湖轶闻。", "No quests yet."))
     else
-        col([wGrow(1.0), gap(8.0)], listMap(m.cmHero.hsQuests, (q) -> {
+        col([wGrow(1.0), gap(8.0)], listMap(cellGet(m.cmHero.hsQuests), (q) -> {
             let rewTxt = strJoin(listMap(q.qiRewards, (r) -> r.rwName + " ×" + intToStr(r.rwAmount)), "、");
             paperCard([gap(6.0)], colPaperWarm, 1.0, if (q.qiCompleted) colBorderWarm else colGold, [
                 row([wGrow(1.0), alignY(AlignMid)], [
@@ -1285,24 +1287,24 @@ def viewQuestsDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg =
         }))
 
 def viewSideDrawerPanel(m: ClientModel, isMob: Bool, drawerKind: String): Element ClientMsg = {
-    let zh = isZh(m.cmVp.vpLocale);
+    let zh = isZh(cellGet(m.cmVp.vpLocale));
     let closeBtn =
         if (!isMob) woodBtn("drw-close", [wFixed(30.0), padXY(4.0, 4.0)], 28.0, 15.0, ToneGhost, false, "×", MsgUi("desktop_drawer", "", ""))
         else emptyEl();
     let hdrRow = match drawerKind {
         "character" -> row([wGrow(1.0), gap(6.0), alignY(AlignMid)], [
-            woodBtn("sub-status", [wFixed(92.0)], 28.0, 12.0, if (m.cmUi.uiCharSubTab == "status") ToneActive else ToneGhost, false, trBi(zh, "角色属性", "Status"), MsgUi("char_subtab", "status", "")),
-            woodBtn("sub-bag", [wFixed(110.0)], 28.0, 12.0, if (m.cmUi.uiCharSubTab == "inventory") ToneActive else ToneGhost, false, trBi(zh, "行囊器物 ", "Bag ") + "(" + intToStr(listLen(m.cmHero.hsInventory)) + ")", MsgUi("char_subtab", "inventory", "")),
+            woodBtn("sub-status", [wFixed(92.0)], 28.0, 12.0, if (cellGet(m.cmUi.uiCharSubTab) == "status") ToneActive else ToneGhost, false, trBi(zh, "角色属性", "Status"), MsgUi("char_subtab", "status", "")),
+            woodBtn("sub-bag", [wFixed(110.0)], 28.0, 12.0, if (cellGet(m.cmUi.uiCharSubTab) == "inventory") ToneActive else ToneGhost, false, trBi(zh, "行囊器物 ", "Bag ") + "(" + intToStr(listLen(cellGet(m.cmHero.hsInventory))) + ")", MsgUi("char_subtab", "inventory", "")),
             growSpacer(),
             closeBtn
         ]),
         "arts" -> row([wGrow(1.0), alignY(AlignMid)], [
-            label(fontSerif(16.0, 700), colInkDark, trBi(zh, "武学修为", "Martial Arts") + " (" + intToStr(listLen(m.cmHero.hsArts)) + ")"),
+            label(fontSerif(16.0, 700), colInkDark, trBi(zh, "武学修为", "Martial Arts") + " (" + intToStr(listLen(cellGet(m.cmHero.hsArts))) + ")"),
             growSpacer(),
             closeBtn
         ]),
         _ -> row([wGrow(1.0), alignY(AlignMid)], [
-            label(fontSerif(16.0, 700), colInkDark, trBi(zh, "江湖轶闻", "Quests") + " (" + intToStr(listLen(m.cmHero.hsQuests)) + ")"),
+            label(fontSerif(16.0, 700), colInkDark, trBi(zh, "江湖轶闻", "Quests") + " (" + intToStr(listLen(cellGet(m.cmHero.hsQuests))) + ")"),
             growSpacer(),
             closeBtn
         ]),
@@ -1329,15 +1331,15 @@ def viewSideDrawerPanel(m: ClientModel, isMob: Bool, drawerKind: String): Elemen
 }
 
 def viewNpcModal(th: Theme, vp: Rect, m: ClientModel): Element ClientMsg = {
-    let mNpc = match m.cmUi.uiSelectedNpc {
-        Some(cid) -> listFind(m.cmWorld.wvRoomChars, (c) -> c.rcId == cid),
+    let mNpc = match cellGet(m.cmUi.uiSelectedNpc) {
+        Some(cid) -> listFind(cellGet(m.cmWorld.wvRoomChars), (c) -> c.rcId == cid),
         None -> None,
     };
     match mNpc {
         None -> emptyEl(),
         Some(npc) -> {
-            let zh = isZh(m.cmVp.vpLocale);
-            let idle = !m.cmWorld.wvStoryActive && optIsNone(m.cmHero.hsStats.psBusy);
+            let zh = isZh(cellGet(m.cmVp.vpLocale));
+            let idle = !cellGet(m.cmWorld.wvStoryActive) && optIsNone(cellGet(m.cmHero.hsStats).psBusy);
             let canTalk = listContainsStr(npc.rcActions, "talk") || listContainsStr(npc.rcActions, "dialogue") || listIsEmpty(npc.rcActions);
             let canAtk = listContainsStr(npc.rcActions, "attack");
             let canSpar = listContainsStr(npc.rcActions, "sparring");
@@ -1347,8 +1349,8 @@ def viewNpcModal(th: Theme, vp: Rect, m: ClientModel): Element ClientMsg = {
                     paragraph(fontSans(12.5, 400), 18.0, colBodyDark, npc.rcDesc)
                 else emptyEl(),
                 wrapRow([wGrow(1.0), gap(8.0)], 6.0, [
-                    if (canTalk) woodBtn("npc-talk", [wFixed(88.0)], 30.0, 12.5, TonePrimary, m.cmWorld.wvStoryActive, trBi(zh, "交谈", "Talk"), MsgUi("talk", npc.rcId, "")) else emptyEl(),
-                    if (canAtk) woodBtn("npc-atk", [wFixed(96.0)], 30.0, 12.5, ToneDanger, m.cmWorld.wvStoryActive, trBi(zh, "动手攻击", "Attack"), MsgUi("attack", npc.rcId, "")) else emptyEl(),
+                    if (canTalk) woodBtn("npc-talk", [wFixed(88.0)], 30.0, 12.5, TonePrimary, cellGet(m.cmWorld.wvStoryActive), trBi(zh, "交谈", "Talk"), MsgUi("talk", npc.rcId, "")) else emptyEl(),
+                    if (canAtk) woodBtn("npc-atk", [wFixed(96.0)], 30.0, 12.5, ToneDanger, cellGet(m.cmWorld.wvStoryActive), trBi(zh, "动手攻击", "Attack"), MsgUi("attack", npc.rcId, "")) else emptyEl(),
                     if (canSpar) woodBtn("npc-spar", [wFixed(if (zh) 118.0 else 86.0)], 30.0, 11.5, ToneGhost, true, trBi(zh, "切磋（暂未开放）", "Spar (N/A)"), MsgUi("noop", "", "")) else emptyEl()
                 ]),
                 if (listIsEmpty(npc.rcTeaches)) emptyEl()
@@ -1366,7 +1368,7 @@ def viewNpcModal(th: Theme, vp: Rect, m: ClientModel): Element ClientMsg = {
                 else col([wGrow(1.0), gap(6.0)], listAppend(
                     [label(fontSans(11.5, 700), colHint, trBi(zh, "行商货架", "Shop"))],
                     listMap(npc.rcShop, (s) -> {
-                        let canAfford = m.cmHero.hsMoney >= s.siPrice && !m.cmWorld.wvStoryActive && !m.cmBattle.btInBattle;
+                        let canAfford = cellGet(m.cmHero.hsMoney) >= s.siPrice && !cellGet(m.cmWorld.wvStoryActive) && !cellGet(m.cmBattle.btInBattle);
                         row([wGrow(1.0), gap(6.0), alignY(AlignMid)], [
                             box([wGrow(1.0)], label(fontSans(12.5, 600), colInkDark, s.siName + " (" + intToStr(s.siPrice) + trBi(zh, "碎银)", "s)"))),
                             woodBtn("buy:" + s.siId, [wFixed(64.0)], 26.0, 11.5, ToneJade, !canAfford, trBi(zh, "购买", "Buy"), MsgUi("buy", npc.rcId + ":" + s.siId, ""))
@@ -1409,33 +1411,33 @@ def viewNpcModal(th: Theme, vp: Rect, m: ClientModel): Element ClientMsg = {
 
 def viewRoomInscription(m: ClientModel, isMob: Bool): Element ClientMsg = {
     let mName = currentMapName(m);
-    let chars = m.cmWorld.wvRoomChars;
+    let chars = cellGet(m.cmWorld.wvRoomChars);
     let npcChips =
         if (listIsEmpty(chars)) emptyEl()
         else wrapRow([wGrow(1.0), gap(6.0)], 6.0, listMap(chars, (npc) -> {
             let isHostile = listContainsStr(npc.rcActions, "attack");
-            let sel = optStrEqLocal(m.cmUi.uiSelectedNpc, Some(npc.rcId));
+            let sel = optStrEqLocal(cellGet(m.cmUi.uiSelectedNpc), Some(npc.rcId));
             let tone = if (sel) ToneActive else if (isHostile) ToneDanger else ToneJade;
-            woodBtn("npc:" + npc.rcId, [], 25.0, 11.5, tone, m.cmWorld.wvStoryActive, npc.rcName, MsgUi("select_npc", npc.rcId, ""))
+            woodBtn("npc:" + npc.rcId, [], 25.0, 11.5, tone, cellGet(m.cmWorld.wvStoryActive), npc.rcName, MsgUi("select_npc", npc.rcId, ""))
         }));
 
     col([
-        if (isMob) wGrow(1.0) else wFixed(minFloat(680.0, m.cmVp.vpWidth - 48.0)),
+        if (isMob) wGrow(1.0) else wFixed(minFloat(680.0, cellGet(m.cmVp.vpWidth) - 48.0)),
         padXY(if (isMob) 4.0 else 6.0, 2.0),
         gap(5.0)
     ], [
         row([wGrow(1.0), gap(8.0), alignY(AlignMid)], [
             box([fixedSize(3.0, if (isMob) 17.0 else 20.0), bg(colDanger), rounded(1.0)], emptyEl()),
-            label(fontSerif(if (isMob) 17.0 else 21.0, 700), colInk, m.cmWorld.wvRoomName),
+            label(fontSerif(if (isMob) 17.0 else 21.0, 700), colInk, cellGet(m.cmWorld.wvRoomName)),
             if (strLen(mName) > 0)
                 sealPill(mName, colMuted, rgba(251, 248, 241, 210), rgba(130, 118, 98, 88))
             else emptyEl(),
             growSpacer(),
             if (!isMob) viewMapControls(m, false) else emptyEl()
         ]),
-        if (strLen(m.cmWorld.wvRoomDesc) > 0)
+        if (strLen(cellGet(m.cmWorld.wvRoomDesc)) > 0)
             box([wGrow(1.0), bg(rgba(243, 237, 224, 185)), padXY(4.0, 3.0), rounded(2.0)],
-                paragraph(fontSerif(if (isMob) 12.0 else 12.5, 400), 18.5, hexColor("#3d342a"), m.cmWorld.wvRoomDesc)
+                paragraph(fontSerif(if (isMob) 12.0 else 12.5, 400), 18.5, hexColor("#3d342a"), cellGet(m.cmWorld.wvRoomDesc))
             )
         else emptyEl(),
         npcChips
@@ -1456,7 +1458,7 @@ def viewMainGame(th: Theme, vp: Rect, logPinnedBottom: Bool, m: ClientModel): El
 
     let bodyEl =
         if (isMob) {
-            let tab = m.cmUi.uiMobileTab;
+            let tab = cellGet(m.cmUi.uiMobileTab);
             let midAvailH = maxFloat(160.0, vp.rh - 108.0);
             let battleMobDockH = maxFloat(64.0, minFloat(112.0, midAvailH * 0.24));
             let worldMobDockH = maxFloat(76.0, minFloat(164.0, midAvailH * 0.34));
@@ -1465,7 +1467,7 @@ def viewMainGame(th: Theme, vp: Rect, logPinnedBottom: Bool, m: ClientModel): El
                     box([fillSpace(), padXY(10.0, 6.0)], viewMessageDock(th, m, true, maxFloat(120.0, vp.rh - 122.0), false, logPinnedBottom))
                 } else if (tab != "world") {
                     viewSideDrawerPanel(m, true, tab)
-                } else if (m.cmBattle.btInBattle) {
+                } else if (cellGet(m.cmBattle.btInBattle)) {
                     col([fillSpace(), padXY(10.0, 6.0), gap(6.0)], [
                         viewBattleTopBar(th, m, true),
                         zstack([fillSpace()], [
@@ -1494,9 +1496,9 @@ def viewMainGame(th: Theme, vp: Rect, logPinnedBottom: Bool, m: ClientModel): El
                 viewMobileTabbar(th, m)
             ])
         } else {
-            let drw = m.cmUi.uiDesktopDrawer;
+            let drw = cellGet(m.cmUi.uiDesktopDrawer);
             let mainCenter =
-                if (m.cmBattle.btInBattle) {
+                if (cellGet(m.cmBattle.btInBattle)) {
                     zstack([fillSpace()], [
                         battleStageEl,
                         col([fillSpace(), padXY(16.0, 12.0), alignX(AlignMid)], [
@@ -1508,7 +1510,7 @@ def viewMainGame(th: Theme, vp: Rect, logPinnedBottom: Bool, m: ClientModel): El
                         ])
                     ])
                 } else {
-                    let deskDockH = if (m.cmUi.uiLogExpanded) minFloat(460.0, maxFloat(260.0, vp.rh * 0.52)) else 220.0;
+                    let deskDockH = if (cellGet(m.cmUi.uiLogExpanded)) minFloat(460.0, maxFloat(260.0, vp.rh * 0.52)) else 220.0;
                     zstack([fillSpace()], [
                         mapInteractiveEl(false),
                         if (strLen(drw) > 0)
@@ -1524,7 +1526,7 @@ def viewMainGame(th: Theme, vp: Rect, logPinnedBottom: Bool, m: ClientModel): El
                     ])
                 };
 
-            if (m.cmBattle.btInBattle) {
+            if (cellGet(m.cmBattle.btInBattle)) {
                 col([fillSpace()], [
                     viewDesktopHeader(th, m, false),
                     row([fillSpace()], [
@@ -1551,12 +1553,12 @@ def viewMainGame(th: Theme, vp: Rect, logPinnedBottom: Bool, m: ClientModel): El
 }
 
 pub def viewRoot(vp: Rect, logPinnedBottom: Bool, m: ClientModel): Element ClientMsg = {
-    let th = theme.tingfengTheme(m.cmBattle.btInBattle || state.pageEq(m.cmVp.vpPage, PageBattleLab));
+    let th = theme.tingfengTheme(cellGet(m.cmBattle.btInBattle) || state.pageEq(m.cmVp.vpPage, PageBattleLab));
     match m.cmVp.vpPage {
         PagePoseSheet -> viewPoseSheet(vp, m),
         PageBattleLab -> viewBattleLab(th, vp, m),
         PageGame ->
-            if (!m.cmAuth.auConnected && !m.cmBattle.btInBattle) viewOnboarding(th, vp, m)
+            if (!cellGet(m.cmAuth.auConnected) && !cellGet(m.cmBattle.btInBattle)) viewOnboarding(th, vp, m)
             else viewMainGame(th, vp, logPinnedBottom, m),
     }
 }

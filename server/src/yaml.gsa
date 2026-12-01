@@ -14,8 +14,8 @@ use std.codec.{
     Decoder, DecodeErr, formatErr, run, at, list, oneOf, (<|>)
 }
 use json.parse as parseJson
-use fp.Ord
-use ordmap.{OrdMap, mapEmpty, mapInsert, mapFromList, setFromList, setToAscList}
+use std.map.{Map, mapNew, mapInsert}
+use fp.{compareStr, sortListBy, listForEach}
 
 // ============================================================================
 // Preprocessed Non-Empty YAML Lines
@@ -531,42 +531,27 @@ def decodeOneOrManyOrManifest(dec: Decoder a, val: Value, path: String): Result 
     }
 }
 
-pub def loadConfigurableDir(dir): forall a. (Configurable a) => String -> Result (OrdMap String a) String =
+pub def loadConfigurableDir(dir): forall a. (Configurable a) => String -> Result (Map String a) String =
     if (!isDir(dir)) {
         Err("Directory does not exist: " + dir)
     } else {
         let entries = readDir(dir)?;
-        // Sort filenames deterministically via `OrdSet String`
-        let sortedFiles = setToAscList(setFromList(std.list.listFilter(entries, isConfigFilename)));
+        let sortedFiles = sortListBy(std.list.listFilter(entries, isConfigFilename), compareStr);
         let dec = configDecoder();
-        let acc: Cell (OrdMap String a) = cellNew(mapEmpty());
+        let acc: Map String a = mapNew();
         let errs: Cell (List String) = cellNew(Nil);
-        let cur = cellNew(sortedFiles);
-        while (match cellGet(cur) { Nil -> false, _ -> true }) {
-            match cellGet(cur) {
-                Cons(fname, rest) -> {
-                    let fullPath = pathJoin(dir, fname);
-                    match parseConfigFile(fullPath) {
-                        Err(pe) -> cellSet(errs, Cons(pe, cellGet(errs))),
-                        Ok(val) -> match decodeOneOrManyOrManifest(dec, val, fullPath) {
-                            Err(de) -> cellSet(errs, Cons(de, cellGet(errs))),
-                            Ok(items) -> {
-                                let merged = std.list.listFold(
-                                    items,
-                                    cellGet(acc),
-                                    (m, item) -> mapInsert(m, configId(item), item)
-                                );
-                                cellSet(acc, merged)
-                            },
-                        },
-                    };
-                    cellSet(cur, rest)
+        listForEach(sortedFiles, (fname) -> {
+            let fullPath = pathJoin(dir, fname);
+            match parseConfigFile(fullPath) {
+                Err(pe) -> cellSet(errs, Cons(pe, cellGet(errs))),
+                Ok(val) -> match decodeOneOrManyOrManifest(dec, val, fullPath) {
+                    Err(de) -> cellSet(errs, Cons(de, cellGet(errs))),
+                    Ok(items) -> listForEach(items, (item) -> mapInsert(acc, configId(item), item)),
                 },
-                Nil -> (),
             }
-        };
+        });
         match listRev(cellGet(errs)) {
-            Nil -> Ok(cellGet(acc)),
+            Nil -> Ok(acc),
             errList -> Err("Failed loading " + dir + ":\n" + strJoin(errList, "\n")),
         }
     }

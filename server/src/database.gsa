@@ -5,14 +5,15 @@ use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.buf.{bufNew, bufPushByte, bufToString}
 use std.path.pathJoin
-use std.str.{intToStr, i64ToStr, i64ToHex16}
+use std.str.{i64ToStr, i64ToHex16}
+use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapRemove, mapClear, mapLen}
 use std.actor.{Actor, actorSpawn, actorAsk, actorSend, actorStop}
 use sys.fs.{fileExists, mkdirAll, isDir, readFile, removeFile}
 use sys.time.{nowMs, monotonicNanos}
 use std.codec.{
     Value, VNull, formatErr,
-    Encode, encode, object, (:=), i64Val,
-    Decoder, (|>), succeed, int, i64, str, list, opt, req, withDefault
+    Encode, encode, object, (:=),
+    Decoder, int, str, list
 }
 use json.{toJson, decodeString}
 use sqlite.{
@@ -24,128 +25,56 @@ use sqlite.{
     migration, migrate
 }
 use fp.{
-    Semigroup, (<+>),
-    Functor, fmap,
-    (~>>), set, over, setF, overF, optOrElse
-}
-use ordmap.{
-    OrdMap,
-    mapEmpty, mapSize, mapLookup, mapMember, mapInsert, mapDelete, mapUpdate, mapFilterWithKey, mapMap, mapMapMaybeWithKey, mapElems,
-    setDelete, setInsert
+    mapUnionLeft, mapMapNew, mapEntriesList, mapValuesList, setInsert, setRemove,
+    asObj, reqField, optField, defField, reqStr, optStr, optInt, defInt, defI64,
+    optOr, optOrElse, optMap, listForEach
 }
 use entity.{
-    EquipSlot, equipSlotToText, equipSlotFromText,
-    EquippedItem, MkEquippedItem, ItemUse, EquipUse,
-    ArtType, artTypeToText, parseArtTypeKey, ArtEntity, decodeArtEntity,
+    EquipSlot, equipSlotRank, equipSlotToText, equipSlotFromText,
+    EquippedItem, ItemUse, EquipUse,
+    ArtType, artTypeRank, artTypeToText, parseArtTypeKey, ArtEntity, decodeArtEntity,
     Gender, decodeGender, InnateAttrs, decodeInnateAttrs, clampAppearanceScore,
-    Character, MkCharacter, Player, MkPlayer,
-    custom, decodePlayerPosPair, encodePos,
-    decodeTypedMap, decodeStrOrdMap, encodeTypedMap, encodeStrOrdMap, decodeEnabledArtMap,
-    playerPosL, roomPlayerL, mapRoomsL
+    CharProfile, CharVitals, Character, Player, playerWithPos,
+    decodePlayerPosPair, encodePos,
+    decodeTypedMap, decodeStrMap, encodeTypedMapSorted, encodeStrMap, decodeEnabledArtMap
 }
-use quest.{
-    PlayerStoryState, newPlayerStoryState, decodePlayerStoryState
-}
-use world.{lookupWorldRoom, worldMapsL}
-use state.{
-    GameState, gsWorldL, gsPlayersL, gsStoriesL, updateMapRoomInWorld
-}
+use quest.{PlayerStoryState, newPlayerStoryState, decodePlayerStoryState}
+use world.lookupWorldRoom
+use state.GameState
 
 pub def currentPlayerSaveVersion(): Int = 6
 
 pub data PlayerSave {
-    MkPlayerSave {
-        saveVersion: Int,
-        savePlayerId: String,
-        saveStory: PlayerStoryState,
-        savePosition: Option (String, (Int, Int)),
-        saveInventory: OrdMap String Int,
-        saveMoney: Int,
-        savePotential: Int,
-        saveCombatExp: Int,
-        saveDesc: Option String,
-        saveHp: Option Int,
-        saveMaxHp: Option Int,
-        saveQi: Option Int,
-        saveMaxQi: Option Int,
-        saveJing: Option Int,
-        saveGender: Option Gender,
-        saveAppearance: Option Int,
-        saveInnate: Option InnateAttrs,
-        saveArts: OrdMap ArtType (List ArtEntity),
-        saveEnabled: OrdMap ArtType ArtEntity,
-        saveEquipped: OrdMap EquipSlot String,
-    },
+    saveVersion: Int,
+    savePlayerId: String,
+    saveStory: PlayerStoryState,
+    savePosition: Option (String, (Int, Int)),
+    saveInventory: Map String Int,
+    saveMoney: Int,
+    savePotential: Int,
+    saveCombatExp: Int,
+    saveDesc: Option String,
+    saveHp: Option Int,
+    saveMaxHp: Option Int,
+    saveQi: Option Int,
+    saveMaxQi: Option Int,
+    saveJing: Option Int,
+    saveGender: Option Gender,
+    saveAppearance: Option Int,
+    saveInnate: Option InnateAttrs,
+    saveArts: Map ArtType (List ArtEntity),
+    saveEnabled: Map ArtType ArtEntity,
+    saveEquipped: Map EquipSlot String,
 }
 
 pub def saveWithVersion(s: PlayerSave, ver: Int): PlayerSave =
-    MkPlayerSave {
-        saveVersion: ver,
-        savePlayerId: s.savePlayerId,
-        saveStory: s.saveStory,
-        savePosition: s.savePosition,
-        saveInventory: s.saveInventory,
-        saveMoney: s.saveMoney,
-        savePotential: s.savePotential,
-        saveCombatExp: s.saveCombatExp,
-        saveDesc: s.saveDesc,
-        saveHp: s.saveHp,
-        saveMaxHp: s.saveMaxHp,
-        saveQi: s.saveQi,
-        saveMaxQi: s.saveMaxQi,
-        saveJing: s.saveJing,
-        saveGender: s.saveGender,
-        saveAppearance: s.saveAppearance,
-        saveInnate: s.saveInnate,
-        saveArts: s.saveArts,
-        saveEnabled: s.saveEnabled,
-        saveEquipped: s.saveEquipped,
+    PlayerSave {
+        saveVersion: ver, savePlayerId: s.savePlayerId, saveStory: s.saveStory, savePosition: s.savePosition,
+        saveInventory: s.saveInventory, saveMoney: s.saveMoney, savePotential: s.savePotential, saveCombatExp: s.saveCombatExp,
+        saveDesc: s.saveDesc, saveHp: s.saveHp, saveMaxHp: s.saveMaxHp, saveQi: s.saveQi, saveMaxQi: s.saveMaxQi,
+        saveJing: s.saveJing, saveGender: s.saveGender, saveAppearance: s.saveAppearance, saveInnate: s.saveInnate,
+        saveArts: s.saveArts, saveEnabled: s.saveEnabled, saveEquipped: s.saveEquipped,
     }
-
-data SaveProfile {
-    MkSaveProfile {
-        spGender: Option Gender,
-        spAppearance: Option Int,
-    },
-}
-
-def emptySaveProfile(): SaveProfile =
-    MkSaveProfile { spGender: None, spAppearance: None }
-
-def decodeSaveProfile(): Decoder SaveProfile =
-    succeed((g) -> (a) -> MkSaveProfile {
-        spGender: g,
-        spAppearance: fmap(clampAppearanceScore, a),
-    })
-        |> opt("gender", decodeGender())
-        |> opt("appearance", int)
-
-data SaveCharacter {
-    MkSaveCharacter {
-        scDesc: Option String,
-        scHp: Option Int,
-        scMaxHp: Option Int,
-        scQi: Option Int,
-        scMaxQi: Option Int,
-        scJing: Option Int,
-        scInnate: Option InnateAttrs,
-    },
-}
-
-def emptySaveCharacter(): SaveCharacter =
-    MkSaveCharacter { scDesc: None, scHp: None, scMaxHp: None, scQi: None, scMaxQi: None, scJing: None, scInnate: None }
-
-def decodeSaveCharacter(): Decoder SaveCharacter =
-    succeed((d) -> (hp) -> (mhp) -> (qi) -> (mqi) -> (jg) -> (inn) -> MkSaveCharacter {
-        scDesc: d, scHp: hp, scMaxHp: mhp, scQi: qi, scMaxQi: mqi, scJing: jg, scInnate: inn,
-    })
-        |> opt("desc", str)
-        |> opt("hp", int)
-        |> opt("max_hp", int)
-        |> opt("qi", int)
-        |> opt("max_qi", int)
-        |> opt("jing", int)
-        |> opt("innate", decodeInnateAttrs())
 
 def parseEquipSlotKey(s: String): Result EquipSlot String =
     match equipSlotFromText(s) {
@@ -153,76 +82,48 @@ def parseEquipSlotKey(s: String): Result EquipSlot String =
         None -> Err("Invalid EquipSlot key: " + s),
     }
 
-def decodeSaveHead(): Decoder (Int, String, SaveProfile, SaveCharacter, PlayerStoryState, Option (String, (Int, Int))) =
-    succeed((ver) -> (pid) -> (prof) -> (ch) -> (st) -> (pos) -> (ver, pid, prof, ch, st, pos))
-        |> withDefault("version", int, 1)
-        |> req("player_id", str)
-        |> withDefault("profile", decodeSaveProfile(), emptySaveProfile())
-        |> withDefault("character", decodeSaveCharacter(), emptySaveCharacter())
-        |> withDefault("story", decodePlayerStoryState(), newPlayerStoryState())
-        |> opt("position", decodePlayerPosPair())
-
-def decodeSaveEconAndTop1(): Decoder (OrdMap String Int, Int, Int, Int, Option Int, Option Int) =
-    succeed((inv) -> (mon) -> (pot) -> (exp) -> (thp) -> (tmhp) -> (inv, mon, pot, exp, thp, tmhp))
-        |> withDefault("inventory", decodeStrOrdMap(int), mapEmpty())
-        |> withDefault("money", int, 0)
-        |> withDefault("potential", int, 0)
-        |> withDefault("combat_exp", int, 0)
-        |> opt("hp", int)
-        |> opt("max_hp", int)
-
-def decodeSaveTop2(): Decoder (Option Int, Option Int, Option Int, Option String, Option Gender, Option Int, Option InnateAttrs) =
-    succeed((tqi) -> (tmqi) -> (tjg) -> (tdesc) -> (tg) -> (tapp) -> (tinn) -> (tqi, tmqi, tjg, tdesc, tg, tapp, tinn))
-        |> opt("qi", int)
-        |> opt("max_qi", int)
-        |> opt("jing", int)
-        |> opt("desc", str)
-        |> opt("gender", decodeGender())
-        |> opt("appearance", int)
-        |> opt("innate", decodeInnateAttrs())
-
-def decodeSaveArtsAndEquip(): Decoder (OrdMap ArtType (List ArtEntity), OrdMap ArtType ArtEntity, OrdMap EquipSlot String) =
-    succeed((arts) -> (prep) -> (enab) -> (eq) -> (arts, enab <+> prep, eq))
-        |> withDefault("arts", decodeTypedMap(parseArtTypeKey, list(decodeArtEntity())), mapEmpty())
-        |> withDefault("prepared", decodeEnabledArtMap(), mapEmpty())
-        |> withDefault("enabled", decodeEnabledArtMap(), mapEmpty())
-        |> withDefault("equipped", decodeTypedMap(parseEquipSlotKey, str), mapEmpty())
-
 pub def decodePlayerSave(): Decoder PlayerSave =
-    succeed((h) -> (e1) -> (t2) -> (ae) -> match (h, e1, t2, ae) {
-        (
-            (ver, pid, prof, ch, st, pos),
-            (inv, mon, pot, exp, thp, tmhp),
-            (tqi, tmqi, tjg, tdesc, tg, tapp, tinn),
-            (arts, enabled, eq)
-        ) ->
-            MkPlayerSave {
-                saveVersion: ver,
-                savePlayerId: pid,
-                saveStory: st,
-                savePosition: pos,
-                saveInventory: inv,
-                saveMoney: mon,
-                savePotential: pot,
-                saveCombatExp: exp,
-                saveDesc: optOrElse(tdesc, ch.scDesc),
-                saveHp: optOrElse(thp, ch.scHp),
-                saveMaxHp: optOrElse(tmhp, ch.scMaxHp),
-                saveQi: optOrElse(tqi, ch.scQi),
-                saveMaxQi: optOrElse(tmqi, ch.scMaxQi),
-                saveJing: optOrElse(tjg, ch.scJing),
-                saveGender: optOrElse(tg, prof.spGender),
-                saveAppearance: optOrElse(fmap(clampAppearanceScore, tapp), prof.spAppearance),
-                saveInnate: optOrElse(tinn, ch.scInnate),
-                saveArts: arts,
-                saveEnabled: enabled,
-                saveEquipped: eq,
-            },
+    Decoder((v) -> {
+        let fs = asObj(v)?;
+        let profOpt = optField(fs, "profile", Decoder((pv) -> {
+            let pfs = asObj(pv)?;
+            Ok((optField(pfs, "gender", decodeGender())?, optMap(optInt(pfs, "appearance")?, clampAppearanceScore)))
+        }))?;
+        let (spGender, spApp) = optOr(profOpt, (None, None));
+        let chOpt = optField(fs, "character", Decoder((cv) -> {
+            let cfs = asObj(cv)?;
+            Ok((
+                optStr(cfs, "desc")?, optInt(cfs, "hp")?, optInt(cfs, "max_hp")?,
+                optInt(cfs, "qi")?, optInt(cfs, "max_qi")?, optInt(cfs, "jing")?,
+                optField(cfs, "innate", decodeInnateAttrs())?
+            ))
+        }))?;
+        let (scDesc, scHp, scMaxHp, scQi, scMaxQi, scJing, scInn) = optOr(chOpt, (None, None, None, None, None, None, None));
+        let prep = defField(fs, "prepared", decodeEnabledArtMap(), mapNew())?;
+        let enab = defField(fs, "enabled", decodeEnabledArtMap(), mapNew())?;
+        Ok(PlayerSave {
+            saveVersion: defInt(fs, "version", 1)?,
+            savePlayerId: reqStr(fs, "player_id")?,
+            saveStory: defField(fs, "story", decodePlayerStoryState(), newPlayerStoryState())?,
+            savePosition: optField(fs, "position", decodePlayerPosPair())?,
+            saveInventory: defField(fs, "inventory", decodeStrMap(int), mapNew())?,
+            saveMoney: defInt(fs, "money", 0)?,
+            savePotential: defInt(fs, "potential", 0)?,
+            saveCombatExp: defInt(fs, "combat_exp", 0)?,
+            saveDesc: optOrElse(optStr(fs, "desc")?, scDesc),
+            saveHp: optOrElse(optInt(fs, "hp")?, scHp),
+            saveMaxHp: optOrElse(optInt(fs, "max_hp")?, scMaxHp),
+            saveQi: optOrElse(optInt(fs, "qi")?, scQi),
+            saveMaxQi: optOrElse(optInt(fs, "max_qi")?, scMaxQi),
+            saveJing: optOrElse(optInt(fs, "jing")?, scJing),
+            saveGender: optOrElse(optField(fs, "gender", decodeGender())?, spGender),
+            saveAppearance: optOrElse(optMap(optInt(fs, "appearance")?, clampAppearanceScore), spApp),
+            saveInnate: optOrElse(optField(fs, "innate", decodeInnateAttrs())?, scInn),
+            saveArts: defField(fs, "arts", decodeTypedMap(parseArtTypeKey, list(decodeArtEntity())), mapNew())?,
+            saveEnabled: mapUnionLeft(enab, prep),
+            saveEquipped: defField(fs, "equipped", decodeTypedMap(parseEquipSlotKey, str), mapNew())?,
+        })
     })
-        |> custom(decodeSaveHead())
-        |> custom(decodeSaveEconAndTop1())
-        |> custom(decodeSaveTop2())
-        |> custom(decodeSaveArtsAndEquip())
 
 pub def decodePlayerSaveJson(raw: String): Result PlayerSave String =
     match decodeString(decodePlayerSave(), raw) {
@@ -241,22 +142,14 @@ instance Encode PlayerSave {
         "player_id"  := s.savePlayerId,
         "story"      := s.saveStory,
         "position"   := encodeSavePos(s.savePosition),
-        "inventory"  := encodeStrOrdMap(s.saveInventory),
+        "inventory"  := encodeStrMap(s.saveInventory),
         "money"      := s.saveMoney,
         "potential"  := s.savePotential,
         "combat_exp" := s.saveCombatExp,
-        "profile"    := object([
-            "gender"     := s.saveGender,
-            "appearance" := s.saveAppearance,
-        ]),
+        "profile"    := object(["gender" := s.saveGender, "appearance" := s.saveAppearance]),
         "character"  := object([
-            "desc"   := s.saveDesc,
-            "innate" := s.saveInnate,
-            "hp"     := s.saveHp,
-            "max_hp" := s.saveMaxHp,
-            "qi"     := s.saveQi,
-            "max_qi" := s.saveMaxQi,
-            "jing"   := s.saveJing,
+            "desc" := s.saveDesc, "innate" := s.saveInnate,
+            "hp" := s.saveHp, "max_hp" := s.saveMaxHp, "qi" := s.saveQi, "max_qi" := s.saveMaxQi, "jing" := s.saveJing,
         ]),
         "hp"         := s.saveHp,
         "max_hp"     := s.saveMaxHp,
@@ -265,52 +158,38 @@ instance Encode PlayerSave {
         "jing"       := s.saveJing,
         "desc"       := s.saveDesc,
         "innate"     := s.saveInnate,
-        "arts"       := encodeTypedMap(artTypeToText, (xs) -> encode(xs), s.saveArts),
-        "enabled"    := encodeTypedMap(artTypeToText, (e) -> encode(e), s.saveEnabled),
-        "equipped"   := encodeTypedMap(equipSlotToText, (iid) -> encode(iid), s.saveEquipped),
+        "arts"       := encodeTypedMapSorted((a, b) -> artTypeRank(a) - artTypeRank(b), artTypeToText, (xs) -> encode(xs), s.saveArts),
+        "enabled"    := encodeTypedMapSorted((a, b) -> artTypeRank(a) - artTypeRank(b), artTypeToText, (e) -> encode(e), s.saveEnabled),
+        "equipped"   := encodeTypedMapSorted((a, b) -> equipSlotRank(a) - equipSlotRank(b), equipSlotToText, (iid) -> encode(iid), s.saveEquipped),
     ])
 }
 
-// Preserve ASCII alphanumeric, `-`, `_`, `.`, AND valid non-ASCII UTF-8 bytes (CJK player names) for legacy JSON import.
 pub def sanitizePlayerId(pid: String): String = {
     let n = strLen(pid);
     let b = bufNew();
     let i = cellNew(0);
     while (cellGet(i) < n) {
         let c = strByteAt(pid, cellGet(i)) & 255;
-        let ok =
-            (c >= 48 && c <= 57)
-            || (c >= 65 && c <= 90)
-            || (c >= 97 && c <= 122)
-            || c == 45
-            || c == 95
-            || c == 46
-            || c >= 128;
+        let ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 95 || c == 46 || c >= 128;
         bufPushByte(b, if (ok) c else 95);
         cellSet(i, cellGet(i) + 1)
     };
     bufToString(b)
 }
 
-pub def playerSavePath(saveDir: String, pid: String): String =
-    pathJoin(saveDir, sanitizePlayerId(pid) + ".json")
-
-pub def accountAuthPath(saveDir: String, pid: String): String =
-    pathJoin(saveDir, sanitizePlayerId(pid) + ".auth.json")
-
-pub def serverDbPath(saveDir: String): String =
-    pathJoin(saveDir, "tingfeng.sqlite")
+pub def playerSavePath(saveDir: String, pid: String): String = pathJoin(saveDir, sanitizePlayerId(pid) + ".json")
+pub def accountAuthPath(saveDir: String, pid: String): String = pathJoin(saveDir, sanitizePlayerId(pid) + ".auth.json")
+pub def serverDbPath(saveDir: String): String = pathJoin(saveDir, "tingfeng.sqlite")
 
 pub def playerSaveFromGameState(pid: String, gs: GameState): Option PlayerSave =
-    match mapLookup(gs.players, pid) {
+    match mapGet(gs.players, pid) {
         None -> None,
         Some(player) -> {
-            let story = match mapLookup(gs.stories, pid) {
-                Some(st) -> st,
-                None -> newPlayerStoryState(),
-            };
+            let story = optOr(mapGet(gs.stories, pid), newPlayerStoryState());
             let ch = player.playerCharacter;
-            Some(MkPlayerSave {
+            let pr = ch.charProfile;
+            let vt = ch.charVitals;
+            Some(PlayerSave {
                 saveVersion: currentPlayerSaveVersion(),
                 savePlayerId: pid,
                 saveStory: story,
@@ -319,45 +198,19 @@ pub def playerSaveFromGameState(pid: String, gs: GameState): Option PlayerSave =
                 saveMoney: player.playerMoney,
                 savePotential: player.playerPotential,
                 saveCombatExp: player.playerCombatExp,
-                saveDesc: Some(ch.charDesc),
-                saveHp: Some(ch.charHP),
-                saveMaxHp: Some(ch.charMaxHP),
-                saveQi: Some(ch.charQi),
-                saveMaxQi: Some(ch.charMaxQi),
-                saveJing: Some(ch.charJing),
-                saveGender: Some(ch.charGender),
-                saveAppearance: Some(ch.charAppearance),
+                saveDesc: Some(pr.charDesc),
+                saveHp: Some(vt.charHP),
+                saveMaxHp: Some(vt.charMaxHP),
+                saveQi: Some(vt.charQi),
+                saveMaxQi: Some(vt.charMaxQi),
+                saveJing: Some(vt.charJing),
+                saveGender: Some(pr.charGender),
+                saveAppearance: Some(pr.charAppearance),
                 saveInnate: Some(ch.charInnate),
                 saveArts: ch.charArt,
                 saveEnabled: ch.charEnabled,
-                saveEquipped: mapMap(ch.charEquipped, (eq) -> eq.equippedItemId),
+                saveEquipped: mapMapNew(ch.charEquipped, (eq) -> eq.equippedItemId),
             })
-        },
-    }
-
-def removePlayerFromAllRooms(pid: String, gs: GameState): GameState = {
-    let newMaps = mapMap(gs.world.maps, (mp) ->
-        over(mapRoomsL(), (rs) ->
-            mapMap(rs, overF(roomPlayerL(), (ps) -> setDelete(ps, pid))),
-            mp
-        )
-    );
-    gs |> overF(gsWorldL(), setF(worldMapsL(), newMaps))
-}
-
-def restoreSavedPosition(pid: String, optPos: Option (String, (Int, Int)), gs: GameState): GameState =
-    match optPos {
-        None -> gs,
-        Some((mid, pos)) -> match lookupWorldRoom(gs.world, mid, pos) {
-            None -> gs,
-            Some(_) -> {
-                let cleared = removePlayerFromAllRooms(pid, gs);
-                cleared
-                    |> overF(gsWorldL(), (w) ->
-                        updateMapRoomInWorld(w, mid, pos, overF(roomPlayerL(), (ps) -> setInsert(ps, pid)))
-                    )
-                    |> overF(gsPlayersL(), (m) -> mapUpdate(m, pid, setF(playerPosL(), (mid, pos))))
-            },
         },
     }
 
@@ -366,82 +219,83 @@ pub def applyPlayerSaveToGameState(save: PlayerSave, gs: GameState): GameState =
     let isCurrent = save.saveVersion >= currentPlayerSaveVersion();
     let restoredStory = if (isCurrent) save.saveStory else newPlayerStoryState();
     let restoredPos = if (isCurrent) save.savePosition else None;
-    let restoredInv =
-        if (isCurrent) save.saveInventory
-        else mapFilterWithKey(save.saveInventory, (iid, _) -> mapMember(gs.world.items, iid));
-
-    let restoredEquipped = mapMapMaybeWithKey(save.saveEquipped, (slot, savedItemId) ->
-        match mapLookup(restoredInv, savedItemId) {
-            None -> None,
-            Some(cnt) ->
-                if (cnt <= 0) None
-                else match mapLookup(gs.world.items, savedItemId) {
-                    None -> None,
-                    Some(item) -> match item.itemUse {
-                        Some(EquipUse(eq)) if (eq.equipSlot == slot) ->
-                            Some(MkEquippedItem {
-                                equippedItemId: savedItemId,
-                                equippedSlot: slot,
-                                equippedWeaponKind: eq.equipWeaponKind,
-                                equippedWeaponVisual: eq.equipWeaponVisual,
-                                equippedModifiers: eq.equipModifiers,
-                            }),
-                        _ -> None,
-                    },
+    let restoredInv: Map String Int = if (isCurrent) save.saveInventory else {
+        let m: Map String Int = mapNew();
+        listForEach(mapEntriesList(save.saveInventory), (p) -> match p {
+            (iid, cnt) -> if (mapContains(gs.world.items, iid)) mapInsert(m, iid, cnt),
+        });
+        m
+    };
+    let restoredEquipped: Map EquipSlot EquippedItem = mapNew();
+    listForEach(mapEntriesList(save.saveEquipped), (p) -> match p {
+        (slot, savedItemId) -> match mapGet(restoredInv, savedItemId) {
+            Some(cnt) if (cnt > 0) -> match mapGet(gs.world.items, savedItemId) {
+                Some(item) -> match item.itemUse {
+                    Some(EquipUse(eq)) if (eq.equipSlot == slot) -> mapInsert(restoredEquipped, slot, EquippedItem {
+                        equippedItemId: savedItemId, equippedSlot: slot,
+                        equippedWeaponKind: eq.equipWeaponKind, equippedWeaponVisual: eq.equipWeaponVisual,
+                        equippedModifiers: eq.equipModifiers,
+                    }),
+                    _ -> (),
                 },
-        }
-    );
-
-    let gsWithFields = gs
-        |> overF(gsPlayersL(), (m) -> mapUpdate(m, pid, (pl) -> {
+                None -> (),
+            },
+            _ -> (),
+        },
+    });
+    match mapGet(gs.players, pid) {
+        Some(pl) -> {
             let ch0 = pl.playerCharacter;
-            let nextCh = MkCharacter {
+            let p0 = ch0.charProfile;
+            let v0 = ch0.charVitals;
+            let nextCh = Character {
                 charId: ch0.charId,
-                charName: ch0.charName,
-                charDesc: match save.saveDesc { Some(v) -> v, None -> ch0.charDesc },
-                charGender: match save.saveGender { Some(v) -> v, None -> ch0.charGender },
-                charAppearance: match save.saveAppearance { Some(v) -> clampAppearanceScore(v), None -> ch0.charAppearance },
-                charDialogue: ch0.charDialogue,
-                charActions: ch0.charActions,
-                charInitiallyHidden: ch0.charInitiallyHidden,
-                charRespawn: ch0.charRespawn,
-                charHP: match save.saveHp { Some(v) -> v, None -> ch0.charHP },
-                charMaxHP: match save.saveMaxHp { Some(v) -> v, None -> ch0.charMaxHP },
-                charQi: match save.saveQi { Some(v) -> v, None -> ch0.charQi },
-                charMaxQi: match save.saveMaxQi { Some(v) -> v, None -> ch0.charMaxQi },
-                charJing: match save.saveJing { Some(v) -> v, None -> ch0.charJing },
-                charQiRegen: ch0.charQiRegen,
-                charInnate: match save.saveInnate { Some(v) -> v, None -> ch0.charInnate },
-                charStrength: ch0.charStrength,
-                charAgility: ch0.charAgility,
-                charVitality: ch0.charVitality,
+                charProfile: CharProfile {
+                    charName: p0.charName,
+                    charDesc: optOr(save.saveDesc, p0.charDesc),
+                    charGender: optOr(save.saveGender, p0.charGender),
+                    charAppearance: match save.saveAppearance { Some(v) -> clampAppearanceScore(v), None -> p0.charAppearance },
+                },
+                charVitals: CharVitals {
+                    charHP: optOr(save.saveHp, v0.charHP),
+                    charMaxHP: optOr(save.saveMaxHp, v0.charMaxHP),
+                    charQi: optOr(save.saveQi, v0.charQi),
+                    charMaxQi: optOr(save.saveMaxQi, v0.charMaxQi),
+                    charJing: optOr(save.saveJing, v0.charJing),
+                },
+                charInnate: optOr(save.saveInnate, ch0.charInnate),
                 charEquipped: restoredEquipped,
                 charEnabled: save.saveEnabled,
-                charTeaches: ch0.charTeaches,
-                charTeachBonus: ch0.charTeachBonus,
-                charTeachRequires: ch0.charTeachRequires,
-                charShop: ch0.charShop,
-                charRank: ch0.charRank,
-                charRewardExpCeiling: ch0.charRewardExpCeiling,
-                charFixedReward: ch0.charFixedReward,
                 charArt: save.saveArts,
                 charStatus: ch0.charStatus,
+                charNpc: ch0.charNpc,
             };
-            MkPlayer {
-                playerId: pl.playerId,
-                playerPosition: pl.playerPosition,
-                playerConcurrency: pl.playerConcurrency,
-                playerStatus: pl.playerStatus,
-                playerInventory: restoredInv,
-                playerMoney: save.saveMoney,
-                playerPotential: save.savePotential,
-                playerCombatExp: save.saveCombatExp,
-                playerCharacter: nextCh,
-            }
-        }))
-        |> overF(gsStoriesL(), (m) -> mapInsert(m, pid, restoredStory));
-
-    restoreSavedPosition(pid, restoredPos, gsWithFields)
+            mapInsert(gs.players, pid, Player {
+                playerId: pl.playerId, playerPosition: pl.playerPosition, playerConcurrency: pl.playerConcurrency,
+                playerStatus: pl.playerStatus, playerInventory: restoredInv, playerMoney: save.saveMoney,
+                playerPotential: save.savePotential, playerCombatExp: save.saveCombatExp, playerCharacter: nextCh,
+            })
+        },
+        None -> (),
+    };
+    mapInsert(gs.stories, pid, restoredStory);
+    match restoredPos {
+        Some((mid, pos)) -> match lookupWorldRoom(gs.world, mid, pos) {
+            Some(targetRoom) -> {
+                listForEach(mapValuesList(gs.world.maps), (mp) ->
+                    listForEach(mapValuesList(mp.mapRooms), (r) -> setRemove(r.roomPlayer, pid))
+                );
+                setInsert(targetRoom.roomPlayer, pid);
+                match mapGet(gs.players, pid) {
+                    Some(pl) -> mapInsert(gs.players, pid, playerWithPos(pl, (mid, pos))),
+                    None -> (),
+                }
+            },
+            None -> (),
+        },
+        None -> (),
+    };
+    gs
 }
 
 // ============================================================================
@@ -449,18 +303,15 @@ pub def applyPlayerSaveToGameState(save: PlayerSave, gs: GameState): GameState =
 // ============================================================================
 
 pub data AccountAuth {
-    MkAccountAuth {
-        authPlayerId: String,
-        authSalt: String,
-        authPasswordHash: String,
-        authTokenHash: Option String,
-        authTokenExpiresAtMs: Int64,
-        authLastLoginMs: Int64,
-    },
+    authPlayerId: String,
+    authSalt: String,
+    authPasswordHash: String,
+    authTokenHash: Option String,
+    authTokenExpiresAtMs: Int64,
+    authLastLoginMs: Int64,
 }
 
-def i64Pair(hi: Int, lo: Int): Int64 =
-    (intToI64(hi) << 32) | (intToI64(lo) & intToI64(-1))
+def i64Pair(hi: Int, lo: Int): Int64 = (intToI64(hi) << 32) | (intToI64(lo) & intToI64(-1))
 
 pub def pureHash256Hex(input: String): String = {
     let s0 = cellNew(i64Pair(-873475397, -1931297963));
@@ -507,13 +358,9 @@ pub def hashPassword(salt: String, password: String): String =
 
 pub def newAccountAuth(pid: String, password: String): AccountAuth = {
     let salt = makeRandomHex("salt", pid);
-    MkAccountAuth {
-        authPlayerId: pid,
-        authSalt: salt,
-        authPasswordHash: hashPassword(salt, password),
-        authTokenHash: None,
-        authTokenExpiresAtMs: intToI64(0),
-        authLastLoginMs: nowMs(),
+    AccountAuth {
+        authPlayerId: pid, authSalt: salt, authPasswordHash: hashPassword(salt, password),
+        authTokenHash: None, authTokenExpiresAtMs: intToI64(0), authLastLoginMs: nowMs(),
     }
 }
 
@@ -523,35 +370,16 @@ pub def verifyAccountPassword(auth: AccountAuth, password: String): Bool =
 pub def issueAccountSessionToken(auth: AccountAuth, now: Int64): (String, AccountAuth) = {
     let token = makeRandomHex("tok", auth.authPlayerId);
     let sevenDaysMs = intToI64(7 * 24 * 3600 * 1000);
-    let updated = MkAccountAuth {
-        authPlayerId: auth.authPlayerId,
-        authSalt: auth.authSalt,
-        authPasswordHash: auth.authPasswordHash,
-        authTokenHash: Some(pureHash256Hex(token)),
-        authTokenExpiresAtMs: now + sevenDaysMs,
-        authLastLoginMs: now,
-    };
-    (token, updated)
+    (token, AccountAuth {
+        authPlayerId: auth.authPlayerId, authSalt: auth.authSalt, authPasswordHash: auth.authPasswordHash,
+        authTokenHash: Some(pureHash256Hex(token)), authTokenExpiresAtMs: now + sevenDaysMs, authLastLoginMs: now,
+    })
 }
 
-pub def clearAccountSessionToken(auth: AccountAuth): AccountAuth =
-    MkAccountAuth {
-        authPlayerId: auth.authPlayerId,
-        authSalt: auth.authSalt,
-        authPasswordHash: auth.authPasswordHash,
-        authTokenHash: None,
-        authTokenExpiresAtMs: intToI64(0),
-        authLastLoginMs: auth.authLastLoginMs,
-    }
-
 pub def touchAccountLogin(auth: AccountAuth, now: Int64): AccountAuth =
-    MkAccountAuth {
-        authPlayerId: auth.authPlayerId,
-        authSalt: auth.authSalt,
-        authPasswordHash: auth.authPasswordHash,
-        authTokenHash: auth.authTokenHash,
-        authTokenExpiresAtMs: auth.authTokenExpiresAtMs,
-        authLastLoginMs: now,
+    AccountAuth {
+        authPlayerId: auth.authPlayerId, authSalt: auth.authSalt, authPasswordHash: auth.authPasswordHash,
+        authTokenHash: auth.authTokenHash, authTokenExpiresAtMs: auth.authTokenExpiresAtMs, authLastLoginMs: now,
     }
 
 pub def verifyAccountSessionToken(auth: AccountAuth, token: String, now: Int64): Bool =
@@ -561,20 +389,17 @@ pub def verifyAccountSessionToken(auth: AccountAuth, token: String, now: Int64):
     }
 
 def decodeAccountAuth(): Decoder AccountAuth =
-    succeed((pid) -> (salt) -> (pwHash) -> (tokHash) -> (exp) -> (lastLogin) -> MkAccountAuth {
-        authPlayerId: pid,
-        authSalt: salt,
-        authPasswordHash: pwHash,
-        authTokenHash: tokHash,
-        authTokenExpiresAtMs: exp,
-        authLastLoginMs: lastLogin,
+    Decoder((v) -> {
+        let fs = asObj(v)?;
+        Ok(AccountAuth {
+            authPlayerId: reqStr(fs, "player_id")?,
+            authSalt: reqStr(fs, "salt")?,
+            authPasswordHash: reqStr(fs, "password_hash")?,
+            authTokenHash: optStr(fs, "token_hash")?,
+            authTokenExpiresAtMs: defI64(fs, "token_expires_at_ms", intToI64(0))?,
+            authLastLoginMs: defI64(fs, "last_login_ms", intToI64(0))?,
+        })
     })
-        |> req("player_id", str)
-        |> req("salt", str)
-        |> req("password_hash", str)
-        |> opt("token_hash", str)
-        |> withDefault("token_expires_at_ms", i64, intToI64(0))
-        |> withDefault("last_login_ms", i64, intToI64(0))
 
 // ============================================================================
 // SQLite WAL Database Schema, Parameterized Persistence & Legacy JSON Import
@@ -583,25 +408,15 @@ def decodeAccountAuth(): Decoder AccountAuth =
 def serverSchemaMigrations() = [
     migration(1, "tingfeng_initial_schema", [
         "CREATE TABLE IF NOT EXISTS accounts (
-            player_id TEXT PRIMARY KEY,
-            salt TEXT NOT NULL,
-            password_hash TEXT NOT NULL,
-            token_hash TEXT,
-            token_expires_at_ms BIGINT NOT NULL DEFAULT 0,
-            last_login_ms BIGINT NOT NULL DEFAULT 0,
-            status TEXT NOT NULL DEFAULT 'active',
+            player_id TEXT PRIMARY KEY, salt TEXT NOT NULL, password_hash TEXT NOT NULL,
+            token_hash TEXT, token_expires_at_ms BIGINT NOT NULL DEFAULT 0,
+            last_login_ms BIGINT NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',
             updated_at_ms BIGINT NOT NULL
         )",
         "CREATE TABLE IF NOT EXISTS players (
-            player_id TEXT PRIMARY KEY,
-            version INTEGER NOT NULL,
-            map_id TEXT NOT NULL,
-            pos_x INTEGER NOT NULL,
-            pos_y INTEGER NOT NULL,
-            combat_exp BIGINT NOT NULL,
-            money BIGINT NOT NULL,
-            potential BIGINT NOT NULL,
-            save_json TEXT NOT NULL,
+            player_id TEXT PRIMARY KEY, version INTEGER NOT NULL, map_id TEXT NOT NULL,
+            pos_x INTEGER NOT NULL, pos_y INTEGER NOT NULL, combat_exp BIGINT NOT NULL,
+            money BIGINT NOT NULL, potential BIGINT NOT NULL, save_json TEXT NOT NULL,
             updated_at_ms BIGINT NOT NULL
         )",
         "CREATE INDEX IF NOT EXISTS idx_players_combat_exp ON players(combat_exp DESC)",
@@ -610,28 +425,24 @@ def serverSchemaMigrations() = [
 ]
 
 pub def openServerDb(saveDir: String): Result Db String = {
-    let dirOk = if (!isDir(saveDir)) mkdirAll(saveDir) else Ok(());
-    match dirOk {
-        Err(e) -> Err("Failed to create saveDir '" + saveDir + "': " + e),
-        Ok(_) -> {
-            let path = serverDbPath(saveDir);
-            match openDb(path) {
-                Err(e) -> Err("openDb('" + path + "'): " + formatSqlErr(e)),
-                Ok(db) -> match execSimple(db, "PRAGMA synchronous = NORMAL") {
-                    Err(e) -> {
-                        closeDb(db);
-                        Err("PRAGMA synchronous: " + formatSqlErr(e))
-                    },
-                    Ok(_) -> match migrate(db, serverSchemaMigrations()) {
-                        Err(e) -> {
-                            closeDb(db);
-                            Err("SQLite migration failed: " + formatSqlErr(e))
-                        },
-                        Ok(_) -> Ok(db),
-                    },
-                },
-            }
-        },
+    let _ = (if (!isDir(saveDir)) {
+        match mkdirAll(saveDir) {
+            Err(e) -> Err("Failed to create saveDir '" + saveDir + "': " + e),
+            Ok(_) -> Ok(()),
+        }
+    } else Ok(()))?;
+    let path = serverDbPath(saveDir);
+    let db = (match openDb(path) {
+        Err(e) -> Err("openDb('" + path + "'): " + formatSqlErr(e)),
+        Ok(d) -> Ok(d),
+    })?;
+    let _ = (match execSimple(db, "PRAGMA synchronous = NORMAL") {
+        Err(e) -> { closeDb(db); Err("PRAGMA synchronous: " + formatSqlErr(e)) },
+        Ok(_) -> Ok(()),
+    })?;
+    match migrate(db, serverSchemaMigrations()) {
+        Err(e) -> { closeDb(db); Err("SQLite migration failed: " + formatSqlErr(e)) },
+        Ok(_) -> Ok(db),
     }
 }
 
@@ -644,114 +455,122 @@ def withServerDb(saveDir: String, body: Db -> Result a String): Result a String 
 
 def upsertPlayerSql(): String =
     "INSERT INTO players (player_id, version, map_id, pos_x, pos_y, combat_exp, money, potential, save_json, updated_at_ms) "
-        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-        + "ON CONFLICT(player_id) DO UPDATE SET "
+        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(player_id) DO UPDATE SET "
         + "version = excluded.version, map_id = excluded.map_id, pos_x = excluded.pos_x, pos_y = excluded.pos_y, "
         + "combat_exp = excluded.combat_exp, money = excluded.money, potential = excluded.potential, "
         + "save_json = excluded.save_json, updated_at_ms = excluded.updated_at_ms"
 
-def playerSaveParams(save: PlayerSave, ts: Int64): List SqlVal = {
+pub data SerializedPlayerSave {
+    spsPlayerId: String,
+    spsVersion: Int,
+    spsMapId: String,
+    spsPosX: Int,
+    spsPosY: Int,
+    spsCombatExp: Int,
+    spsMoney: Int,
+    spsPotential: Int,
+    spsJson: String,
+}
+
+pub def serializePlayerSave(save: PlayerSave): SerializedPlayerSave = {
     let (mapId, posX, posY) = match save.savePosition {
         Some((mid, (px, py))) -> (mid, px, py),
         None -> ("", 0, 0),
     };
-    [
-        sqlText(save.savePlayerId),
-        sqlInt(save.saveVersion),
-        sqlText(mapId),
-        sqlInt(posX),
-        sqlInt(posY),
-        sqlI64(intToI64(save.saveCombatExp)),
-        sqlI64(intToI64(save.saveMoney)),
-        sqlI64(intToI64(save.savePotential)),
-        sqlText(toJson(save)),
-        sqlI64(ts),
-    ]
+    SerializedPlayerSave {
+        spsPlayerId: save.savePlayerId,
+        spsVersion: save.saveVersion,
+        spsMapId: mapId,
+        spsPosX: posX,
+        spsPosY: posY,
+        spsCombatExp: save.saveCombatExp,
+        spsMoney: save.saveMoney,
+        spsPotential: save.savePotential,
+        spsJson: toJson(save),
+    }
 }
 
-def stepStmtDone(st: Stmt): Result Void SqlErr =
-    match stmtStep(st) {
-        Err(e) -> Err(e),
-        Ok(StepDone) -> Ok(()),
-        Ok(StepRow) -> stepStmtDone(st),
-    }
+def serializedSaveParams(s: SerializedPlayerSave, ts: Int64): List SqlVal = [
+    sqlText(s.spsPlayerId), sqlInt(s.spsVersion), sqlText(s.spsMapId),
+    sqlInt(s.spsPosX), sqlInt(s.spsPosY), sqlI64(intToI64(s.spsCombatExp)),
+    sqlI64(intToI64(s.spsMoney)), sqlI64(intToI64(s.spsPotential)),
+    sqlText(s.spsJson), sqlI64(ts),
+]
+
+def stepStmtDone(st: Stmt): Result Void SqlErr = match stmtStep(st) {
+    Err(e) -> Err(e),
+    Ok(StepDone) -> Ok(()),
+    Ok(StepRow) -> stepStmtDone(st),
+}
 
 def sqlStrErr(res: Result a SqlErr): Result a String = match res {
     Ok(v) -> Ok(v),
     Err(e) -> Err(formatSqlErr(e)),
 }
 
-def execSaveBatch(st: Stmt, ts: Int64, saves: List PlayerSave, count: Int): Result Int SqlErr =
-    match saves {
-        Nil -> Ok(count),
-        Cons(s, rest) -> {
-            let _ = stmtReset(st)?;
-            let _ = stmtBindAll(st, playerSaveParams(s, ts))?;
-            let _ = stepStmtDone(st)?;
-            execSaveBatch(st, ts, rest, count + 1)
-        },
-    }
+def execSaveBatch(st: Stmt, ts: Int64, saves: List SerializedPlayerSave, count: Int): Result Int SqlErr = match saves {
+    Nil -> Ok(count),
+    Cons(s, rest) -> {
+        let _ = stmtReset(st)?;
+        let _ = stmtBindAll(st, serializedSaveParams(s, ts))?;
+        let _ = stepStmtDone(st)?;
+        execSaveBatch(st, ts, rest, count + 1)
+    },
+}
+
+pub def saveSerializedBatchDb(db: Db, saves: List SerializedPlayerSave): Result Int String = match saves {
+    Nil -> Ok(0),
+    _ -> {
+        let ts = nowMs();
+        sqlStrErr(withTx(db, () -> withStmt(db, upsertPlayerSql(), (st) -> execSaveBatch(st, ts, saves, 0))))
+    },
+}
 
 pub def savePlayerBatchDb(db: Db, saves: List PlayerSave): Result Int String =
-    match saves {
-        Nil -> Ok(0),
-        _ -> {
-            let ts = nowMs();
-            sqlStrErr(withTx(db, () ->
-                withStmt(db, upsertPlayerSql(), (st) -> execSaveBatch(st, ts, saves, 0))
-            ))
-        },
-    }
+    saveSerializedBatchDb(db, std.list.listMap(saves, serializePlayerSave))
 
 def upsertAccountSql(): String =
     "INSERT INTO accounts (player_id, salt, password_hash, token_hash, token_expires_at_ms, last_login_ms, status, updated_at_ms) "
-        + "VALUES (?, ?, ?, ?, ?, ?, 'active', ?) "
-        + "ON CONFLICT(player_id) DO UPDATE SET "
+        + "VALUES (?, ?, ?, ?, ?, ?, 'active', ?) ON CONFLICT(player_id) DO UPDATE SET "
         + "salt = excluded.salt, password_hash = excluded.password_hash, "
         + "token_hash = excluded.token_hash, token_expires_at_ms = excluded.token_expires_at_ms, "
         + "last_login_ms = excluded.last_login_ms, updated_at_ms = excluded.updated_at_ms"
 
 pub def saveAccountAuthDb(db: Db, auth: AccountAuth): Result Void String = {
-    let tokVal = match auth.authTokenHash {
-        Some(h) -> sqlText(h),
-        None -> SqlNull,
-    };
-    let params = [
-        sqlText(auth.authPlayerId),
-        sqlText(auth.authSalt),
-        sqlText(auth.authPasswordHash),
-        tokVal,
-        sqlI64(auth.authTokenExpiresAtMs),
-        sqlI64(auth.authLastLoginMs),
-        sqlI64(nowMs()),
-    ];
-    let _ = sqlStrErr(execSql(db, upsertAccountSql(), params))?;
+    let tokVal = match auth.authTokenHash { Some(h) -> sqlText(h), None -> SqlNull };
+    let _ = sqlStrErr(execSql(db, upsertAccountSql(), [
+        sqlText(auth.authPlayerId), sqlText(auth.authSalt), sqlText(auth.authPasswordHash),
+        tokVal, sqlI64(auth.authTokenExpiresAtMs), sqlI64(auth.authLastLoginMs), sqlI64(nowMs()),
+    ]))?;
     Ok(())
 }
 
 pub def clearAccountTokenDb(db: Db, pid: String): Result Void String = {
-    let _ = sqlStrErr(execSql(
-        db,
+    let _ = sqlStrErr(execSql(db,
         "UPDATE accounts SET token_hash = NULL, token_expires_at_ms = 0, updated_at_ms = ? WHERE player_id = ?",
         [sqlI64(nowMs()), sqlText(pid)]
     ))?;
     Ok(())
 }
 
-def loadPlayerSaveFromDbOnly(db: Db, pid: String): Result (Option PlayerSave) String = {
+def loadPlayerSaveJsonFromDbOnly(db: Db, pid: String): Result (Option String) String = {
     let rs = sqlStrErr(queryRows(db, "SELECT save_json FROM players WHERE player_id = ?", [sqlText(pid)]))?;
     if (rowsCount(rs) == 0) Ok(None)
     else {
         let row = sqlStrErr(rowAt(rs, 0))?;
-        let rawJson = sqlStrErr(rowGet(row, "save_json"))?;
-        let save = decodePlayerSaveJson(rawJson)?;
-        Ok(Some(save))
+        let rawJson: String = sqlStrErr(rowGet(row, "save_json"))?;
+        Ok(Some(rawJson))
     }
 }
 
+def loadPlayerSaveFromDbOnly(db: Db, pid: String): Result (Option PlayerSave) String =
+    match loadPlayerSaveJsonFromDbOnly(db, pid)? {
+        None -> Ok(None),
+        Some(rawJson) -> Ok(Some(decodePlayerSaveJson(rawJson)?)),
+    }
+
 def loadAccountAuthFromDbOnly(db: Db, pid: String): Result (Option AccountAuth) String = {
-    let rs = sqlStrErr(queryRows(
-        db,
+    let rs = sqlStrErr(queryRows(db,
         "SELECT player_id, salt, password_hash, token_hash, token_expires_at_ms, last_login_ms FROM accounts WHERE player_id = ?",
         [sqlText(pid)]
     ))?;
@@ -764,66 +583,50 @@ def loadAccountAuthFromDbOnly(db: Db, pid: String): Result (Option AccountAuth) 
         let tv: SqlVal = sqlStrErr(rowGetVal(row, "token_hash"))?;
         let ex: Int64 = sqlStrErr(rowGet(row, "token_expires_at_ms"))?;
         let la: Int64 = sqlStrErr(rowGet(row, "last_login_ms"))?;
-        let tokOpt = match tv {
-            SqlText(ts) if (strLen(ts) > 0) -> Some(ts),
-            _ -> None,
-        };
-        Ok(Some(MkAccountAuth {
-            authPlayerId: p,
-            authSalt: sa,
-            authPasswordHash: pw,
-            authTokenHash: tokOpt,
-            authTokenExpiresAtMs: ex,
-            authLastLoginMs: la,
-        }))
+        let tokOpt = match tv { SqlText(ts) if (strLen(ts) > 0) -> Some(ts), _ -> None };
+        Ok(Some(AccountAuth { authPlayerId: p, authSalt: sa, authPasswordHash: pw, authTokenHash: tokOpt, authTokenExpiresAtMs: ex, authLastLoginMs: la }))
     }
 }
 
-def loadPlayerSaveWithLegacyDb(db: Db, saveDir: String, pid: String): Result (Option PlayerSave) String =
-    match loadPlayerSaveFromDbOnly(db, pid) {
-        Err(e) -> Err(e),
-        Ok(Some(s)) -> Ok(Some(s)),
-        Ok(None) -> {
+def loadPlayerSaveJsonWithLegacyDb(db: Db, saveDir: String, pid: String): Result (Option String) String =
+    match loadPlayerSaveJsonFromDbOnly(db, pid)? {
+        Some(raw) -> Ok(Some(raw)),
+        None -> {
             let legacyPath = playerSavePath(saveDir, pid);
             if (!fileExists(legacyPath)) Ok(None)
             else {
-                let content = readFile(legacyPath)?;
-                let save = decodePlayerSaveJson(content)?;
+                let raw = readFile(legacyPath)?;
+                let save = decodePlayerSaveJson(raw)?;
                 let _ = savePlayerBatchDb(db, [save]);
-                Ok(Some(save))
+                Ok(Some(toJson(save)))
             }
         },
+    }
+
+def loadPlayerSaveWithLegacyDb(db: Db, saveDir: String, pid: String): Result (Option PlayerSave) String =
+    match loadPlayerSaveJsonWithLegacyDb(db, saveDir, pid)? {
+        None -> Ok(None),
+        Some(raw) -> Ok(Some(decodePlayerSaveJson(raw)?)),
     }
 
 def loadAccountAuthWithLegacyDb(db: Db, saveDir: String, pid: String): Result (Option AccountAuth) String =
-    match loadAccountAuthFromDbOnly(db, pid) {
-        Err(e) -> Err(e),
-        Ok(Some(a)) -> Ok(Some(a)),
-        Ok(None) -> {
+    match loadAccountAuthFromDbOnly(db, pid)? {
+        Some(a) -> Ok(Some(a)),
+        None -> {
             let legacyPath = accountAuthPath(saveDir, pid);
             if (!fileExists(legacyPath)) Ok(None)
-            else {
-                let content = readFile(legacyPath)?;
-                match decodeString(decodeAccountAuth(), content) {
-                    Ok(a) -> {
-                        let _ = saveAccountAuthDb(db, a);
-                        Ok(Some(a))
-                    },
-                    Err(e) -> Err(formatErr(e)),
-                }
+            else match decodeString(decodeAccountAuth(), readFile(legacyPath)?) {
+                Ok(a) -> { let _ = saveAccountAuthDb(db, a); Ok(Some(a)) },
+                Err(e) -> Err(formatErr(e)),
             }
         },
     }
 
-def removeIfExists(path: String): Void =
-    if (fileExists(path)) {
-        let _ = removeFile(path);
-        ()
-    } else ()
-
 def cleanupLegacyFiles(saveDir: String, pid: String): Void = {
-    removeIfExists(playerSavePath(saveDir, pid));
-    removeIfExists(accountAuthPath(saveDir, pid))
+    let p1 = playerSavePath(saveDir, pid);
+    if (fileExists(p1)) { let _ = removeFile(p1); () };
+    let p2 = accountAuthPath(saveDir, pid);
+    if (fileExists(p2)) { let _ = removeFile(p2); () }
 }
 
 def deletePlayerDataDb(db: Db, saveDir: String, pid: String): Result Void String = {
@@ -841,42 +644,30 @@ def deletePlayerDataDb(db: Db, saveDir: String, pid: String): Result Void String
 // ============================================================================
 
 pub data PersistState {
-    MkPersistState {
-        psSaveDir: String,
-        psDb: Cell (Option Db),
-        psInitErr: Cell (Option String),
-        psPendingSaves: Cell (OrdMap String PlayerSave),
-        psFlushedTxCount: Cell Int,
-        psTotalSavedRows: Cell Int,
-    },
+    psSaveDir: String,
+    psDb: Cell (Option Db),
+    psInitErr: Cell (Option String),
+    psPendingSaves: Map String SerializedPlayerSave,
+    psFlushedTxCount: Cell Int,
+    psTotalSavedRows: Cell Int,
 }
-
-def collectPendingSaves(pending: Cell (OrdMap String PlayerSave)): List PlayerSave = {
-    let snap = cellGet(pending);
-    cellSet(pending, mapEmpty());
-    mapElems(snap)
-}
-
-def restoreFailedBatch(pending: Cell (OrdMap String PlayerSave), batch: List PlayerSave): Void =
-    cellSet(pending, std.list.listFold(batch, cellGet(pending), (m, sv) ->
-        if (mapMember(m, sv.savePlayerId)) m else mapInsert(m, sv.savePlayerId, sv)
-    ))
 
 def flushPendingInActor(ps: PersistState): Result Int String =
     match cellGet(ps.psDb) {
         None -> Err("PersistActor DB is not open"),
         Some(db) -> {
-            let batch = collectPendingSaves(ps.psPendingSaves);
+            let batch = mapValuesList(ps.psPendingSaves);
+            mapClear(ps.psPendingSaves);
             match batch {
                 Nil -> Ok(0),
-                _ -> match savePlayerBatchDb(db, batch) {
+                _ -> match saveSerializedBatchDb(db, batch) {
                     Ok(n) -> {
                         cellSet(ps.psFlushedTxCount, cellGet(ps.psFlushedTxCount) + 1);
                         cellSet(ps.psTotalSavedRows, cellGet(ps.psTotalSavedRows) + n);
                         Ok(n)
                     },
                     Err(e) -> {
-                        restoreFailedBatch(ps.psPendingSaves, batch);
+                        listForEach(batch, (sv) -> if (!mapContains(ps.psPendingSaves, sv.spsPlayerId)) mapInsert(ps.psPendingSaves, sv.spsPlayerId, sv));
                         Err(e)
                     },
                 },
@@ -890,141 +681,108 @@ pub def spawnPersistActor(saveDir: String): Result (Actor PersistState) String =
             Ok(db) -> (Some(db), None),
             Err(e) -> (None, Some(e)),
         };
-        MkPersistState {
-            psSaveDir: saveDir,
-            psDb: cellNew(dbOpt),
-            psInitErr: cellNew(errOpt),
-            psPendingSaves: cellNew(mapEmpty()),
-            psFlushedTxCount: cellNew(0),
-            psTotalSavedRows: cellNew(0),
+        PersistState {
+            psSaveDir: saveDir, psDb: cellNew(dbOpt), psInitErr: cellNew(errOpt),
+            psPendingSaves: mapNew(), psFlushedTxCount: cellNew(0), psTotalSavedRows: cellNew(0),
         }
     });
     match actorAsk(actor, (ps) -> cellGet(ps.psInitErr)) {
-        Some(err) -> {
-            actorStop(actor);
-            Err(err)
-        },
+        Some(err) -> { actorStop(actor); Err(err) },
         None -> Ok(actor),
     }
 }
 
-/// Non-blocking enqueue from `HubState`: coalesces dirty player snapshots in memory (O(log n) per player).
-pub def persistEnqueueSaves(persist: Actor PersistState, saves: List PlayerSave): Void =
+pub def persistEnqueueSerialized(persist: Actor PersistState, saves: List SerializedPlayerSave): Void =
     match saves {
         Nil -> (),
-        _ -> actorSend(persist, (ps) ->
-            cellSet(ps.psPendingSaves, std.list.listFold(saves, cellGet(ps.psPendingSaves), (m, s) ->
-                mapInsert(m, s.savePlayerId, s)
-            ))
-        ),
+        _ -> actorSend(persist, (ps) -> listForEach(saves, (s) -> mapInsert(ps.psPendingSaves, s.spsPlayerId, s))),
     }
 
-/// Non-blocking periodic batch flush triggered by the server ticker.
+pub def persistEnqueueSaves(persist: Actor PersistState, saves: List PlayerSave): Void =
+    persistEnqueueSerialized(persist, std.list.listMap(saves, serializePlayerSave))
+
 pub def persistFlushPendingAsync(persist: Actor PersistState): Void =
-    actorSend(persist, (ps) -> {
-        let _ = flushPendingInActor(ps);
-        ()
-    })
+    actorSend(persist, (ps) -> { let _ = flushPendingInActor(ps); () })
 
-/// Synchronous flush barrier returning the number of rows committed in one WAL transaction.
 pub def persistFlushPendingSync(persist: Actor PersistState): Result Int String =
-    actorAsk(persist, (ps) -> flushPendingInActor(ps))
+    actorAsk(persist, flushPendingInActor)
 
-/// Coalesces `save` and immediately commits all pending dirty snapshots before returning.
-pub def persistFlushSaveOneSync(persist: Actor PersistState, save: PlayerSave): Result Int64 String =
+pub def persistFlushSerializedOneSync(persist: Actor PersistState, save: SerializedPlayerSave): Result Int64 String =
     actorAsk(persist, (ps) -> {
-        cellSet(ps.psPendingSaves, mapInsert(cellGet(ps.psPendingSaves), save.savePlayerId, save));
+        mapInsert(ps.psPendingSaves, save.spsPlayerId, save);
         let _ = flushPendingInActor(ps)?;
         Ok(nowMs())
     })
 
-/// Flushes pending writes first so reconnect/login never observes stale disk state, then loads save + auth.
-pub def persistLoadLoginBundle(
-    persist: Actor PersistState,
-    pid: String
-): (Result (Option PlayerSave) String, Result (Option AccountAuth) String) =
+pub def persistFlushSaveOneSync(persist: Actor PersistState, save: PlayerSave): Result Int64 String =
+    persistFlushSerializedOneSync(persist, serializePlayerSave(save))
+
+pub def persistLoadLoginBundleRaw(
+    persist: Actor PersistState, pid: String
+): (Result (Option String) String, Result (Option AccountAuth) String) =
     actorAsk(persist, (ps) -> {
         let _ = flushPendingInActor(ps);
         match cellGet(ps.psDb) {
             None -> (Err("PersistActor DB is not open"), Err("PersistActor DB is not open")),
-            Some(db) -> (
-                loadPlayerSaveWithLegacyDb(db, ps.psSaveDir, pid),
-                loadAccountAuthWithLegacyDb(db, ps.psSaveDir, pid)
-            ),
+            Some(db) -> (loadPlayerSaveJsonWithLegacyDb(db, ps.psSaveDir, pid), loadAccountAuthWithLegacyDb(db, ps.psSaveDir, pid)),
         }
     })
 
+pub def persistLoadLoginBundle(
+    persist: Actor PersistState, pid: String
+): (Result (Option PlayerSave) String, Result (Option AccountAuth) String) = {
+    let (rawRes, authRes) = persistLoadLoginBundleRaw(persist, pid);
+    let saveRes = match rawRes {
+        Err(e) -> Err(e),
+        Ok(None) -> Ok(None),
+        Ok(Some(raw)) -> match decodePlayerSaveJson(raw) {
+            Ok(sv) -> Ok(Some(sv)),
+            Err(e) -> Err(e),
+        },
+    };
+    (saveRes, authRes)
+}
+
 pub def persistSaveAccountAuthSync(persist: Actor PersistState, auth: AccountAuth): Result Void String =
-    actorAsk(persist, (ps) -> match cellGet(ps.psDb) {
-        None -> Err("PersistActor DB is not open"),
-        Some(db) -> saveAccountAuthDb(db, auth),
-    })
+    actorAsk(persist, (ps) -> match cellGet(ps.psDb) { None -> Err("PersistActor DB is not open"), Some(db) -> saveAccountAuthDb(db, auth) })
 
 pub def persistClearAccountTokenSync(persist: Actor PersistState, pid: String): Void =
-    actorAsk(persist, (ps) -> match cellGet(ps.psDb) {
-        None -> (),
-        Some(db) -> {
-            let _ = clearAccountTokenDb(db, pid);
-            ()
-        },
-    })
+    actorAsk(persist, (ps) -> match cellGet(ps.psDb) { None -> (), Some(db) -> { let _ = clearAccountTokenDb(db, pid); () } })
 
 pub def persistDeletePlayerSync(persist: Actor PersistState, pid: String): Void =
     actorAsk(persist, (ps) -> {
-        cellSet(ps.psPendingSaves, mapDelete(cellGet(ps.psPendingSaves), pid));
+        let _ = mapRemove(ps.psPendingSaves, pid);
         match cellGet(ps.psDb) {
             None -> cleanupLegacyFiles(ps.psSaveDir, pid),
-            Some(db) -> {
-                let _ = deletePlayerDataDb(db, ps.psSaveDir, pid);
-                ()
-            },
+            Some(db) -> { let _ = deletePlayerDataDb(db, ps.psSaveDir, pid); () },
         }
     })
 
-/// Observable metrics `(pendingCount, flushedTxCount, totalSavedRows)` for tests & diagnostics.
 pub def persistMetrics(persist: Actor PersistState): (Int, Int, Int) =
-    actorAsk(persist, (ps) -> (
-        mapSize(cellGet(ps.psPendingSaves)),
-        cellGet(ps.psFlushedTxCount),
-        cellGet(ps.psTotalSavedRows)
-    ))
+    actorAsk(persist, (ps) -> (mapLen(ps.psPendingSaves), cellGet(ps.psFlushedTxCount), cellGet(ps.psTotalSavedRows)))
 
-/// Flushes any remaining dirty snapshots, runs `WAL` checkpoint(TRUNCATE), closes SQLite DB, and stops actor.
 pub def persistCheckpointAndClose(persist: Actor PersistState): Void = {
     let _ = actorAsk(persist, (ps) -> {
         let _ = flushPendingInActor(ps);
         match cellGet(ps.psDb) {
             None -> (),
-            Some(db) -> {
-                let _ = walCheckpoint(db);
-                closeDb(db);
-                cellSet(ps.psDb, None)
-            },
+            Some(db) -> { let _ = walCheckpoint(db); closeDb(db); cellSet(ps.psDb, None) },
         }
     });
     actorStop(persist)
 }
 
 // ============================================================================
-// Standalone Convenience Wrappers (Backed by `tingfeng.sqlite` WAL)
+// Standalone Convenience Wrappers (Used by `spec.gsa`)
 // ============================================================================
 
 pub def loadPlayerSave(saveDir: String, pid: String): Result (Option PlayerSave) String =
     withServerDb(saveDir, (db) -> loadPlayerSaveWithLegacyDb(db, saveDir, pid))
 
-pub def savePlayerSave(saveDir: String, save: PlayerSave): Result Void String =
-    withServerDb(saveDir, (db) -> {
-        let _ = savePlayerBatchDb(db, [save])?;
-        Ok(())
-    })
-
 pub def savePlayerState(saveDir: String, pid: String, gs: GameState): Void =
     match playerSaveFromGameState(pid, gs) {
         None -> (),
-        Some(save) -> {
-            let _ = savePlayerSave(saveDir, save);
-            ()
-        },
+        Some(save) -> { let _ = withServerDb(saveDir, (db) -> { let _ = savePlayerBatchDb(db, [save])?; Ok(()) }); () },
     }
 
 pub def deletePlayerSave(saveDir: String, pid: String): Void = {
@@ -1034,6 +792,3 @@ pub def deletePlayerSave(saveDir: String, pid: String): Void = {
 
 pub def loadAccountAuth(saveDir: String, pid: String): Result (Option AccountAuth) String =
     withServerDb(saveDir, (db) -> loadAccountAuthWithLegacyDb(db, saveDir, pid))
-
-pub def saveAccountAuth(saveDir: String, auth: AccountAuth): Result Void String =
-    withServerDb(saveDir, (db) -> saveAccountAuthDb(db, auth))

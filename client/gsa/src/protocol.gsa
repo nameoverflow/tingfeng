@@ -2,13 +2,11 @@
 
 use std.option.{Option, Some, None, unwrapOr, andThenOption}
 use std.result.{Result, Ok, Err}
+use std.list.listFold
+use std.map.{Map, mapNew, mapInsert}
 use std.codec.{Value, VNull, VBool, VInt, VFloat, VStr, VArr, VObj, object, (:=)}
 use json.{parse, stringify}
-use prelude.{
-    Ord, compare, Semigroup, (<+>), Monoid, empty,
-    maxInt, maxFloat, roundInt, listFilterMap
-}
-use ordmap.{OrdMap, mapEmpty, mapFromList}
+use prelude.{maxInt, maxFloat, roundInt, listFilterMap}
 use i18n.{Locale, Zh, En}
 
 // ============================================================================
@@ -19,13 +17,7 @@ pub data Direction : Eq {
     North, South, East, West, NorthEast, NorthWest, SouthEast, SouthWest,
 }
 
-def dirRank(d: Direction): Int = match d {
-    North -> 0, South -> 1, East -> 2, West -> 3,
-    NorthEast -> 4, NorthWest -> 5, SouthEast -> 6, SouthWest -> 7,
-}
-
 pub def dirEq(a: Direction, b: Direction): Bool = a == b
-instance Ord Direction { def compare(a, b) = compare(dirRank(a), dirRank(b)) }
 
 pub def directionText(d: Direction): String = match d {
     North -> "North", South -> "South", East -> "East", West -> "West",
@@ -104,14 +96,6 @@ pub def addBonus(a: CreationBonus, b: CreationBonus): CreationBonus = MkCreation
     cbVitality: a.cbVitality + b.cbVitality,
     cbMaxQiBonus: a.cbMaxQiBonus + b.cbMaxQiBonus,
     cbAppearance: a.cbAppearance + b.cbAppearance,
-}
-
-instance Semigroup CreationBonus {
-    def (<+>)(a, b) = addBonus(a, b)
-}
-
-instance Monoid CreationBonus {
-    def empty() = emptyBonus()
 }
 
 pub data CreationOption {
@@ -322,7 +306,7 @@ pub data BattleSnap {
     MkBattleSnap {
         bsPlayer: CombatantInfo,
         bsEnemy: CombatantInfo,
-        bsCooldowns: OrdMap String Float,
+        bsCooldowns: Map String Float,
         bsActiveSkills: List ActiveSkillInfo,
         bsActionLock: Float,
         bsPendingSkillId: Option String,
@@ -331,12 +315,7 @@ pub data BattleSnap {
 
 pub data CombatResult : Eq { ResHit, ResDodge, ResParry, ResEffect }
 
-def resRank(r: CombatResult): Int = match r {
-    ResHit -> 0, ResDodge -> 1, ResParry -> 2, ResEffect -> 3,
-}
-
 pub def combatResEq(a: CombatResult, b: CombatResult): Bool = a == b
-instance Ord CombatResult { def compare(a, b) = compare(resRank(a), resRank(b)) }
 
 pub def parseCombatResult(raw: String): CombatResult = match raw {
     "dodge" -> ResDodge, "parry" -> ResParry, "effect" -> ResEffect, _ -> ResHit,
@@ -488,8 +467,8 @@ pub data ServerMsg {
     SmAuthSession(String, String, Float),
     SmSaveSync(Float, Option String),
     SmSessionReplaced,
-    SmSystem(String, OrdMap String String),
-    SmError(String, OrdMap String String),
+    SmSystem(String, List (String, String)),
+    SmError(String, List (String, String)),
     SmIgnored(String),
 }
 
@@ -533,11 +512,11 @@ def decodePos(v: Value): Option (Int, Int) = match v {
     _ -> None,
 }
 
-def decStrMap(v: Value): OrdMap String String = match v {
-    VObj(fs) -> mapFromList(listFilterMap(fs, (p) -> match p {
+def decStrMap(v: Value): List (String, String) = match v {
+    VObj(fs) -> listFilterMap(fs, (p) -> match p {
         (k, val) -> match vStr(val) { Some(s) -> Some((k, s)), None -> None },
-    })),
-    _ -> mapEmpty(),
+    }),
+    _ -> Nil,
 }
 
 def decTeach(v: Value): Option TeachableArt = match v {
@@ -649,12 +628,13 @@ def decCombatant(v: Value): Option CombatantInfo = match v {
 def decBattleSnap(fs: List (String, Value)): Option BattleSnap =
     match (andThenOption(vLookup(fs, "battleSnapshotPlayer"), decCombatant), andThenOption(vLookup(fs, "battleSnapshotEnemy"), decCombatant)) {
         (Some(pl), Some(en)) -> {
-            let cdPairs = listFilterMap(fArr(fs, "battleSnapshotActiveSkillCooldowns"), (cv) -> match cv {
-                VObj(cfs) -> Some((fStrOr(cfs, "activeSkillCooldownSummaryActiveSkillId", ""), fFloatOr(cfs, "activeSkillCooldownSummaryRemaining", 0.0))),
-                _ -> None,
+            let cds: Map String Float = mapNew();
+            let _ = listFold(fArr(fs, "battleSnapshotActiveSkillCooldowns"), (), (_, cv) -> match cv {
+                VObj(cfs) -> mapInsert(cds, fStrOr(cfs, "activeSkillCooldownSummaryActiveSkillId", ""), fFloatOr(cfs, "activeSkillCooldownSummaryRemaining", 0.0)),
+                _ -> (),
             });
             Some(MkBattleSnap {
-                bsPlayer: pl, bsEnemy: en, bsCooldowns: mapFromList(cdPairs),
+                bsPlayer: pl, bsEnemy: en, bsCooldowns: cds,
                 bsActiveSkills: listFilterMap(fArr(fs, "battleSnapshotActiveSkills"), decSkill),
                 bsActionLock: fFloatOr(fs, "battleSnapshotActionLockRemaining", 0.0),
                 bsPendingSkillId: fStr(fs, "battleSnapshotPendingActiveSkillId"),
@@ -837,8 +817,8 @@ def decodeByTag(tag: String, c: Value): ServerMsg = match (tag, c) {
     ("AuthSessionMsg", VObj(fs)) -> SmAuthSession(fStrOr(fs, "username", ""), fStrOr(fs, "token", ""), fFloatOr(fs, "expiresAtMs", 0.0)),
     ("SaveSyncMsg", VObj(fs)) -> SmSaveSync(fFloatOr(fs, "lastSavedAtMs", 0.0), fStr(fs, "messageKey")),
     ("SessionReplacedMsg", _) -> SmSessionReplaced,
-    ("SystemMsg", VObj(fs)) -> SmSystem(fStrOr(fs, "systemMessageKey", ""), match vLookup(fs, "systemMessageParams") { Some(pv) -> decStrMap(pv), None -> mapEmpty() }),
-    ("ErrorMsg", VObj(fs)) -> SmError(fStrOr(fs, "errorSummaryCode", "other"), match vLookup(fs, "errorSummaryParams") { Some(pv) -> decStrMap(pv), None -> mapEmpty() }),
+    ("SystemMsg", VObj(fs)) -> SmSystem(fStrOr(fs, "systemMessageKey", ""), match vLookup(fs, "systemMessageParams") { Some(pv) -> decStrMap(pv), None -> Nil }),
+    ("ErrorMsg", VObj(fs)) -> SmError(fStrOr(fs, "errorSummaryCode", "other"), match vLookup(fs, "errorSummaryParams") { Some(pv) -> decStrMap(pv), None -> Nil }),
     _ -> SmIgnored(tag),
 }
 
