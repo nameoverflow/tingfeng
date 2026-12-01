@@ -299,6 +299,9 @@ pub data UiChrome {
         uiFocusedInput: Option String,
         uiSayDraft: String,
         uiDirty: Bool,
+        uiLogChannel: String,
+        uiLogExpanded: Bool,
+        uiUnreadChat: Bool,
     },
 }
 
@@ -406,6 +409,7 @@ pub def markDirty(m: ClientModel): ClientModel = {
         uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
         uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
         uiDirty: true,
+    uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
     })
 }
 
@@ -417,6 +421,7 @@ pub def clearDirty(m: ClientModel): ClientModel = {
         uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
         uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
         uiDirty: false,
+    uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
     })
 }
 
@@ -633,6 +638,9 @@ pub def initClientModel(
         uiFocusedInput: None,
         uiSayDraft: "",
         uiDirty: true,
+        uiLogChannel: "all",
+        uiLogExpanded: false,
+        uiUnreadChat: false,
     },
     cmScroll: MkScrollHitState {
         shLogScroll: 0.0,
@@ -668,6 +676,7 @@ pub def pushLog(kind: String, txt: String, m: ClientModel): ClientModel =
         let unread =
             if (u.uiMobileTab == "world" || u.uiMobileTab == "log" || !m.cmAuth.auConnected) 0
             else minInt(99, u.uiUnreadLogs + 1);
+        let unreadChat = if (kind == "say" && u.uiLogChannel == "story") true else u.uiUnreadChat;
         withUi(m, MkUiChrome {
             uiLogs: nextLogs,
             uiNextLogId: lid + 1,
@@ -679,6 +688,9 @@ pub def pushLog(kind: String, txt: String, m: ClientModel): ClientModel =
             uiFocusedInput: u.uiFocusedInput,
             uiSayDraft: u.uiSayDraft,
             uiDirty: true,
+            uiLogChannel: u.uiLogChannel,
+            uiLogExpanded: u.uiLogExpanded,
+            uiUnreadChat: unreadChat,
         })
     }
 
@@ -1206,6 +1218,7 @@ def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
                     uiDesktopDrawer: ui0.uiDesktopDrawer, uiCharSubTab: ui0.uiCharSubTab, uiMobileTab: ui0.uiMobileTab,
                     uiSelectedNpc: None, uiFocusedInput: ui0.uiFocusedInput, uiSayDraft: ui0.uiSayDraft,
                     uiDirty: true,
+                uiLogChannel: ui0.uiLogChannel, uiLogExpanded: ui0.uiLogExpanded, uiUnreadChat: ui0.uiUnreadChat,
                 }
             ));
             let m1 = updateCameraTarget(mBase);
@@ -1275,6 +1288,7 @@ def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
                     uiDesktopDrawer: "", uiCharSubTab: ui0.uiCharSubTab, uiMobileTab: "world",
                     uiSelectedNpc: None, uiFocusedInput: ui0.uiFocusedInput, uiSayDraft: ui0.uiSayDraft,
                     uiDirty: true,
+                uiLogChannel: ui0.uiLogChannel, uiLogExpanded: ui0.uiLogExpanded, uiUnreadChat: ui0.uiUnreadChat,
                 }
             ));
             put(m1)
@@ -2033,6 +2047,7 @@ def setFocusedInput(m: ClientModel, fOpt: Option String): ClientModel = {
         uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
         uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: fOpt, uiSayDraft: u.uiSayDraft,
         uiDirty: u.uiDirty,
+    uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
     })
 }
 
@@ -2078,6 +2093,7 @@ pub def handlePointerClick(x: Float, y: Float, m0: ClientModel): (ClientModel, L
                         uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
                         uiSelectedNpc: nextSel, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
                         uiDirty: true,
+                    uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
                     }),
                     MkScrollHitState {
                         shLogScroll: sh.shLogScroll, shLogMaxScroll: sh.shLogMaxScroll, shLogStickBottom: sh.shLogStickBottom,
@@ -2222,6 +2238,7 @@ pub def handleTextInput(inpId: String, val: String, m: ClientModel): ClientModel
             uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
             uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: u.uiFocusedInput, uiSayDraft: val,
             uiDirty: u.uiDirty,
+        uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
         })
     } else m
 
@@ -2246,6 +2263,7 @@ pub def handleTextSubmit(inpId: String, m0: ClientModel): (ClientModel, List Cli
                 uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
                 uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: None, uiSayDraft: "",
                 uiDirty: u.uiDirty,
+            uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
             }),
             MkScrollHitState {
                 shLogScroll: sh.shLogScroll, shLogMaxScroll: sh.shLogMaxScroll, shLogStickBottom: true,
@@ -2276,6 +2294,7 @@ pub def handleKeyDown(key: String, m0: ClientModel): (ClientModel, List ClientCm
             uiDesktopDrawer: "", uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
             uiSelectedNpc: None, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
             uiDirty: true,
+        uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
         }), Nil)
     } else if (m0.cmBattle.btInBattle) {
         match key {
@@ -2342,6 +2361,7 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                 uiDesktopDrawer: "", uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
                 uiSelectedNpc: None, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
                 uiDirty: true,
+            uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
             }), Nil)
         },
         "toggle_dev_reset" -> {
@@ -2412,6 +2432,7 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                     uiDesktopDrawer: "", uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
                     uiSelectedNpc: None, uiFocusedInput: None, uiSayDraft: "",
                     uiDirty: true,
+                uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
                 }
             ));
             (m1, [CmdSendWs(encodeLogout()), CmdSaveLocal("tingfeng.sessionToken", ""), CmdCloseWs])
@@ -2754,6 +2775,7 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                     uiDesktopDrawer: next, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
                     uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
                     uiDirty: true,
+                uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
                 }),
                 MkScrollHitState {
                     shLogScroll: sh.shLogScroll, shLogMaxScroll: sh.shLogMaxScroll, shLogStickBottom: sh.shLogStickBottom,
@@ -2773,6 +2795,7 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                     uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: a1, uiMobileTab: u.uiMobileTab,
                     uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
                     uiDirty: true,
+                uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
                 }),
                 MkScrollHitState {
                     shLogScroll: sh.shLogScroll, shLogMaxScroll: sh.shLogMaxScroll, shLogStickBottom: sh.shLogStickBottom,
@@ -2793,6 +2816,7 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                     uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: a1,
                     uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
                     uiDirty: true,
+                uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
                 }),
                 MkScrollHitState {
                     shLogScroll: sh.shLogScroll, shLogMaxScroll: sh.shLogMaxScroll, shLogStickBottom: sh.shLogStickBottom,
@@ -2802,6 +2826,37 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                     shHovered: sh.shHovered, shHitboxes: sh.shHitboxes, shScrollZones: sh.shScrollZones,
                 }
             ), Nil)
+        },
+        "log_channel" -> {
+            let u = m0.cmUi;
+            let sh = m0.cmScroll;
+            let nextUnreadChat = if (a1 == "chat" || a1 == "all") false else u.uiUnreadChat;
+            (withScroll(
+                withUi(m0, MkUiChrome {
+                    uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
+                    uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
+                    uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
+                    uiDirty: true,
+                    uiLogChannel: a1, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: nextUnreadChat,
+                }),
+                MkScrollHitState {
+                    shLogScroll: sh.shLogScroll, shLogMaxScroll: sh.shLogMaxScroll, shLogStickBottom: true,
+                    shDrawerScroll: sh.shDrawerScroll, shDrawerMaxScroll: sh.shDrawerMaxScroll,
+                    shOnboardScroll: sh.shOnboardScroll, shOnboardMaxScroll: sh.shOnboardMaxScroll,
+                    shNpcScroll: sh.shNpcScroll, shNpcMaxScroll: sh.shNpcMaxScroll,
+                    shHovered: sh.shHovered, shHitboxes: sh.shHitboxes, shScrollZones: sh.shScrollZones,
+                }
+            ), Nil)
+        },
+        "toggle_log_expand" -> {
+            let u = m0.cmUi;
+            (withUi(m0, MkUiChrome {
+                uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
+                uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
+                uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
+                uiDirty: true,
+                uiLogChannel: u.uiLogChannel, uiLogExpanded: !u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
+            }), Nil)
         },
         "select_npc" -> {
             let u = m0.cmUi;
@@ -2813,6 +2868,7 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                     uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
                     uiSelectedNpc: next, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
                     uiDirty: true,
+                uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
                 }),
                 MkScrollHitState {
                     shLogScroll: sh.shLogScroll, shLogMaxScroll: sh.shLogMaxScroll, shLogStickBottom: sh.shLogStickBottom,
@@ -2834,6 +2890,7 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                 uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
                 uiSelectedNpc: None, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
                 uiDirty: true,
+            uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
             });
             (m1, [CmdSendWs(encodePlayerAction(ActTalk(a1)))])
         },
@@ -2844,6 +2901,7 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                 uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
                 uiSelectedNpc: None, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
                 uiDirty: true,
+            uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
             });
             (m1, [CmdSendWs(encodePlayerAction(ActAttack(a1)))])
         },
@@ -2900,6 +2958,7 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                 uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
                 uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
                 uiDirty: true,
+                uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: false,
             }), Nil)
         },
         "set_reduced_motion" -> {
@@ -3036,6 +3095,7 @@ pub def handleLabCommand(
                 uiDesktopDrawer: ui.uiDesktopDrawer, uiCharSubTab: ui.uiCharSubTab, uiMobileTab: ui.uiMobileTab,
                 uiSelectedNpc: ui.uiSelectedNpc, uiFocusedInput: ui.uiFocusedInput, uiSayDraft: ui.uiSayDraft,
                 uiDirty: true,
+                uiLogChannel: ui.uiLogChannel, uiLogExpanded: ui.uiLogExpanded, uiUnreadChat: ui.uiUnreadChat,
             }
         );
         applyServerMessage(SmBattleState(snap), mReset)

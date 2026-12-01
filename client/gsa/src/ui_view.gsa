@@ -953,10 +953,18 @@ def viewMessageDock(
     logPinnedBottom: Bool
 ): Element ClientMsg = {
     let zh = isZh(m.cmVp.vpLocale);
-    let shownLogs = m.cmUi.uiLogs;
+    let ch = m.cmUi.uiLogChannel;
+    let chMatch = (k: String) ->
+        if (compact || ch == "all") true
+        else if (ch == "story") (k == "story" || k == "dialogue" || k == "reward" || k == "move" || k == "combat")
+        else (k == "say" || k == "system" || k == "error");
+    let shownLogs = listFilter(m.cmUi.uiLogs, (l) -> chMatch(l.llKind));
     let logItems =
         if (listIsEmpty(shownLogs))
-            [label(fontSerif(12.5, 400), hexColor("#8b7f6e"), if (zh) "风声渐起……" else "Listening to the wind...")]
+            [label(fontSerif(12.5, 400), hexColor("#8b7f6e"),
+                if (ch == "chat") (if (zh) "暂无传音……" else "No chat yet...")
+                else (if (zh) "风声渐起……" else "Listening to the wind...")
+            )]
         else
             listMap(shownLogs, (l) -> {
                 let isNarrative = l.llKind == "story" || l.llKind == "dialogue";
@@ -982,10 +990,37 @@ def viewMessageDock(
             ])
         } else logScroll;
 
+    let chTab = (cid: String, lbl: String, hasDot: Bool) -> {
+        let act = ch == cid;
+        interactive(
+            "log-ch:" + cid,
+            [padXY(4.0, 2.0)],
+            [],
+            Some(MsgUi("log_channel", cid, "")),
+            col([gap(2.0), alignX(AlignMid)], [
+                row([gap(4.0), alignY(AlignMid)], [
+                    label(fontSerif(12.0, if (act) 700 else 400), if (act) hexColor("#1a1713") else hexColor("#7a6e5d"), lbl),
+                    if (hasDot) box([fixedSize(5.0, 5.0), bg(hexColor("#9b2921")), rounded(2.5)], emptyEl()) else emptyEl()
+                ]),
+                box([wFixed(22.0), hFixed(1.5), bg(if (act) hexColor("#9b2921") else 0)], emptyEl())
+            ])
+        )
+    };
+
     let channelBar =
         if (compact) emptyEl()
         else row([wGrow(1.0), gap(12.0), alignY(AlignMid)], [
+            chTab("all", if (zh) "全部" else "All", false),
+            chTab("story", if (zh) "话本" else "Story", false),
+            chTab("chat", if (zh) "传音" else "Chat", m.cmUi.uiUnreadChat),
             growSpacer(),
+            if (!isMob)
+                woodBtn(
+                    "btn-log-expand", [wFixed(46.0)], 22.0, 10.5, ToneGhost, false,
+                    if (m.cmUi.uiLogExpanded) (if (zh) "收起" else "Fold") else (if (zh) "展卷" else "More"),
+                    MsgUi("toggle_log_expand", "", "")
+                )
+            else emptyEl(),
             woodBtn("btn-say-clear", [wFixed(42.0)], 22.0, 10.5, ToneGhost, false, if (zh) "清屏" else "Clear", MsgUi("clear_logs", "", ""))
         ]);
 
@@ -1545,7 +1580,7 @@ def viewMainGame(th: Theme, vp: Rect, logPinnedBottom: Bool, m: ClientModel): El
                         ])
                     ])
                 } else {
-                    let deskDockH = 220.0;
+                    let deskDockH = if (m.cmUi.uiLogExpanded) minFloat(460.0, maxFloat(260.0, vp.rh * 0.52)) else 220.0;
                     zstack([fillSpace()], [
                         mapInteractiveEl(false),
                         if (strLen(drw) > 0)
