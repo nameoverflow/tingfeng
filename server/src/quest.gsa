@@ -75,30 +75,26 @@ pub def decodeQuestReward(): Decoder QuestReward =
 // Story Triggers, Conditions & Actions (`tagged` Combinators)
 // ============================================================================
 
-pub data StoryTrigger {
+def tag1(tag: String, field: String, dec: Decoder a, ctor: a -> r): (String, Decoder r) =
+    (tag, at(field, dec) |> mapD(ctor))
+
+def tag2(tag: String, f1: String, d1: Decoder a, f2: String, d2: Decoder b, ctor: (a, b) -> r): (String, Decoder r) =
+    (tag, succeed((x) -> (y) -> ctor(x, y)) |> req(f1, d1) |> req(f2, d2))
+
+def tag2Def(tag: String, f1: String, d1: Decoder a, f2: String, d2: Decoder b, def2: b, ctor: (a, b) -> r): (String, Decoder r) =
+    (tag, succeed((x) -> (y) -> ctor(x, y)) |> req(f1, d1) |> withDefault(f2, d2, def2))
+
+pub data StoryTrigger : Eq {
     TriggerTalk(String),
     TriggerEnterRoom(String, (Int, Int)),
     TriggerKill(String),
 }
 
-pub def storyTriggerEq(a: StoryTrigger, b: StoryTrigger): Bool = match (a, b) {
-    (TriggerTalk(x), TriggerTalk(y)) -> x == y,
-    (TriggerKill(x), TriggerKill(y)) -> x == y,
-    (TriggerEnterRoom(m1, (x1, y1)), TriggerEnterRoom(m2, (x2, y2))) ->
-        m1 == m2 && x1 == x2 && y1 == y2,
-    _ -> false,
-}
-
 pub def decodeStoryTrigger(): Decoder StoryTrigger =
     tagged("type", [
-        ("talk", at("npc", str) |> mapD((n) -> TriggerTalk(n))),
-        (
-            "enter_room",
-            succeed((m) -> (p) -> TriggerEnterRoom(m, p))
-                |> req("map", str)
-                |> req("position", decodePos())
-        ),
-        ("kill", at("npc", str) |> mapD((n) -> TriggerKill(n))),
+        tag1("talk", "npc", str, (n) -> TriggerTalk(n)),
+        tag2("enter_room", "map", str, "position", decodePos(), (m, p) -> TriggerEnterRoom(m, p)),
+        tag1("kill", "npc", str, (n) -> TriggerKill(n)),
     ])
 
 pub data StoryCondition {
@@ -117,27 +113,17 @@ pub data StoryCondition {
 
 pub def decodeStoryCondition(): Decoder StoryCondition =
     tagged("type", [
-        ("quest_not_started", at("quest", str) |> mapD((q) -> QuestNotStarted(q))),
-        (
-            "quest_stage",
-            succeed((q) -> (s) -> QuestStageIs(q, s))
-                |> req("quest", str)
-                |> req("stage", str)
-        ),
-        ("quest_completed", at("quest", str) |> mapD((q) -> QuestCompleted(q))),
-        ("flag", at("flag", str) |> mapD((f) -> FlagSet(f))),
-        ("not_flag", at("flag", str) |> mapD((f) -> FlagUnset(f))),
-        ("npc_dead", at("npc", str) |> mapD((n) -> NpcDead(n))),
-        ("npc_alive", at("npc", str) |> mapD((n) -> NpcAlive(n))),
-        ("has_item", at("item", str) |> mapD((i) -> HasItem(i))),
-        ("not_has_item", at("item", str) |> mapD((i) -> LacksItem(i))),
-        ("in_map", at("map", str) |> mapD((m) -> InMap(m))),
-        (
-            "art_level_at_least",
-            succeed((a) -> (lvl) -> ArtLevelAtLeast(a, lvl))
-                |> req("art", str)
-                |> req("level", int)
-        ),
+        tag1("quest_not_started", "quest", str, (q) -> QuestNotStarted(q)),
+        tag2("quest_stage", "quest", str, "stage", str, (q, s) -> QuestStageIs(q, s)),
+        tag1("quest_completed", "quest", str, (q) -> QuestCompleted(q)),
+        tag1("flag", "flag", str, (f) -> FlagSet(f)),
+        tag1("not_flag", "flag", str, (f) -> FlagUnset(f)),
+        tag1("npc_dead", "npc", str, (n) -> NpcDead(n)),
+        tag1("npc_alive", "npc", str, (n) -> NpcAlive(n)),
+        tag1("has_item", "item", str, (i) -> HasItem(i)),
+        tag1("not_has_item", "item", str, (i) -> LacksItem(i)),
+        tag1("in_map", "map", str, (m) -> InMap(m)),
+        tag2("art_level_at_least", "art", str, "level", int, (a, lvl) -> ArtLevelAtLeast(a, lvl)),
     ])
 
 pub data StoryAction {
@@ -162,58 +148,23 @@ pub data StoryAction {
 
 pub def decodeStoryAction(): Decoder StoryAction =
     tagged("type", [
-        (
-            "message",
-            succeed((sp) -> (tx) -> StoryMessage(sp, tx))
-                |> req("speaker", str)
-                |> req("text", str)
-        ),
-        ("delay", at("ms", int) |> mapD((ms) -> StoryDelay(ms))),
-        (
-            "transition",
-            succeed((tx) -> (ms) -> StoryTransition(tx, ms))
-                |> req("text", str)
-                |> req("ms", int)
-        ),
-        (
-            "set_stage",
-            succeed((q) -> (s) -> SetQuestStage(q, s))
-                |> req("quest", str)
-                |> req("stage", str)
-        ),
-        ("complete_quest", at("quest", str) |> mapD((q) -> CompleteQuest(q))),
-        ("complete_job", at("quest", str) |> mapD((q) -> CompleteRepeatableJob(q))),
-        ("set_flag", at("flag", str) |> mapD((f) -> SetFlag(f))),
-        ("clear_flag", at("flag", str) |> mapD((f) -> ClearFlag(f))),
-        ("hide_npc", at("npc", str) |> mapD((n) -> HideNpc(n))),
-        ("show_npc", at("npc", str) |> mapD((n) -> ShowNpc(n))),
-        (
-            "give_item",
-            succeed((i) -> (amt) -> GiveItem(i, amt))
-                |> req("item", str)
-                |> withDefault("amount", int, 1)
-        ),
-        (
-            "take_item",
-            succeed((i) -> (amt) -> TakeItem(i, amt))
-                |> req("item", str)
-                |> withDefault("amount", int, 1)
-        ),
-        ("give_money", at("amount", int) |> mapD((m) -> GiveMoney(m))),
-        (
-            "learn_art",
-            succeed((a) -> (lvl) -> LearnArt(a, lvl))
-                |> req("art", str)
-                |> withDefault("level", int, 1)
-        ),
-        ("halve_art_level", at("art", str) |> mapD((a) -> HalveArtLevel(a))),
-        ("start_battle", at("target", str) |> mapD((t) -> StartBattle(t))),
-        (
-            "move_player",
-            succeed((m) -> (p) -> MovePlayer(m, p))
-                |> req("map", str)
-                |> req("position", decodePos())
-        ),
+        tag2("message", "speaker", str, "text", str, (sp, tx) -> StoryMessage(sp, tx)),
+        tag1("delay", "ms", int, (ms) -> StoryDelay(ms)),
+        tag2("transition", "text", str, "ms", int, (tx, ms) -> StoryTransition(tx, ms)),
+        tag2("set_stage", "quest", str, "stage", str, (q, s) -> SetQuestStage(q, s)),
+        tag1("complete_quest", "quest", str, (q) -> CompleteQuest(q)),
+        tag1("complete_job", "quest", str, (q) -> CompleteRepeatableJob(q)),
+        tag1("set_flag", "flag", str, (f) -> SetFlag(f)),
+        tag1("clear_flag", "flag", str, (f) -> ClearFlag(f)),
+        tag1("hide_npc", "npc", str, (n) -> HideNpc(n)),
+        tag1("show_npc", "npc", str, (n) -> ShowNpc(n)),
+        tag2Def("give_item", "item", str, "amount", int, 1, (i, amt) -> GiveItem(i, amt)),
+        tag2Def("take_item", "item", str, "amount", int, 1, (i, amt) -> TakeItem(i, amt)),
+        tag1("give_money", "amount", int, (m) -> GiveMoney(m)),
+        tag2Def("learn_art", "art", str, "level", int, 1, (a, lvl) -> LearnArt(a, lvl)),
+        tag1("halve_art_level", "art", str, (a) -> HalveArtLevel(a)),
+        tag1("start_battle", "target", str, (t) -> StartBattle(t)),
+        tag2("move_player", "map", str, "position", decodePos(), (m, p) -> MovePlayer(m, p)),
     ])
 
 pub data QuestEvent {

@@ -40,7 +40,7 @@ use world.World
 use message.{
     CombatMessage, CombatScriptText, CombatEffectTick,
     CombatEventKind, CombatEventNormal, CombatEventActiveSkill, CombatEventEffectTick,
-    CombatResult, CombatHit, CombatDodge, CombatParry, CombatEffect, combatResultEq,
+    CombatResult, CombatHit, CombatDodge, CombatParry, CombatEffect,
     CombatHitOutcome, MkCombatHitOutcome,
     CombatEvent, MkCombatEvent,
     ActionResp, CombatEventMsg, PlayerResp
@@ -462,7 +462,7 @@ def contest(attack: Int, defense: Int): Combat Bool =
     else ((roll) -> roll <= attack) <$> rollRange(1, attack + defense)
 
 def aggregateHitResult(outcomes: List CombatHitOutcome): CombatResult =
-    if (listAny(outcomes, (o) -> combatResultEq(o.combatHitResult, CombatHit))) CombatHit
+    if (listAny(outcomes, (o) -> o.combatHitResult == CombatHit)) CombatHit
     else match outcomes {
         Cons(first, _) -> first.combatHitResult,
         Nil -> CombatEffect,

@@ -1,6 +1,6 @@
 // Combat Action Manifests (`fist.json`, `sword.json`, `effects.json`) & Staging Presets (`catalog`).
 
-use std.option.{Option, Some, None}
+use std.option.{Option, Some, None, andThenOption}
 use std.result.{Result, Ok, Err}
 use std.list.{listRev, listMap}
 use std.codec.{Value, VObj}
@@ -13,194 +13,87 @@ use protocol.{
 }
 use pose.{CombatStyle, StyleFist, StyleSword, StyleBlade, StyleSpear, StyleStaff, parseCombatStyle}
 
-pub data PinPoint {
-    PinHand,
-    PinFoot,
-    PinBlade,
-}
-
-pub def pinEq(a: PinPoint, b: PinPoint): Bool = match (a, b) {
-    (PinHand, PinHand) -> true,
-    (PinFoot, PinFoot) -> true,
-    (PinBlade, PinBlade) -> true,
-    _ -> false,
-}
-
-pub def pinPointText(p: PinPoint): String = match p {
-    PinHand -> "hand",
-    PinFoot -> "foot",
-    PinBlade -> "blade",
-}
+pub data PinPoint : Eq { PinHand, PinFoot, PinBlade }
+pub def pinEq(a: PinPoint, b: PinPoint): Bool = a == b
 
 def parsePin(raw: String): Option PinPoint = match raw {
-    "hand" -> Some(PinHand),
-    "foot" -> Some(PinFoot),
-    "blade" -> Some(PinBlade),
-    _ -> None,
+    "hand" -> Some(PinHand), "foot" -> Some(PinFoot), "blade" -> Some(PinBlade), _ -> None,
 }
 
-pub data TargetReaction {
-    ReactHit,
-    ReactDodge,
-    ReactParry,
-    ReactEffect,
-    ReactNone,
-}
-
-pub def reactEq(a: TargetReaction, b: TargetReaction): Bool = match (a, b) {
-    (ReactHit, ReactHit) -> true,
-    (ReactDodge, ReactDodge) -> true,
-    (ReactParry, ReactParry) -> true,
-    (ReactEffect, ReactEffect) -> true,
-    (ReactNone, ReactNone) -> true,
-    _ -> false,
-}
+pub data TargetReaction : Eq { ReactHit, ReactDodge, ReactParry, ReactEffect, ReactNone }
+pub def reactEq(a: TargetReaction, b: TargetReaction): Bool = a == b
 
 def parseReaction(raw: String): TargetReaction = match raw {
-    "hit" -> ReactHit,
-    "dodge" -> ReactDodge,
-    "parry" -> ReactParry,
-    "effect" -> ReactEffect,
-    _ -> ReactNone,
+    "hit" -> ReactHit, "dodge" -> ReactDodge, "parry" -> ReactParry, "effect" -> ReactEffect, _ -> ReactNone,
 }
 
-pub data FrameHold {
-    MkFrameHold { fhFrameId: String, fhHoldMs: Float },
-}
+pub data FrameHold { MkFrameHold { fhFrameId: String, fhHoldMs: Float } }
 
 pub data PoseKey {
     MkPoseKey {
-        pkAtMs: Float,
-        pkPose: String,
-        pkPin: Option PinPoint,
-        pkReach: Option Float,
-        pkContactY: Option Float,
+        pkAtMs: Float, pkPose: String, pkPin: Option PinPoint,
+        pkReach: Option Float, pkContactY: Option Float,
     },
 }
 
-pub data OffsetEase {
-    EaseCut,
-    EaseLinear,
-    EaseOut,
-}
-
-pub def easeEq(a: OffsetEase, b: OffsetEase): Bool = match (a, b) {
-    (EaseCut, EaseCut) -> true,
-    (EaseLinear, EaseLinear) -> true,
-    (EaseOut, EaseOut) -> true,
-    _ -> false,
-}
+pub data OffsetEase : Eq { EaseCut, EaseLinear, EaseOut }
+pub def easeEq(a: OffsetEase, b: OffsetEase): Bool = a == b
 
 pub data OffsetKey {
-    MkOffsetKey {
-        okAtMs: Float,
-        okX: Float,
-        okY: Float,
-        okAngle: Float,
-        okEase: OffsetEase,
-    },
+    MkOffsetKey { okAtMs: Float, okX: Float, okY: Float, okAngle: Float, okEase: OffsetEase },
 }
 
 pub data HitDef {
-    MkHitDef {
-        hdAtMs: Float,
-        hdHitStopMs: Float,
-        hdShare: Float,
-        hdStaging: Option Value,
-    },
+    MkHitDef { hdAtMs: Float, hdHitStopMs: Float, hdShare: Float, hdStaging: Option Value },
 }
 
 pub data ApproachDef {
-    MkApproachDef {
-        apPose: String,
-        apDurationMs: Float,
-        apLift: Float,
-    },
+    MkApproachDef { apPose: String, apDurationMs: Float, apLift: Float },
 }
 
 pub data KeyPosesDef {
     MkKeyPosesDef {
-        kpPrepare: Option String,
-        kpContact: Option String,
-        kpFinish: Option String,
-        kpRetreat: Option String,
-        kpReachWith: Option PinPoint,
+        kpPrepare: Option String, kpContact: Option String, kpFinish: Option String,
+        kpRetreat: Option String, kpReachWith: Option PinPoint,
     },
 }
 
 pub data Choreography {
     MkChoreography {
-        chLaunchAtMs: Float,
-        chHitStopMs: Float,
-        chRecoverAtMs: Float,
-        chRestAtMs: Float,
-        chReach: Float,
-        chContactY: Float,
-        chWeight: String,
+        chLaunchAtMs: Float, chHitStopMs: Float, chRecoverAtMs: Float, chRestAtMs: Float,
+        chReach: Float, chContactY: Float, chWeight: String,
     },
 }
 
 pub data CameraStaging {
-    MkCameraStaging {
-        csKick: Float,
-        csRebound: Float,
-        csLift: Float,
-        csZoom: Float,
-    },
+    MkCameraStaging { csKick: Float, csRebound: Float, csLift: Float, csZoom: Float },
 }
 
-pub data TrailStaging {
-    MkTrailStaging { tsLeadMs: Float, tsFadeMs: Float },
-}
+pub data TrailStaging { MkTrailStaging { tsLeadMs: Float, tsFadeMs: Float } }
 
 pub data ReactionLook {
     MkReactionLook {
-        rlPush: Float,
-        rlTilt: Float,
-        rlLift: Float,
-        rlSnap: Float,
-        rlLeadMs: Float,
-        rlOnsetMs: Float,
-        rlGhost: Float,
-        rlHop: Float,
-        rlStandoff: Float,
-        rlPose: Option String,
+        rlPush: Float, rlTilt: Float, rlLift: Float, rlSnap: Float, rlLeadMs: Float,
+        rlOnsetMs: Float, rlGhost: Float, rlHop: Float, rlStandoff: Float, rlPose: Option String,
     },
 }
 
 pub data StagingProfile {
     MkStagingProfile {
-        spForce: Float,
-        spCamera: CameraStaging,
-        spShade: Float,
-        spTilt: Float,
-        spFlash: Float,
-        spFallMs: Float,
-        spTrail: TrailStaging,
-        spReactHit: ReactionLook,
-        spReactDodge: ReactionLook,
-        spReactParry: ReactionLook,
+        spForce: Float, spCamera: CameraStaging, spShade: Float, spTilt: Float,
+        spFlash: Float, spFallMs: Float, spTrail: TrailStaging,
+        spReactHit: ReactionLook, spReactDodge: ReactionLook, spReactParry: ReactionLook,
     },
 }
 
 pub data ActionDef {
     MkActionDef {
-        adId: String,
-        adLabel: String,
-        adStyle: CombatStyle,
-        adFrames: List FrameHold,
-        adImpactFrame: Int,
-        adDurationMs: Float,
-        adTags: List String,
-        adActorMotion: String,
-        adKeyPoses: Option KeyPosesDef,
-        adApproach: Option ApproachDef,
-        adHits: List HitDef,
-        adPoseTrack: List PoseKey,
-        adOffsetTrack: List OffsetKey,
+        adId: String, adLabel: String, adStyle: CombatStyle, adFrames: List FrameHold,
+        adImpactFrame: Int, adDurationMs: Float, adTags: List String, adActorMotion: String,
+        adKeyPoses: Option KeyPosesDef, adApproach: Option ApproachDef,
+        adHits: List HitDef, adPoseTrack: List PoseKey, adOffsetTrack: List OffsetKey,
         adTargetReaction: OrdMap CombatResult TargetReaction,
-        adChoreography: Choreography,
-        adStaging: Option Value,
+        adChoreography: Choreography, adStaging: Option Value,
     },
 }
 
@@ -300,55 +193,42 @@ pub def stagingFor(cat: ActionCatalog, weight: String, overrides: List (Option V
 }
 
 def decFrame(v: Value): Option FrameHold = match v {
-    VObj(fs) -> Some(MkFrameHold {
-        fhFrameId: fStrOr(fs, "frameId", "idle"),
-        fhHoldMs: fFloatOr(fs, "holdMs", 200.0),
-    }),
+    VObj(fs) -> Some(MkFrameHold { fhFrameId: fStrOr(fs, "frameId", "idle"), fhHoldMs: fFloatOr(fs, "holdMs", 200.0) }),
     _ -> None,
 }
 
 def decPoseKey(v: Value): Option PoseKey = match v {
     VObj(fs) -> Some(MkPoseKey {
-        pkAtMs: fFloatOr(fs, "atMs", 0.0),
-        pkPose: fStrOr(fs, "pose", "idle"),
-        pkPin: match fStr(fs, "pin") { Some(p) -> parsePin(p), None -> None },
-        pkReach: fFloat(fs, "reach"),
-        pkContactY: fFloat(fs, "contactY"),
+        pkAtMs: fFloatOr(fs, "atMs", 0.0), pkPose: fStrOr(fs, "pose", "idle"),
+        pkPin: andThenOption(fStr(fs, "pin"), parsePin),
+        pkReach: fFloat(fs, "reach"), pkContactY: fFloat(fs, "contactY"),
     }),
     _ -> None,
 }
 
 def decEase(m: Option String): OffsetEase = match m {
-    Some("linear") -> EaseLinear,
-    Some("out") -> EaseOut,
-    _ -> EaseCut,
+    Some("linear") -> EaseLinear, Some("out") -> EaseOut, _ -> EaseCut,
 }
 
 def decOffsetKey(v: Value): Option OffsetKey = match v {
     VObj(fs) -> Some(MkOffsetKey {
-        okAtMs: fFloatOr(fs, "atMs", 0.0),
-        okX: fFloatOr(fs, "x", 0.0),
-        okY: fFloatOr(fs, "y", 0.0),
-        okAngle: fFloatOr(fs, "angle", 0.0),
-        okEase: decEase(fStr(fs, "ease")),
+        okAtMs: fFloatOr(fs, "atMs", 0.0), okX: fFloatOr(fs, "x", 0.0), okY: fFloatOr(fs, "y", 0.0),
+        okAngle: fFloatOr(fs, "angle", 0.0), okEase: decEase(fStr(fs, "ease")),
     }),
     _ -> None,
 }
 
 def decHitDef(v: Value): Option HitDef = match v {
     VObj(fs) -> Some(MkHitDef {
-        hdAtMs: fFloatOr(fs, "atMs", 0.0),
-        hdHitStopMs: fFloatOr(fs, "hitStopMs", 0.0),
-        hdShare: fFloatOr(fs, "share", 1.0),
-        hdStaging: vLookup(fs, "staging"),
+        hdAtMs: fFloatOr(fs, "atMs", 0.0), hdHitStopMs: fFloatOr(fs, "hitStopMs", 0.0),
+        hdShare: fFloatOr(fs, "share", 1.0), hdStaging: vLookup(fs, "staging"),
     }),
     _ -> None,
 }
 
 def decApproach(v: Value): Option ApproachDef = match v {
     VObj(fs) -> Some(MkApproachDef {
-        apPose: fStrOr(fs, "pose", "approach"),
-        apDurationMs: fFloatOr(fs, "durationMs", 260.0),
+        apPose: fStrOr(fs, "pose", "approach"), apDurationMs: fFloatOr(fs, "durationMs", 260.0),
         apLift: fFloatOr(fs, "lift", 10.0),
     }),
     _ -> None,
@@ -356,44 +236,37 @@ def decApproach(v: Value): Option ApproachDef = match v {
 
 def decKeyPoses(v: Value): Option KeyPosesDef = match v {
     VObj(fs) -> Some(MkKeyPosesDef {
-        kpPrepare: fStr(fs, "prepare"),
-        kpContact: fStr(fs, "contact"),
-        kpFinish: fStr(fs, "finish"),
-        kpRetreat: fStr(fs, "retreat"),
-        kpReachWith: match fStr(fs, "reachWith") { Some(r) -> parsePin(r), None -> None },
+        kpPrepare: fStr(fs, "prepare"), kpContact: fStr(fs, "contact"),
+        kpFinish: fStr(fs, "finish"), kpRetreat: fStr(fs, "retreat"),
+        kpReachWith: andThenOption(fStr(fs, "reachWith"), parsePin),
     }),
     _ -> None,
 }
 
 def defaultChoreo(): Choreography = MkChoreography {
-    chLaunchAtMs: 0.0,
-    chHitStopMs: 0.0,
-    chRecoverAtMs: 360.0,
-    chRestAtMs: 640.0,
-    chReach: 0.0,
-    chContactY: 110.0,
-    chWeight: "light",
+    chLaunchAtMs: 0.0, chHitStopMs: 0.0, chRecoverAtMs: 360.0, chRestAtMs: 640.0,
+    chReach: 0.0, chContactY: 110.0, chWeight: "light",
 }
 
 def decChoreo(v: Value): Choreography = match v {
     VObj(fs) -> MkChoreography {
-        chLaunchAtMs: fFloatOr(fs, "launchAtMs", 0.0),
-        chHitStopMs: fFloatOr(fs, "hitStopMs", 0.0),
-        chRecoverAtMs: fFloatOr(fs, "recoverAtMs", 360.0),
-        chRestAtMs: fFloatOr(fs, "restAtMs", 640.0),
-        chReach: fFloatOr(fs, "reach", 0.0),
-        chContactY: fFloatOr(fs, "contactY", 110.0),
+        chLaunchAtMs: fFloatOr(fs, "launchAtMs", 0.0), chHitStopMs: fFloatOr(fs, "hitStopMs", 0.0),
+        chRecoverAtMs: fFloatOr(fs, "recoverAtMs", 360.0), chRestAtMs: fFloatOr(fs, "restAtMs", 640.0),
+        chReach: fFloatOr(fs, "reach", 0.0), chContactY: fFloatOr(fs, "contactY", 110.0),
         chWeight: fStrOr(fs, "weight", "light"),
     },
     _ -> defaultChoreo(),
 }
 
+def reactOr(fs: List (String, Value), k: String, defR: TargetReaction): TargetReaction =
+    match fStr(fs, k) { Some(s) -> parseReaction(s), None -> defR }
+
 def decReactions(v: Value): OrdMap CombatResult TargetReaction = match v {
     VObj(fs) -> mapFromList([
-        (ResHit, match fStr(fs, "hit") { Some(s) -> parseReaction(s), None -> ReactHit }),
-        (ResDodge, match fStr(fs, "dodge") { Some(s) -> parseReaction(s), None -> ReactDodge }),
-        (ResParry, match fStr(fs, "parry") { Some(s) -> parseReaction(s), None -> ReactParry }),
-        (ResEffect, match fStr(fs, "effect") { Some(s) -> parseReaction(s), None -> ReactEffect })
+        (ResHit, reactOr(fs, "hit", ReactHit)),
+        (ResDodge, reactOr(fs, "dodge", ReactDodge)),
+        (ResParry, reactOr(fs, "parry", ReactParry)),
+        (ResEffect, reactOr(fs, "effect", ReactEffect))
     ]),
     _ -> mapEmpty(),
 }
@@ -406,22 +279,18 @@ def decAction(v: Value): Option ActionDef = match v {
             let frames = if (listIsEmpty(parsedFrames)) [MkFrameHold { fhFrameId: "idle", fhHoldMs: 640.0 }] else parsedFrames;
             let choreo = match vLookup(fs, "choreography") { Some(cv) -> decChoreo(cv), None -> defaultChoreo() };
             Some(MkActionDef {
-                adId: aid,
-                adLabel: fStrOr(fs, "label", aid),
+                adId: aid, adLabel: fStrOr(fs, "label", aid),
                 adStyle: parseCombatStyle(fStrOr(fs, "style", "fist")),
-                adFrames: frames,
-                adImpactFrame: fIntOr(fs, "impactFrame", 0),
-                adDurationMs: fFloatOr(fs, "durationMs", 640.0),
-                adTags: fStrList(fs, "tags"),
+                adFrames: frames, adImpactFrame: fIntOr(fs, "impactFrame", 0),
+                adDurationMs: fFloatOr(fs, "durationMs", 640.0), adTags: fStrList(fs, "tags"),
                 adActorMotion: fStrOr(fs, "actorMotion", "none"),
-                adKeyPoses: match vLookup(fs, "keyPoses") { Some(kv) -> decKeyPoses(kv), None -> None },
-                adApproach: match vLookup(fs, "approach") { Some(av) -> decApproach(av), None -> None },
+                adKeyPoses: andThenOption(vLookup(fs, "keyPoses"), decKeyPoses),
+                adApproach: andThenOption(vLookup(fs, "approach"), decApproach),
                 adHits: listFilterMap(fArr(fs, "hits"), decHitDef),
                 adPoseTrack: listFilterMap(fArr(fs, "poseTrack"), decPoseKey),
                 adOffsetTrack: listFilterMap(fArr(fs, "offsetTrack"), decOffsetKey),
                 adTargetReaction: match vLookup(fs, "targetReaction") { Some(tv) -> decReactions(tv), None -> mapEmpty() },
-                adChoreography: choreo,
-                adStaging: vLookup(fs, "staging"),
+                adChoreography: choreo, adStaging: vLookup(fs, "staging"),
             })
         },
     },

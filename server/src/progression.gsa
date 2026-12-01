@@ -12,18 +12,10 @@ pub def combatExpRequiredForLevel(targetLevel: Int): Int = {
     floorDiv(lv * lv * lv, 10)
 }
 
-pub data LevelBlock {
+pub data LevelBlock : Eq {
     BlockedByMaxLevel,
     BlockedByCombatExp(Int),
     BlockedBySourceCap(Int),
-}
-
-pub def levelBlockEq(a: Option LevelBlock, b: Option LevelBlock): Bool = match (a, b) {
-    (None, None) -> true,
-    (Some(BlockedByMaxLevel), Some(BlockedByMaxLevel)) -> true,
-    (Some(BlockedByCombatExp(x)), Some(BlockedByCombatExp(y))) -> x == y,
-    (Some(BlockedBySourceCap(x)), Some(BlockedBySourceCap(y))) -> x == y,
-    _ -> false,
 }
 
 pub def levelBlock(maxLevel: Int, combatExp: Int, sourceCap: Option Int, level: Int): Option LevelBlock =

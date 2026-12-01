@@ -21,8 +21,8 @@ use pose.{
     CombatStyle, StyleFist, StyleSword,
     WeaponVisual, weaponRigStyle, weaponTipLength,
     VisualProfile,
-    SvgPose, MkSvgPose, PoseLibrary,
-    svgSwordLength, svgPose, blendPose, idleBreathPose, shiftPose, reachWith
+    SvgPose, PoseLibrary,
+    svgPose, blendPose, idleBreathPose, shiftPose, withBlade, reachWith
 }
 use catalog.{
     PinPoint, PinHand, PinFoot, PinBlade,
@@ -30,7 +30,7 @@ use catalog.{
     FrameHold, PoseKey, MkPoseKey,
     OffsetEase, EaseCut, EaseOut, easeEq, OffsetKey, MkOffsetKey,
     ApproachDef, KeyPosesDef, Choreography, MkChoreography,
-    StagingProfile, ActionDef, ActionCatalog,
+    ReactionLook, StagingProfile, ActionDef, ActionCatalog,
     stagingFor, battleActionFor, idleActionIdForStyle, reactionActionIdForStyle, isTravelMotion
 }
 
@@ -43,11 +43,6 @@ pub def sideEq(a: BattleSide, b: BattleSide): Bool = match (a, b) {
     (SidePlayer, SidePlayer) -> true,
     (SideEnemy, SideEnemy) -> true,
     _ -> false,
-}
-
-pub def battleSideText(s: BattleSide): String = match s {
-    SidePlayer -> "player",
-    SideEnemy -> "enemy",
 }
 
 pub def parseBattleSide(raw: String): BattleSide =
@@ -265,6 +260,27 @@ def resultReaction(res: CombatResult): TargetReaction = match res {
 // Combat & Settlement Timeline Resolution
 // ============================================================================
 
+def poseKey(atMs: Float, pose: String): PoseKey =
+    MkPoseKey { pkAtMs: atMs, pkPose: pose, pkPin: None, pkReach: None, pkContactY: None }
+
+def emptyHit(
+    atMs: Float,
+    res: CombatResult,
+    react: TargetReaction,
+    targetVis: ActorVisual,
+    stg: StagingProfile
+): ResolvedHit = MkResolvedHit {
+    rhAtMs: atMs, rhHitStopMs: 0.0, rhDamage: None, rhHeal: None,
+    rhFloatText: "", rhResult: res, rhReaction: react,
+    rhTargetVisual: targetVis, rhStaging: stg,
+}
+
+def reactionLookOf(hit: ResolvedHit): ReactionLook = match hit.rhReaction {
+    ReactDodge -> hit.rhStaging.spReactDodge,
+    ReactParry -> hit.rhStaging.spReactParry,
+    _ -> hit.rhStaging.spReactHit,
+}
+
 def resolvePoseKeys(
     action: ActionDef,
     choreo: Choreography,
@@ -279,8 +295,8 @@ def resolvePoseKeys(
             Some(kp) -> optOr(kp.kpRetreat, "retreat"),
             None -> "retreat",
         };
-        let retreatKey = MkPoseKey { pkAtMs: choreo.chRecoverAtMs, pkPose: retreatPose, pkPin: None, pkReach: None, pkContactY: None };
-        let idleKey = MkPoseKey { pkAtMs: choreo.chRestAtMs, pkPose: "idle", pkPin: None, pkReach: None, pkContactY: None };
+        let retreatKey = poseKey(choreo.chRecoverAtMs, retreatPose);
+        let idleKey = poseKey(choreo.chRestAtMs, "idle");
         let track = listMap(action.adPoseTrack, (pk) -> MkPoseKey {
             pkAtMs: delayMs + pk.pkAtMs * scale,
             pkPose: pk.pkPose,
@@ -295,23 +311,17 @@ def resolvePoseKeys(
         Some(kp) -> match (kp.kpPrepare, kp.kpReachWith) {
             (Some(prep), Some(reachPin)) -> {
                 let travels = isTravelMotion(action.adActorMotion);
-                let retreatKey = MkPoseKey { pkAtMs: choreo.chRecoverAtMs, pkPose: optOr(kp.kpRetreat, "retreat"), pkPin: None, pkReach: None, pkContactY: None };
-                let idleKey = MkPoseKey { pkAtMs: choreo.chRestAtMs, pkPose: "idle", pkPin: None, pkReach: None, pkContactY: None };
+                let retreatKey = poseKey(choreo.chRecoverAtMs, optOr(kp.kpRetreat, "retreat"));
+                let idleKey = poseKey(choreo.chRestAtMs, "idle");
                 let contactPose = optOr(kp.kpContact, "punch_strike");
                 let midKeys =
                     if (travels) [retreatKey]
                     else match (kp.kpFinish, listLast(hits)) {
-                        (Some(fin), Some(lastH)) -> [MkPoseKey {
-                            pkAtMs: lastH.rhAtMs + lastH.rhHitStopMs,
-                            pkPose: fin,
-                            pkPin: None,
-                            pkReach: None,
-                            pkContactY: None,
-                        }],
+                        (Some(fin), Some(lastH)) -> [poseKey(lastH.rhAtMs + lastH.rhHitStopMs, fin)],
                         _ -> Nil,
                     };
                 let headKeys = [
-                    MkPoseKey { pkAtMs: delayMs, pkPose: prep, pkPin: None, pkReach: None, pkContactY: None },
+                    poseKey(delayMs, prep),
                     MkPoseKey { pkAtMs: choreo.chLaunchAtMs, pkPose: contactPose, pkPin: Some(reachPin), pkReach: None, pkContactY: None }
                 ];
                 listAppend(headKeys, listAppend(midKeys, [idleKey]))
@@ -392,12 +402,7 @@ pub def resolveCombatTimeline(
         }
     });
 
-    let fallbackHit = MkResolvedHit {
-        rhAtMs: delayMs, rhHitStopMs: 0.0, rhDamage: None, rhHeal: None,
-        rhFloatText: "", rhResult: ev.ceResult, rhReaction: ReactNone,
-        rhTargetVisual: idleVisual(cat, targetStyle, targetWeapon, targetProf),
-        rhStaging: stagingFor(cat, "light", Nil),
-    };
+    let fallbackHit = emptyHit(delayMs, ev.ceResult, ReactNone, idleVisual(cat, targetStyle, targetWeapon, targetProf), stagingFor(cat, "light", Nil));
     let firstHit = optOr(listHead(hits), fallbackHit);
     let choreo = MkChoreography {
         chLaunchAtMs: delayMs + c0.chLaunchAtMs * scale,
@@ -476,11 +481,7 @@ pub def resolveSettlementTimeline(
     let aVis = idleVisual(cat, actorStyle, actorWeapon, actorProf);
     let tVis = idleVisual(cat, targetStyle, targetWeapon, targetProf);
     let stg = stagingFor(cat, "quiet", Nil);
-    let hit = MkResolvedHit {
-        rhAtMs: 0.0, rhHitStopMs: 0.0, rhDamage: None, rhHeal: None,
-        rhFloatText: "", rhResult: ResEffect, rhReaction: ReactNone,
-        rhTargetVisual: tVis, rhStaging: stg,
-    };
+    let hit = emptyHit(0.0, ResEffect, ReactNone, tVis, stg);
     MkResolvedTimeline {
         tlId: tid,
         tlKind: "settlement",
@@ -518,13 +519,13 @@ pub def visualTimeAt(tl: ResolvedTimeline, t: Float): Float =
         None -> t,
     }
 
-def hitIndexLoop(hs: List ResolvedHit, t: Float, idx: Int, acc: Int): Int = match hs {
+def lastIndexAtOrBefore(xs: List a, getAt: a -> Float, t: Float, idx: Int, acc: Int): Int = match xs {
     Nil -> acc,
-    Cons(h, rest) -> hitIndexLoop(rest, t, idx + 1, if (t >= h.rhAtMs) idx else acc),
+    Cons(x, rest) -> lastIndexAtOrBefore(rest, getAt, t, idx + 1, if (t >= getAt(x)) idx else acc),
 }
 
 pub def hitIndexAt(tl: ResolvedTimeline, t: Float): Int =
-    hitIndexLoop(tl.tlHits, t, 0, -1)
+    lastIndexAtOrBefore(tl.tlHits, (h) -> h.rhAtMs, t, 0, -1)
 
 def poseKeyAt(keys: List PoseKey, t: Float): Option PoseKey =
     std.list.listFold(keys, None, (acc, k) -> if (t >= k.pkAtMs) Some(k) else acc)
@@ -586,21 +587,12 @@ def hitForPinnedKey(tl: ResolvedTimeline, key: PoseKey): ResolvedHit = {
     let idx = optOr(listFindIndex(pinned, (k) -> poseKeyEq(k, key)), 0);
     let hs = tl.tlHits;
     let clamped = clampInt(0, maxInt(0, listLen(hs) - 1), idx);
-    listNthOr(hs, clamped, optOr(listHead(hs), MkResolvedHit {
-        rhAtMs: 0.0, rhHitStopMs: 0.0, rhDamage: None, rhHeal: None,
-        rhFloatText: "", rhResult: ResHit, rhReaction: ReactHit,
-        rhTargetVisual: tl.tlTarget.rtVisual, rhStaging: tl.tlStaging,
-    }))
+    listNthOr(hs, clamped, optOr(listHead(hs), emptyHit(0.0, ResHit, ReactHit, tl.tlTarget.rtVisual, tl.tlStaging)))
 }
 
 def easeOut(v: Float): Float = {
     let u = 1.0 - v;
     1.0 - u * u * u
-}
-
-def offsetIdxLoop(ks: List OffsetKey, t: Float, i: Int, acc: Int): Int = match ks {
-    Nil -> acc,
-    Cons(k, rest) -> offsetIdxLoop(rest, t, i + 1, if (t >= k.okAtMs) i else acc),
 }
 
 pub def actorOffsetAt(tl: ResolvedTimeline, t: Float): (Float, Float, Float) = {
@@ -611,7 +603,7 @@ pub def actorOffsetAt(tl: ResolvedTimeline, t: Float): (Float, Float, Float) = {
             if (t < k0.okAtMs) (0.0, 0.0, 0.0)
             else {
                 let n = listLen(keys);
-                let idx = offsetIdxLoop(keys, t, 0, 0);
+                let idx = lastIndexAtOrBefore(keys, (k) -> k.okAtMs, t, 0, 0);
                 let fromK = listNthOr(keys, idx, k0);
                 let fx = fromK.okX;
                 let fy = fromK.okY;
@@ -657,18 +649,7 @@ def keyedPose(lib: PoseLibrary, key: PoseKey, tl: ResolvedTimeline, style: Comba
                         let dy = targetY - hy;
                         if (absFloat(dy) < swLen - 0.5) {
                             let dx = sqrt(swLen * swLen - dy * dy);
-                            let shifted = shiftPose(pose, reachX - dx - hx, 0.0);
-                            MkSvgPose {
-                                spNeck: shifted.spNeck, spHead: shifted.spHead, spShoulder: shifted.spShoulder, spHip: shifted.spHip,
-                                spBackElbow: shifted.spBackElbow, spBackHand: shifted.spBackHand,
-                                spElbow: shifted.spElbow, spHand: shifted.spHand,
-                                spBackKnee: shifted.spBackKnee, spBackFoot: shifted.spBackFoot,
-                                spKnee: shifted.spKnee, spFoot: shifted.spFoot,
-                                spTassel: shifted.spTassel,
-                                spBlade: atan2(dy, dx) * 180.0 / pi(),
-                                spFootPlanted: shifted.spFootPlanted, spBackFootPlanted: shifted.spBackFootPlanted,
-                                spHands: shifted.spHands, spBones: shifted.spBones,
-                            }
+                            withBlade(shiftPose(pose, reachX - dx - hx, 0.0), atan2(dy, dx) * 180.0 / pi())
                         } else {
                             let rad = pose.spBlade * pi() / 180.0;
                             reachWith(pose, true, (reachX - cos(rad) * swLen, targetY - sin(rad) * swLen))
@@ -691,16 +672,19 @@ pub def sampleSvgPose(
     reduced: Bool,
     clockMs: Float
 ): SvgPose = {
+    // Lazy idle pose: only evaluate `idleBreathPose` on idle branches, not on active combat frames.
     // Offset the enemy's idle cycle so the two fighters do not change guard together.
-    let idleClock = if (sideEq(side, SideEnemy)) clockMs + 5200.0 else clockMs;
-    let idleP = if (reduced) svgPose(lib, "idle", style) else idleBreathPose(lib, style, idleClock);
+    let mkIdle = () -> {
+        let idleClock = if (sideEq(side, SideEnemy)) clockMs + 5200.0 else clockMs;
+        if (reduced) svgPose(lib, "idle", style) else idleBreathPose(lib, style, idleClock)
+    };
     match mTl {
-        None -> idleP,
+        None -> mkIdle(),
         Some(tl) ->
-            if (tl.tlKind == "settlement" || tl.tlKind == "effect_tick") idleP
+            if (tl.tlKind == "settlement" || tl.tlKind == "effect_tick") mkIdle()
             else if (reduced) {
                 let arrival = tl.tlActor.raActionDelayMs;
-                if (sideEq(side, tl.tlActor.raSide) && elapsed < arrival) idleP
+                if (sideEq(side, tl.tlActor.raSide) && elapsed < arrival) mkIdle()
                 else svgPose(lib, frameId, style)
             } else {
                 let c = tl.tlChoreography;
@@ -708,15 +692,11 @@ pub def sampleSvgPose(
                 let t = visualTimeAt(tl, elapsed);
                 if (!sideEq(side, tl.tlActor.raSide)) {
                     match activeReactionAt(tl, t) {
-                        None -> idleP,
+                        None -> mkIdle(),
                         Some((hit, _, startAt)) ->
-                            if (reactEq(hit.rhReaction, ReactNone) || reactEq(hit.rhReaction, ReactEffect) || t >= c.chRestAtMs) idleP
+                            if (reactEq(hit.rhReaction, ReactNone) || reactEq(hit.rhReaction, ReactEffect) || t >= c.chRestAtMs) mkIdle()
                             else {
-                                let look = match hit.rhReaction {
-                                    ReactDodge -> hit.rhStaging.spReactDodge,
-                                    ReactParry -> hit.rhStaging.spReactParry,
-                                    _ -> hit.rhStaging.spReactHit,
-                                };
+                                let look = reactionLookOf(hit);
                                 let fallbackFrame = match hit.rhTargetVisual.avFrames {
                                     Cons(f, _) -> f.fhFrameId,
                                     Nil -> "hurt",
@@ -730,7 +710,7 @@ pub def sampleSvgPose(
                             },
                     }
                 } else if (tl.tlActor.raMotion == "focus") {
-                    if (t < c.chLaunchAtMs || t >= c.chRestAtMs) idleP
+                    if (t < c.chLaunchAtMs || t >= c.chRestAtMs) mkIdle()
                     else {
                         let fPose = match tl.tlActor.raVisual.avKeyPoses {
                             Some(kp) -> optOr(kp.kpContact, "guard"),
@@ -753,7 +733,7 @@ pub def sampleSvgPose(
                             blendPose(lib, apPose, prep, smooth01((d - 0.78) / 0.22), style)
                         } else svgPose(lib, apPose, style)
                     } else {
-                        let defaultKey = optOr(listHead(keys), MkPoseKey { pkAtMs: 0.0, pkPose: frameId, pkPin: None, pkReach: None, pkContactY: None });
+                        let defaultKey = optOr(listHead(keys), poseKey(0.0, frameId));
                         let key = optOr(poseKeyAt(keys, t), defaultKey);
                         // Keep the accent pose legible, then sweep into the next
                         // key. Contact IK still takes over at its exact marker.
@@ -875,11 +855,7 @@ pub def sampleBattleScene(
                 let holdEnd = impact + c.chHitStopMs;
                 let vTime = visualTimeAt(tl, t);
                 let hIdx = hitIndexAt(tl, t);
-                let defaultHit = optOr(listHead(tl.tlHits), MkResolvedHit {
-                    rhAtMs: 0.0, rhHitStopMs: 0.0, rhDamage: None, rhHeal: None,
-                    rhFloatText: "", rhResult: tl.tlResult, rhReaction: tl.tlTarget.rtReaction,
-                    rhTargetVisual: tl.tlTarget.rtVisual, rhStaging: stg,
-                });
+                let defaultHit = optOr(listHead(tl.tlHits), emptyHit(0.0, tl.tlResult, tl.tlTarget.rtReaction, tl.tlTarget.rtVisual, stg));
                 let curHit = listNthOr(tl.tlHits, maxInt(0, hIdx), defaultHit);
                 let hitHoldEnd = curHit.rhAtMs + curHit.rhHitStopMs;
                 let finalHit = optOr(listLast(tl.tlHits), curHit);
@@ -952,11 +928,7 @@ pub def sampleBattleScene(
                         Some((rHit, _, startAt))
                             if (t < c.chRestAtMs && !reactEq(rHit.rhReaction, ReactNone) && !reactEq(rHit.rhReaction, ReactEffect)) -> {
                                 let rxn = rHit.rhReaction;
-                                let look = match rxn {
-                                    ReactDodge -> rHit.rhStaging.spReactDodge,
-                                    ReactParry -> rHit.rhStaging.spReactParry,
-                                    _ -> rHit.rhStaging.spReactHit,
-                                };
+                                let look = reactionLookOf(rHit);
                                 let tVis = rHit.rhTargetVisual;
                                 let tFid = match tVis.avFrames { Cons(f, _) -> f.fhFrameId, Nil -> "hurt" };
                                 let rTime =
@@ -1048,55 +1020,29 @@ pub def sampleBattleScene(
                 let camScale = 1.0 + (if (cutIn >= 1.0) 1.0 else envelope * 0.35) * stg.spCamera.csZoom;
                 let shadeV = envelope * stg.spShade + invertV * 0.25;
 
-                let rawSample = MkSceneSample {
-                    scPlayer: plFig,
-                    scEnemy: enFig,
+                MkSceneSample {
+                    scPlayer: if (reducedMotion) zeroFigMove(plFig) else plFig,
+                    scEnemy: if (reducedMotion) zeroFigMove(enFig) else enFig,
                     scPhase: phaseTxt,
-                    scCameraScale: camScale,
-                    scCameraX: camX,
-                    scShakeY: shkY,
+                    scCameraScale: if (reducedMotion) 1.0 else camScale,
+                    scCameraX: if (reducedMotion) 0.0 else camX,
+                    scShakeY: if (reducedMotion) 0.0 else shkY,
                     scShade: shadeV,
-                    scTrail: trailV,
-                    scBurst: burstV,
+                    scTrail: if (reducedMotion) 0.0 else trailV,
+                    scBurst: if (reducedMotion) burstV * 0.4 else burstV,
                     scGuard: guardV,
                     scAura: auraV,
-                    scGhost: ghostVal,
-                    scInvert: invertV,
-                    scAngle: stageAng,
+                    scGhost: if (reducedMotion) 0.0 else ghostVal,
+                    scInvert: if (reducedMotion) 0.0 else invertV,
+                    scAngle: if (reducedMotion) 0.0 else stageAng,
                     scTextAlpha: tAlpha,
-                    scTextLift: tLift,
-                    scTextScale: tScale,
+                    scTextLift: if (reducedMotion) 0.0 else tLift,
+                    scTextScale: if (reducedMotion) 1.0 else tScale,
                     scContact: (sideHome(tl.tlTarget.rtSide), if (strikes) c.chContactY - 176.0 else -70.0),
                     scForce: if (quiet || !strikes) 0.0 else stg.spForce,
                     scHitIndex: hIdx,
                     scResultAlpha: 0.0,
-                };
-
-                if (reducedMotion) {
-                    MkSceneSample {
-                        scPlayer: zeroFigMove(rawSample.scPlayer),
-                        scEnemy: zeroFigMove(rawSample.scEnemy),
-                        scPhase: rawSample.scPhase,
-                        scCameraScale: 1.0,
-                        scCameraX: 0.0,
-                        scShakeY: 0.0,
-                        scShade: rawSample.scShade,
-                        scTrail: 0.0,
-                        scBurst: rawSample.scBurst * 0.4,
-                        scGuard: rawSample.scGuard,
-                        scAura: rawSample.scAura,
-                        scGhost: 0.0,
-                        scInvert: 0.0,
-                        scAngle: 0.0,
-                        scTextAlpha: rawSample.scTextAlpha,
-                        scTextLift: 0.0,
-                        scTextScale: 1.0,
-                        scContact: rawSample.scContact,
-                        scForce: rawSample.scForce,
-                        scHitIndex: rawSample.scHitIndex,
-                        scResultAlpha: rawSample.scResultAlpha,
-                    }
-                } else rawSample
+                }
             }
         },
     }

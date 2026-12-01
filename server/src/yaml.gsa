@@ -13,7 +13,7 @@ use std.codec.{
     Value, VNull, VBool, VInt, VFloat, VStr, VArr, VObj,
     Decoder, DecodeErr, formatErr, run, at, list, oneOf, (<|>)
 }
-use std.json.parse as parseJson
+use json.parse as parseJson
 use fp.Ord
 use ordmap.{OrdMap, mapEmpty, mapInsert, mapFromList, setFromList, setToAscList}
 
@@ -29,44 +29,44 @@ data YamlLine {
     },
 }
 
+// Advance past single/double-quoted spans (returning next index >= 0), or -1 if unquoted.
+def advanceQuote(s: String, n: Int, idx: Int, quote: Cell Int): Int = {
+    let c = strByteAt(s, idx);
+    let q = cellGet(quote);
+    if (q == 34) {
+        if (c == 92 && idx + 1 < n) idx + 2
+        else {
+            if (c == 34) cellSet(quote, 0) else ();
+            idx + 1
+        }
+    } else if (q == 39) {
+        if (c == 39 && idx + 1 < n && strByteAt(s, idx + 1) == 39) idx + 2
+        else {
+            if (c == 39) cellSet(quote, 0) else ();
+            idx + 1
+        }
+    } else if (c == 34 || c == 39) {
+        cellSet(quote, c);
+        idx + 1
+    } else -1
+}
+
 // Strip `# ...` comment outside single/double quotes (in YAML, `#` starts a comment
 // when at index 0 or preceded by whitespace).
 def stripLineComment(raw: String): String = {
     let n = strLen(raw);
     let i = cellNew(0);
-    let quote = cellNew(0); // 0 = none, 34 = '"', 39 = '\''
+    let quote = cellNew(0);
     let cutAt = cellNew(n);
     while (cellGet(i) < n && cellGet(cutAt) == n) {
         let idx = cellGet(i);
-        let c = strByteAt(raw, idx);
-        let q = cellGet(quote);
-        if (q == 34) {
-            if (c == 92 && idx + 1 < n) {
-                cellSet(i, idx + 2)
-            } else {
-                if (c == 34) cellSet(quote, 0) else ();
-                cellSet(i, idx + 1)
-            }
-        } else if (q == 39) {
-            if (c == 39) {
-                if (idx + 1 < n && strByteAt(raw, idx + 1) == 39) {
-                    cellSet(i, idx + 2)
-                } else {
-                    cellSet(quote, 0);
-                    cellSet(i, idx + 1)
-                }
-            } else {
-                cellSet(i, idx + 1)
-            }
+        let next = advanceQuote(raw, n, idx, quote);
+        if (next >= 0) {
+            cellSet(i, next)
+        } else if (strByteAt(raw, idx) == 35 && (idx == 0 || strByteAt(raw, idx - 1) == 32 || strByteAt(raw, idx - 1) == 9)) {
+            cellSet(cutAt, idx)
         } else {
-            if (c == 34 || c == 39) {
-                cellSet(quote, c);
-                cellSet(i, idx + 1)
-            } else if (c == 35 && (idx == 0 || strByteAt(raw, idx - 1) == 32 || strByteAt(raw, idx - 1) == 9)) {
-                cellSet(cutAt, idx)
-            } else {
-                cellSet(i, idx + 1)
-            }
+            cellSet(i, idx + 1)
         }
     };
     strSlice(raw, 0, cellGet(cutAt))
@@ -167,28 +167,13 @@ def splitTopLevelFlow(inner: String, sepByte: Int): List String = {
         let acc = cellNew(Nil);
         while (cellGet(i) < n) {
             let idx = cellGet(i);
-            let c = strByteAt(trimmed, idx);
-            let q = cellGet(quote);
-            if (q == 34) {
-                if (c == 92 && idx + 1 < n) cellSet(i, idx + 2)
-                else {
-                    if (c == 34) cellSet(quote, 0) else ();
-                    cellSet(i, idx + 1)
-                }
-            } else if (q == 39) {
-                if (c == 39 && idx + 1 < n && strByteAt(trimmed, idx + 1) == 39) cellSet(i, idx + 2)
-                else {
-                    if (c == 39) cellSet(quote, 0) else ();
-                    cellSet(i, idx + 1)
-                }
-            } else {
-                if (c == 34 || c == 39) {
-                    cellSet(quote, c)
-                } else if (c == 91 || c == 123) {
-                    cellSet(depth, cellGet(depth) + 1)
-                } else if (c == 93 || c == 125) {
-                    cellSet(depth, cellGet(depth) - 1)
-                } else if (c == sepByte && cellGet(depth) == 0) {
+            let next = advanceQuote(trimmed, n, idx, quote);
+            if (next >= 0) cellSet(i, next)
+            else {
+                let c = strByteAt(trimmed, idx);
+                if (c == 91 || c == 123) cellSet(depth, cellGet(depth) + 1)
+                else if (c == 93 || c == 125) cellSet(depth, cellGet(depth) - 1)
+                else if (c == sepByte && cellGet(depth) == 0) {
                     let seg = strTrim(strSlice(trimmed, cellGet(start), idx));
                     if (strLen(seg) > 0) cellSet(acc, Cons(seg, cellGet(acc))) else ();
                     cellSet(start, idx + 1)
@@ -212,28 +197,14 @@ def findMappingColon(s: String): Option Int = {
     let found = cellNew(-1);
     while (cellGet(i) < n && cellGet(found) < 0) {
         let idx = cellGet(i);
-        let c = strByteAt(s, idx);
-        let q = cellGet(quote);
-        if (q == 34) {
-            if (c == 92 && idx + 1 < n) cellSet(i, idx + 2)
-            else {
-                if (c == 34) cellSet(quote, 0) else ();
-                cellSet(i, idx + 1)
-            }
-        } else if (q == 39) {
-            if (c == 39 && idx + 1 < n && strByteAt(s, idx + 1) == 39) cellSet(i, idx + 2)
-            else {
-                if (c == 39) cellSet(quote, 0) else ();
-                cellSet(i, idx + 1)
-            }
-        } else {
-            if (c == 34 || c == 39) cellSet(quote, c)
-            else if (c == 91 || c == 123) cellSet(depth, cellGet(depth) + 1)
+        let next = advanceQuote(s, n, idx, quote);
+        if (next >= 0) cellSet(i, next)
+        else {
+            let c = strByteAt(s, idx);
+            if (c == 91 || c == 123) cellSet(depth, cellGet(depth) + 1)
             else if (c == 93 || c == 125) cellSet(depth, cellGet(depth) - 1)
-            else if (c == 58 && cellGet(depth) == 0) {
-                if (idx + 1 == n || strByteAt(s, idx + 1) == 32 || strByteAt(s, idx + 1) == 9) {
-                    cellSet(found, idx)
-                } else ()
+            else if (c == 58 && cellGet(depth) == 0 && (idx + 1 == n || strByteAt(s, idx + 1) == 32 || strByteAt(s, idx + 1) == 9)) {
+                cellSet(found, idx)
             } else ();
             cellSet(i, idx + 1)
         }
@@ -382,7 +353,7 @@ def parseBlockSequence(lines: Vec YamlLine, pos: Cell Int, seqIndent: Int): Resu
                 } else match findMappingColon(afterDash) {
                     Some(cIdx) -> {
                         // Compact mapping inside sequence item: `- key: val` (+ optional sibling keys at indent > seqIndent)
-                        match parseFirstInlineMapPair(lines, pos, seqIndent, ln.lineNo, afterDash, cIdx) {
+                        match parseMapEntry(lines, pos, ln.lineNo, afterDash, cIdx, (nextLn) -> nextLn.indent > seqIndent + 2 || (isSequenceLine(nextLn.text) && nextLn.indent > seqIndent)) {
                             Err(e) -> cellSet(err, Some(e)),
                             Ok(firstPair) -> {
                                 let nextIdx = cellGet(pos);
@@ -415,35 +386,32 @@ def parseBlockSequence(lines: Vec YamlLine, pos: Cell Int, seqIndent: Int): Resu
     }
 }
 
-def parseFirstInlineMapPair(
+def parseMapEntry(
     lines: Vec YamlLine,
     pos: Cell Int,
-    parentIndent: Int,
     lineNo: Int,
     entryText: String,
-    colonIdx: Int
-): Result (String, Value) String = {
-    let key = parseKeyToken(strSlice(entryText, 0, colonIdx))?;
-    let valRaw = strTrim(strSlice(entryText, colonIdx + 1, strLen(entryText)));
-    if (strLen(valRaw) > 0) {
-        let v = parseInlineValue(valRaw, lineNo)?;
-        Ok((key, v))
-    } else {
-        let nextIdx = cellGet(pos);
-        if (nextIdx >= vecLen(lines)) {
-            Ok((key, VNull))
-        } else {
-            let nextLn = vecGetOr(lines, nextIdx, dummyLine());
-            // Inside `- key:`, a nested block must be strictly deeper than `parentIndent + 2` (or sequence deeper than `parentIndent`)
-            if (nextLn.indent > parentIndent + 2 || (isSequenceLine(nextLn.text) && nextLn.indent > parentIndent)) {
-                let v = parseNodeAt(lines, pos)?;
+    colonIdx: Int,
+    isNestedChild: YamlLine -> Bool
+): Result (String, Value) String =
+    match parseKeyToken(strSlice(entryText, 0, colonIdx)) {
+        Err(ke) -> Err("line " + intToStr(lineNo) + ": " + ke),
+        Ok(key) -> {
+            let valRaw = strTrim(strSlice(entryText, colonIdx + 1, strLen(entryText)));
+            if (strLen(valRaw) > 0) {
+                let v = parseInlineValue(valRaw, lineNo)?;
                 Ok((key, v))
             } else {
-                Ok((key, VNull))
+                let nextIdx = cellGet(pos);
+                if (nextIdx < vecLen(lines) && isNestedChild(vecGetOr(lines, nextIdx, dummyLine()))) {
+                    let v = parseNodeAt(lines, pos)?;
+                    Ok((key, v))
+                } else {
+                    Ok((key, VNull))
+                }
             }
-        }
+        },
     }
-}
 
 def parseBlockMapping(
     lines: Vec YamlLine,
@@ -464,37 +432,12 @@ def parseBlockMapping(
             if (ln.indent != mapIndent || isSequenceLine(ln.text)) {
                 cellSet(looping, false)
             } else match findMappingColon(ln.text) {
-                None -> {
-                    cellSet(err, Some("line " + intToStr(ln.lineNo) + ": expected ':' in YAML mapping, got: " + ln.text))
-                },
+                None -> cellSet(err, Some("line " + intToStr(ln.lineNo) + ": expected ':' in YAML mapping, got: " + ln.text)),
                 Some(cIdx) -> {
                     cellSet(pos, idx + 1);
-                    match parseKeyToken(strSlice(ln.text, 0, cIdx)) {
-                        Err(ke) -> cellSet(err, Some("line " + intToStr(ln.lineNo) + ": " + ke)),
-                        Ok(key) -> {
-                            let valRaw = strTrim(strSlice(ln.text, cIdx + 1, strLen(ln.text)));
-                            if (strLen(valRaw) > 0) {
-                                match parseInlineValue(valRaw, ln.lineNo) {
-                                    Ok(v) -> cellSet(acc, Cons((key, v), cellGet(acc))),
-                                    Err(ve) -> cellSet(err, Some(ve)),
-                                }
-                            } else {
-                                let nextIdx = cellGet(pos);
-                                if (nextIdx >= vecLen(lines)) {
-                                    cellSet(acc, Cons((key, VNull), cellGet(acc)))
-                                } else {
-                                    let nextLn = vecGetOr(lines, nextIdx, dummyLine());
-                                    if (nextLn.indent > mapIndent || (nextLn.indent == mapIndent && isSequenceLine(nextLn.text))) {
-                                        match parseNodeAt(lines, pos) {
-                                            Ok(v) -> cellSet(acc, Cons((key, v), cellGet(acc))),
-                                            Err(ve) -> cellSet(err, Some(ve)),
-                                        }
-                                    } else {
-                                        cellSet(acc, Cons((key, VNull), cellGet(acc)))
-                                    }
-                                }
-                            }
-                        },
+                    match parseMapEntry(lines, pos, ln.lineNo, ln.text, cIdx, (nextLn) -> nextLn.indent > mapIndent || (nextLn.indent == mapIndent && isSequenceLine(nextLn.text))) {
+                        Ok(pair) -> cellSet(acc, Cons(pair, cellGet(acc))),
+                        Err(e) -> cellSet(err, Some(e)),
                     }
                 },
             }

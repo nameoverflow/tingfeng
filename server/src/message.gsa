@@ -9,7 +9,7 @@ use std.codec.{
     Decoder, (|>), (<|>),
     succeed, int, str, bool, oneOf, at, atOpt, req, opt, withDefault, tagged
 }
-use std.json.{toJson, decodeString}
+use json.{toJson, decodeString}
 use ordmap.OrdMap
 use entity.{
     EquipSlot, decodeEquipSlot,
@@ -595,17 +595,10 @@ instance Encode CombatMessage {
     }
 }
 
-pub data CombatEventKind {
+pub data CombatEventKind : Eq {
     CombatEventNormal,
     CombatEventActiveSkill,
     CombatEventEffectTick,
-}
-
-pub def combatEventKindEq(a: CombatEventKind, b: CombatEventKind): Bool = match (a, b) {
-    (CombatEventNormal, CombatEventNormal) -> true,
-    (CombatEventActiveSkill, CombatEventActiveSkill) -> true,
-    (CombatEventEffectTick, CombatEventEffectTick) -> true,
-    _ -> false,
 }
 
 pub def combatEventKindText(k: CombatEventKind): String = match k {
@@ -614,19 +607,11 @@ pub def combatEventKindText(k: CombatEventKind): String = match k {
     CombatEventEffectTick -> "effect_tick",
 }
 
-pub data CombatResult {
+pub data CombatResult : Eq {
     CombatHit,
     CombatDodge,
     CombatParry,
     CombatEffect,
-}
-
-pub def combatResultEq(a: CombatResult, b: CombatResult): Bool = match (a, b) {
-    (CombatHit, CombatHit) -> true,
-    (CombatDodge, CombatDodge) -> true,
-    (CombatParry, CombatParry) -> true,
-    (CombatEffect, CombatEffect) -> true,
-    _ -> false,
 }
 
 pub def combatResultText(r: CombatResult): String = match r {

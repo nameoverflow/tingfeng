@@ -12,13 +12,8 @@ use prelude.{
     optOr, listContainsStr, listNthOr, listConcatMap, intRange
 }
 use ordmap.{OrdMap, mapEmpty, mapLookup, mapLookupOr, mapKeys, mapFromList}
+use crema.gfx.{Vec2, vec2}
 use protocol.{vLookup, vFloat, fStr, fFloat, fFloatOr}
-
-pub data HandShape {
-    HandFist,
-    HandPalm,
-    HandFinger,
-}
 
 pub data CombatStyle {
     StyleFist,
@@ -35,8 +30,6 @@ def styleRank(s: CombatStyle): Int = match s {
     StyleSpear -> 3,
     StyleStaff -> 4,
 }
-
-pub def styleEq(a: CombatStyle, b: CombatStyle): Bool = styleRank(a) == styleRank(b)
 
 instance Ord CombatStyle {
     def compare(a, b) = compare(styleRank(a), styleRank(b))
@@ -68,51 +61,49 @@ pub data WeaponVisual {
     WeaponStaff,
 }
 
-def weaponRank(w: WeaponVisual): Int = match w {
-    WeaponUnarmed -> 0,
-    WeaponBracers -> 1,
-    WeaponGauntlets -> 2,
-    WeaponJian -> 3,
-    WeaponNarrowSword -> 4,
-    WeaponSaber -> 5,
-    WeaponSpear -> 6,
-    WeaponStaff -> 7,
+data WeaponSpec {
+    wsRank: Int,
+    wsText: String,
+    wsLabel: String,
+    wsGrip: Bool,
+    wsRig: CombatStyle,
+    wsTipLen: Float,
+    wsTasselKind: String,
+    wsTasselOff: Option Float,
 }
 
-pub def weaponEq(a: WeaponVisual, b: WeaponVisual): Bool = weaponRank(a) == weaponRank(b)
+def mkWpn(
+    rank: Int, text: String, lbl: String, grip: Bool,
+    rig: CombatStyle, tipLen: Float, tasselKind: String, tasselOff: Option Float
+): WeaponSpec = WeaponSpec {
+    wsRank: rank, wsText: text, wsLabel: lbl, wsGrip: grip,
+    wsRig: rig, wsTipLen: tipLen, wsTasselKind: tasselKind, wsTasselOff: tasselOff,
+}
+
+def weaponSpec(w: WeaponVisual): WeaponSpec = match w {
+    WeaponUnarmed     -> mkWpn(0, "unarmed",      "空手",     false, StyleFist,  0.0,              "",      None),
+    WeaponBracers     -> mkWpn(1, "bracers",      "精铁护腕", false, StyleFist,  0.0,              "",      None),
+    WeaponGauntlets   -> mkWpn(2, "gauntlets",    "裂石护手", false, StyleFist,  0.0,              "",      None),
+    WeaponJian        -> mkWpn(3, "jian",         "青钢剑",   true,  StyleSword, svgSwordLength(), "sword", Some(-9.0)),
+    WeaponNarrowSword -> mkWpn(4, "narrow_sword", "白刃剑",   true,  StyleSword, 80.0,             "sword", Some(-8.5)),
+    WeaponSaber       -> mkWpn(5, "saber",        "雁翎刀",   true,  StyleBlade, 68.0,             "",      None),
+    WeaponSpear       -> mkWpn(6, "spear",        "红缨枪",   true,  StyleSpear, 100.0,            "spear", Some(74.0)),
+    WeaponStaff       -> mkWpn(7, "staff",        "齐眉棍",   true,  StyleStaff, 92.0,             "",      None),
+}
+
+pub def weaponEq(a: WeaponVisual, b: WeaponVisual): Bool = weaponSpec(a).wsRank == weaponSpec(b).wsRank
 
 pub def allWeaponVisuals(): List WeaponVisual = [
-    WeaponUnarmed,
-    WeaponBracers,
-    WeaponGauntlets,
-    WeaponJian,
-    WeaponNarrowSword,
-    WeaponSaber,
-    WeaponSpear,
-    WeaponStaff
+    WeaponUnarmed, WeaponBracers, WeaponGauntlets, WeaponJian,
+    WeaponNarrowSword, WeaponSaber, WeaponSpear, WeaponStaff
 ]
 
-pub def weaponVisualText(w: WeaponVisual): String = match w {
-    WeaponUnarmed -> "unarmed",
-    WeaponBracers -> "bracers",
-    WeaponGauntlets -> "gauntlets",
-    WeaponJian -> "jian",
-    WeaponNarrowSword -> "narrow_sword",
-    WeaponSaber -> "saber",
-    WeaponSpear -> "spear",
-    WeaponStaff -> "staff",
-}
-
-pub def weaponVisualLabel(w: WeaponVisual): String = match w {
-    WeaponUnarmed -> "空手",
-    WeaponBracers -> "精铁护腕",
-    WeaponGauntlets -> "裂石护手",
-    WeaponJian -> "青钢剑",
-    WeaponNarrowSword -> "白刃剑",
-    WeaponSaber -> "雁翎刀",
-    WeaponSpear -> "红缨枪",
-    WeaponStaff -> "齐眉棍",
-}
+pub def weaponVisualText(w: WeaponVisual): String = weaponSpec(w).wsText
+pub def weaponVisualLabel(w: WeaponVisual): String = weaponSpec(w).wsLabel
+pub def weaponUsesGrip(w: WeaponVisual): Bool = weaponSpec(w).wsGrip
+pub def weaponRigStyle(w: WeaponVisual): CombatStyle = weaponSpec(w).wsRig
+pub def weaponTipLength(w: WeaponVisual): Float = weaponSpec(w).wsTipLen
+pub def weaponTasselKind(w: WeaponVisual): String = weaponSpec(w).wsTasselKind
 
 pub def defaultWeaponForStyle(s: CombatStyle): WeaponVisual = match s {
     StyleSword -> WeaponJian,
@@ -133,40 +124,6 @@ pub def parseWeaponVisual(raw: String, fallbackStyle: CombatStyle): WeaponVisual
     else if (raw == "staff" || raw == "stick") WeaponStaff
     else defaultWeaponForStyle(fallbackStyle)
 
-pub def weaponUsesGrip(w: WeaponVisual): Bool = match w {
-    WeaponJian -> true,
-    WeaponNarrowSword -> true,
-    WeaponSaber -> true,
-    WeaponSpear -> true,
-    WeaponStaff -> true,
-    _ -> false,
-}
-
-pub def weaponRigStyle(w: WeaponVisual): CombatStyle = match w {
-    WeaponJian -> StyleSword,
-    WeaponNarrowSword -> StyleSword,
-    WeaponSaber -> StyleBlade,
-    WeaponSpear -> StyleSpear,
-    WeaponStaff -> StyleStaff,
-    _ -> StyleFist,
-}
-
-pub def weaponTipLength(w: WeaponVisual): Float = match w {
-    WeaponJian -> svgSwordLength(),
-    WeaponNarrowSword -> 80.0,
-    WeaponSaber -> 68.0,
-    WeaponSpear -> 100.0,
-    WeaponStaff -> 92.0,
-    _ -> 0.0,
-}
-
-pub def weaponTasselKind(w: WeaponVisual): String = match w {
-    WeaponJian -> "sword",
-    WeaponNarrowSword -> "sword",
-    WeaponSpear -> "spear",
-    _ -> "",
-}
-
 pub data VisualProfile {
     ProfileMale,
     ProfileFemale,
@@ -176,11 +133,6 @@ pub def profileEq(a: VisualProfile, b: VisualProfile): Bool = match (a, b) {
     (ProfileMale, ProfileMale) -> true,
     (ProfileFemale, ProfileFemale) -> true,
     _ -> false,
-}
-
-pub def visualProfileText(p: VisualProfile): String = match p {
-    ProfileMale -> "male",
-    ProfileFemale -> "female",
 }
 
 pub def parseVisualProfile(raw: String): VisualProfile =
@@ -221,7 +173,6 @@ pub data PoseParams {
         ppKnees: (Float, Float),
         ppBlade: Float,
         ppTassel: (Float, Float),
-        ppHands: (HandShape, HandShape),
     },
 }
 
@@ -237,7 +188,6 @@ data PartialParams {
         pmKnees: Option (Float, Float),
         pmBlade: Option Float,
         pmTassel: Option (Float, Float),
-        pmHands: Option (HandShape, HandShape),
     },
 }
 
@@ -252,7 +202,6 @@ def emptyPartial(): PartialParams = MkPartialParams {
     pmKnees: None,
     pmBlade: None,
     pmTassel: None,
-    pmHands: None,
 }
 
 def applyPartial(p: PartialParams, base: PoseParams): PoseParams = MkPoseParams {
@@ -266,7 +215,6 @@ def applyPartial(p: PartialParams, base: PoseParams): PoseParams = MkPoseParams 
     ppKnees: optOr(p.pmKnees, base.ppKnees),
     ppBlade: optOr(p.pmBlade, base.ppBlade),
     ppTassel: optOr(p.pmTassel, base.ppTassel),
-    ppHands: optOr(p.pmHands, base.ppHands),
 }
 
 data PoseDef {
@@ -306,14 +254,13 @@ pub data SvgPose {
         spBlade: Float,
         spFootPlanted: Bool,
         spBackFootPlanted: Bool,
-        spHands: (HandShape, HandShape),
         spBones: Bones,
     },
 }
 
 pub data ShapePrim {
     SCircle(Float, Float, Float, Option String, Float),
-    SPoly(List (Float, Float), Option String, Float),
+    SPoly(List Vec2, Option String, Float),
 }
 
 pub data JoinPatch {
@@ -400,7 +347,6 @@ def blendParams(a: PoseParams, b: PoseParams, amt: Float): PoseParams =
             ppKnees: if (amt < 0.5) a.ppKnees else b.ppKnees,
             ppBlade: lerpAngle(a.ppBlade, b.ppBlade, amt),
             ppTassel: pt(a.ppTassel, b.ppTassel),
-            ppHands: if (amt < 0.5) a.ppHands else b.ppHands,
         }
     }
 
@@ -481,7 +427,6 @@ def poseFromParams(b: Bones, params: PoseParams): SvgPose = {
         spBlade: params.ppBlade,
         spFootPlanted: isPlanted(params.ppFoot),
         spBackFootPlanted: isPlanted(params.ppBackFoot),
-        spHands: params.ppHands,
         spBones: b,
     }
 }
@@ -501,27 +446,11 @@ def defaultBaseParams(): PoseParams = MkPoseParams {
     ppKnees: (1.0, 1.0),
     ppBlade: -40.0,
     ppTassel: (-20.0, -10.0),
-    ppHands: (HandFist, HandFist),
 }
 
 def decodeFloatPair(v: Value): Option (Float, Float) = match v {
     VArr(Cons(a, Cons(b, Nil))) -> match (vFloat(a), vFloat(b)) {
         (Some(x), Some(y)) -> Some((x, y)),
-        _ -> None,
-    },
-    _ -> None,
-}
-
-def decodeHand(v: Value): Option HandShape = match v {
-    VStr("palm") -> Some(HandPalm),
-    VStr("finger") -> Some(HandFinger),
-    VStr(_) -> Some(HandFist),
-    _ -> None,
-}
-
-def decodeHandPair(v: Value): Option (HandShape, HandShape) = match v {
-    VArr(Cons(a, Cons(b, Nil))) -> match (decodeHand(a), decodeHand(b)) {
-        (Some(h1), Some(h2)) -> Some((h1, h2)),
         _ -> None,
     },
     _ -> None,
@@ -558,7 +487,6 @@ def decodePartial(v: Value): PartialParams = match v {
         pmKnees: optFieldPair(fs, "knees"),
         pmBlade: fFloat(fs, "blade"),
         pmTassel: optFieldPair(fs, "tassel"),
-        pmHands: match vLookup(fs, "hands") { Some(hv) -> decodeHandPair(hv), None -> None },
     },
     _ -> emptyPartial(),
 }
@@ -704,7 +632,6 @@ pub def idleBreathPose(lib: PoseLibrary, rig: CombatStyle, clockMs: Float): SvgP
         ppKnees: p.ppKnees,
         ppBlade: p.ppBlade + drift * 3.0 - breath * 1.2,
         ppTassel: p.ppTassel,
-        ppHands: p.ppHands,
     })
 }
 
@@ -727,9 +654,19 @@ pub def shiftPose(p: SvgPose, dx: Float, dy: Float): SvgPose = {
         spBlade: p.spBlade,
         spFootPlanted: p.spFootPlanted,
         spBackFootPlanted: p.spBackFootPlanted,
-        spHands: p.spHands,
         spBones: p.spBones,
     }
+}
+
+pub def withBlade(p: SvgPose, blade: Float): SvgPose = MkSvgPose {
+    spNeck: p.spNeck, spHead: p.spHead, spShoulder: p.spShoulder, spHip: p.spHip,
+    spBackElbow: p.spBackElbow, spBackHand: p.spBackHand,
+    spElbow: p.spElbow, spHand: p.spHand,
+    spBackKnee: p.spBackKnee, spBackFoot: p.spBackFoot,
+    spKnee: p.spKnee, spFoot: p.spFoot,
+    spTassel: p.spTassel, spBlade: blade,
+    spFootPlanted: p.spFootPlanted, spBackFootPlanted: p.spBackFootPlanted,
+    spBones: p.spBones,
 }
 
 pub def reachWith(pose: SvgPose, isHand: Bool, target: (Float, Float)): SvgPose =
@@ -752,34 +689,21 @@ pub def reachWith(pose: SvgPose, isHand: Bool, target: (Float, Float)): SvgPose 
                 } else pose;
             let newRoot = if (isHand) shifted.spShoulder else shifted.spHip;
             let (jSolved, eSolved) = solveTwoBone(newRoot, target, lenA, lenB, bend);
-            if (isHand) {
-                MkSvgPose {
-                    spNeck: shifted.spNeck, spHead: shifted.spHead, spShoulder: shifted.spShoulder, spHip: shifted.spHip,
-                    spBackElbow: shifted.spBackElbow, spBackHand: shifted.spBackHand,
-                    spElbow: jSolved, spHand: eSolved,
-                    spBackKnee: shifted.spBackKnee, spBackFoot: shifted.spBackFoot,
-                    spKnee: shifted.spKnee, spFoot: shifted.spFoot,
-                    spTassel: shifted.spTassel, spBlade: shifted.spBlade,
-                    spFootPlanted: shifted.spFootPlanted, spBackFootPlanted: shifted.spBackFootPlanted,
-                    spHands: shifted.spHands, spBones: shifted.spBones,
-                }
-            } else {
-                MkSvgPose {
-                    spNeck: shifted.spNeck, spHead: shifted.spHead, spShoulder: shifted.spShoulder, spHip: shifted.spHip,
-                    spBackElbow: shifted.spBackElbow, spBackHand: shifted.spBackHand,
-                    spElbow: shifted.spElbow, spHand: shifted.spHand,
-                    spBackKnee: shifted.spBackKnee, spBackFoot: shifted.spBackFoot,
-                    spKnee: jSolved, spFoot: eSolved,
-                    spTassel: shifted.spTassel, spBlade: shifted.spBlade,
-                    spFootPlanted: false, spBackFootPlanted: shifted.spBackFootPlanted,
-                    spHands: shifted.spHands, spBones: shifted.spBones,
-                }
+            MkSvgPose {
+                spNeck: shifted.spNeck, spHead: shifted.spHead, spShoulder: shifted.spShoulder, spHip: shifted.spHip,
+                spBackElbow: shifted.spBackElbow, spBackHand: shifted.spBackHand,
+                spElbow: if (isHand) jSolved else shifted.spElbow,
+                spHand: if (isHand) eSolved else shifted.spHand,
+                spBackKnee: shifted.spBackKnee, spBackFoot: shifted.spBackFoot,
+                spKnee: if (isHand) shifted.spKnee else jSolved,
+                spFoot: if (isHand) shifted.spFoot else eSolved,
+                spTassel: shifted.spTassel, spBlade: shifted.spBlade,
+                spFootPlanted: if (isHand) shifted.spFootPlanted else false,
+                spBackFootPlanted: shifted.spBackFootPlanted,
+                spBones: shifted.spBones,
             }
         },
     }
-
-pub def swordTipOf(p: SvgPose): (Float, Float) =
-    ptAdd(p.spHand, dirVec(p.spBlade), svgSwordLength())
 
 pub def swordPommelOf(p: SvgPose): (Float, Float) =
     ptAdd(p.spHand, dirVec(p.spBlade), -9.0)
@@ -789,12 +713,11 @@ pub def weaponTipOf(p: SvgPose, w: WeaponVisual): (Float, Float) = {
     if (l > 0.5) ptAdd(p.spHand, dirVec(p.spBlade), l) else p.spHand
 }
 
-pub def weaponTasselAnchor(p: SvgPose, w: WeaponVisual): Option (Float, Float) = match w {
-    WeaponJian -> Some(ptAdd(p.spHand, dirVec(p.spBlade), -9.0)),
-    WeaponNarrowSword -> Some(ptAdd(p.spHand, dirVec(p.spBlade), -8.5)),
-    WeaponSpear -> Some(ptAdd(p.spHand, dirVec(p.spBlade), 74.0)),
-    _ -> None,
-}
+pub def weaponTasselAnchor(p: SvgPose, w: WeaponVisual): Option (Float, Float) =
+    match weaponSpec(w).wsTasselOff {
+        Some(off) -> Some(ptAdd(p.spHand, dirVec(p.spBlade), off)),
+        None -> None,
+    }
 
 // ============================================================================
 // Organic Ink-Wash Silhouette Geometry (`buildActorParts`)
@@ -806,9 +729,26 @@ def sCircle(c: (Float, Float), r: Float): ShapePrim = match c {
     (x, y) -> SCircle(x, y, r, None, 1.0),
 }
 
-def sPoly(pts: List (Float, Float)): ShapePrim = SPoly(pts, None, 1.0)
+def sPoly(pts: List Vec2): ShapePrim = SPoly(pts, None, 1.0)
 
-def taperPts(a: (Float, Float), b: (Float, Float), ra: Float, rb: Float): List (Float, Float) = {
+def listToArray(xs: List a, n: Int, d: a): MutArray a = {
+    let arr = arrayNew(maxInt(1, n), d);
+    let cur = cellNew(xs);
+    let i = cellNew(0);
+    while (cellGet(i) < n) {
+        match cellGet(cur) {
+            Cons(v, rest) -> {
+                arraySet(arr, cellGet(i), v);
+                cellSet(i, cellGet(i) + 1);
+                cellSet(cur, rest)
+            },
+            Nil -> cellSet(i, n),
+        }
+    };
+    arr
+}
+
+def taperPts(a: (Float, Float), b: (Float, Float), ra: Float, rb: Float): List Vec2 = {
     let d = ptSub(b, a);
     let (dx, dy) = d;
     let l = ptLen(d);
@@ -821,28 +761,16 @@ def taperPts(a: (Float, Float), b: (Float, Float), ra: Float, rb: Float): List (
     let m1 = (nx * c + ux * s, ny * c + uy * s);
     let m2 = (-nx * c + ux * s, -ny * c + uy * s);
     let onCircle = (o: (Float, Float), m: (Float, Float), r: Float) -> match (o, m) {
-        ((ox, oy), (mx, my)) -> (ox + mx * r, oy + my * r),
+        ((ox, oy), (mx, my)) -> vec2(ox + mx * r, oy + my * r),
     };
     [onCircle(a, m1, ra), onCircle(b, m1, rb), onCircle(b, m2, rb), onCircle(a, m2, ra)]
 }
 
-def closedCurvePts(pts: List (Float, Float)): List (Float, Float) = {
+def closedCurvePts(pts: List (Float, Float)): List Vec2 = {
     let n = listLen(pts);
-    if (n < 3) pts
+    if (n < 3) listMap(pts, (p) -> match p { (x, y) -> vec2(x, y) })
     else {
-        let arr = arrayNew(n, (0.0, 0.0));
-        let cur = cellNew(pts);
-        let idx = cellNew(0);
-        while (match cellGet(cur) { Nil -> false, _ -> true }) {
-            match cellGet(cur) {
-                Cons(p, rest) -> {
-                    arraySet(arr, cellGet(idx), p);
-                    cellSet(idx, cellGet(idx) + 1);
-                    cellSet(cur, rest)
-                },
-                Nil -> (),
-            }
-        };
+        let arr = listToArray(pts, n, (0.0, 0.0));
         let atIdx = (i: Int) -> arrayGet(arr, ((i + n) % n + n) % n);
         listConcatMap(intRange(0, n - 1), (i) -> {
             let (x0, y0) = atIdx(i - 1);
@@ -858,7 +786,7 @@ def closedCurvePts(pts: List (Float, Float)): List (Float, Float) = {
                 let u = 1.0 - t;
                 let u2 = u * u;
                 let t2 = t * t;
-                (
+                vec2(
                     u2 * u * x1 + 3.0 * u2 * t * c1x + 3.0 * u * t2 * c2x + t2 * t * x2,
                     u2 * u * y1 + 3.0 * u2 * t * c1y + 3.0 * u * t2 * c2y + t2 * t * y2
                 )
@@ -873,49 +801,15 @@ def catmull(q0: Float, q1: Float, q2: Float, q3: Float, t: Float): Float = {
     0.5 * (2.0 * q1 + (q2 - q0) * t + (2.0 * q0 - 5.0 * q1 + 4.0 * q2 - q3) * t2 + (3.0 * q1 - q0 - 3.0 * q2 + q3) * t3)
 }
 
-def listToFloatPairArray(xs: List (Float, Float), n: Int): MutArray (Float, Float) = {
-    let arr = arrayNew(maxInt(1, n), (0.0, 0.0));
-    let cur = cellNew(xs);
-    let i = cellNew(0);
-    while (cellGet(i) < n) {
-        match cellGet(cur) {
-            Cons(v, rest) -> {
-                arraySet(arr, cellGet(i), v);
-                cellSet(i, cellGet(i) + 1);
-                cellSet(cur, rest)
-            },
-            Nil -> cellSet(i, n),
-        }
-    };
-    arr
-}
-
-def listToFloatArray(xs: List Float, n: Int): MutArray Float = {
-    let arr = arrayNew(maxInt(1, n), 1.0);
-    let cur = cellNew(xs);
-    let i = cellNew(0);
-    while (cellGet(i) < n) {
-        match cellGet(cur) {
-            Cons(v, rest) -> {
-                arraySet(arr, cellGet(i), v);
-                cellSet(i, cellGet(i) + 1);
-                cellSet(cur, rest)
-            },
-            Nil -> cellSet(i, n),
-        }
-    };
-    arr
-}
-
-def ribbonPts(pts: List (Float, Float), leftW: List Float, rightW: List Float): List (Float, Float) = {
+def ribbonPts(pts: List (Float, Float), leftW: List Float, rightW: List Float): List Vec2 = {
     let n = listLen(pts);
-    if (n < 2) pts
+    if (n < 2) listMap(pts, (p) -> match p { (x, y) -> vec2(x, y) })
     else {
         let nl = listLen(leftW);
         let nr = listLen(rightW);
-        let ptArr = listToFloatPairArray(pts, n);
-        let lwArr = listToFloatArray(leftW, nl);
-        let rwArr = listToFloatArray(rightW, nr);
+        let ptArr = listToArray(pts, n, (0.0, 0.0));
+        let lwArr = listToArray(leftW, nl, 1.0);
+        let rwArr = listToArray(rightW, nr, 1.0);
         let atPt = (i: Int) -> arrayGet(ptArr, clampInt(0, n - 1, i));
         let atL = (i: Int) -> if (nl <= 0) 1.0 else arrayGet(lwArr, clampInt(0, nl - 1, i));
         let atR = (i: Int) -> if (nr <= 0) 1.0 else arrayGet(rwArr, clampInt(0, nr - 1, i));
@@ -962,8 +856,8 @@ def ribbonPts(pts: List (Float, Float), leftW: List Float, rightW: List Float): 
             let k = cellGet(idx);
             let ((px, py), hl, hr) = arrayGet(sampArr, k);
             let (dx, dy) = ptUnit(ptSub(centerAt(k + 1), centerAt(k - 1)));
-            cellSet(leftRev, Cons((px - dy * hl, py + dx * hl), cellGet(leftRev)));
-            cellSet(rightAcc, Cons((px + dy * hr, py - dx * hr), cellGet(rightAcc)));
+            cellSet(leftRev, Cons(vec2(px - dy * hl, py + dx * hl), cellGet(leftRev)));
+            cellSet(rightAcc, Cons(vec2(px + dy * hr, py - dx * hr), cellGet(rightAcc)));
             cellSet(idx, k + 1)
         };
         listAppend(listRev(cellGet(leftRev)), cellGet(rightAcc))
@@ -995,53 +889,6 @@ def organicLimb(a: (Float, Float), b: (Float, Float), prof: LimbProfile, k: Floa
         },
     }
 
-def handShapes(elbow: (Float, Float), wrist: (Float, Float), shape: HandShape, k: Float): List ShapePrim = {
-    let dir = ptUnit(ptSub(wrist, elbow));
-    let (_, ryNeg) = ptRot(dir, -90.0);
-    let (_, ryPos) = ptRot(dir, 90.0);
-    let upSide = if (ryNeg <= ryPos) -1.0 else 1.0;
-    let bend = (deg: Float) -> ptRot(dir, deg * upSide);
-    let hand = match shape {
-        HandFinger -> {
-            let c = ptAdd(wrist, dir, 3.4 * k);
-            let n = ptRot(dir, 90.0);
-            let w = 4.2 * k;
-            let h = 4.4 * k;
-            let pts = [
-                ptAdd(ptAdd(c, dir, -h), n, w * 0.8),
-                ptAdd(ptAdd(c, dir, h * 0.7), n, w),
-                ptAdd(ptAdd(c, dir, h), n, 0.0),
-                ptAdd(ptAdd(c, dir, h * 0.7), n, -w),
-                ptAdd(ptAdd(c, dir, -h), n, -w * 0.8)
-            ];
-            [sPoly(closedCurvePts(pts))]
-        },
-        HandPalm -> {
-            let f = bend(28.0);
-            let n = ptRot(f, 90.0 * upSide);
-            let points = listMap(ink_marks.palm(), (pt) -> match pt {
-                (x, y) -> ptAdd(ptAdd(wrist, f, x * k), n, y * k),
-            });
-            [sPoly(points)]
-        },
-        HandFist -> {
-            let c = ptAdd(wrist, dir, 3.6 * k);
-            let n = ptRot(dir, 90.0);
-            let w = 4.8 * k;
-            let h = 4.6 * k;
-            let pts = [
-                ptAdd(ptAdd(c, dir, -h), n, w * 0.8),
-                ptAdd(ptAdd(c, dir, h * 0.7), n, w),
-                ptAdd(ptAdd(c, dir, h), n, 0.0),
-                ptAdd(ptAdd(c, dir, h * 0.7), n, -w),
-                ptAdd(ptAdd(c, dir, -h), n, -w * 0.8)
-            ];
-            [sPoly(closedCurvePts(pts))]
-        },
-    };
-    Cons(sCircle(wrist, 3.7 * k), hand)
-}
-
 // Every hand, empty or gripping, is a plain round mass at this scale; fist,
 // palm and finger outlines only add noise to the silhouette.
 def roundHandShapes(elbow: (Float, Float), wrist: (Float, Float), k: Float): List ShapePrim = {
@@ -1064,7 +911,7 @@ def footShapes(knee: (Float, Float), ankle: (Float, Float), planted: Bool, k: Fl
     // closer to the ankle when airborne so its heel flows into the shin.
     let soleOffset = if (planted) ankleHeight() else ankleHeight() * 0.68;
     let (gx, gy) = ptAdd(ankle, (ux, uy), -soleOffset);
-    let mkPt = (x: Float, h: Float) -> (gx + fx * x * k + ux * h, gy + fy * x * k + uy * h);
+    let mkPt = (x: Float, h: Float) -> vec2(gx + fx * x * k + ux * h, gy + fy * x * k + uy * h);
     let shoe = listMap(ink_marks.shoe(), (pt) -> match pt { (x, h) -> mkPt(x, h) });
     [sCircle(ankle, 4.1 * k), sPoly(shoe)]
 }
@@ -1107,19 +954,19 @@ def femaleHeadShape(center: (Float, Float), up: (Float, Float), s: Float): Shape
         (x0, y0) -> {
             let x = x0 * s;
             let y = y0 * s;
-            (cx - uy * x - ux * y, cy + ux * x - uy * y)
+            vec2(cx - uy * x - ux * y, cy + ux * x - uy * y)
         },
     }))
 }
 
-def rotatedPoly(origin: (Float, Float), deg: Float, pts: List (Float, Float)): List (Float, Float) =
+def rotatedPoly(origin: (Float, Float), deg: Float, pts: List (Float, Float)): List Vec2 =
     match origin {
         (ox, oy) -> {
             let r = degToRad(deg);
             let c = cos(r);
             let s = sin(r);
             listMap(pts, (p) -> match p {
-                (x, y) -> (ox + x * c - y * s, oy + x * s + y * c),
+                (x, y) -> vec2(ox + x * c - y * s, oy + x * s + y * c),
             })
         },
     }
@@ -1130,14 +977,11 @@ def swingWave(phase: Float, lag: Float): Float =
 // Recede the far limbs slightly into the ground plane.
 def projectFarLimb(shapes: List ShapePrim, dy: Float): List ShapePrim = {
     let scale = 0.96;
-    let project = (x: Float, y: Float) -> (4.0 + x * scale, dy + y * scale);
     listMap(shapes, (shape) -> match shape {
-        SCircle(x, y, r, fill, alpha) -> {
-            let (px, py) = project(x, y);
-            SCircle(px, py, r * scale, fill, alpha)
-        },
+        SCircle(x, y, r, fill, alpha) ->
+            SCircle(4.0 + x * scale, dy + y * scale, r * scale, fill, alpha),
         SPoly(pts, fill, alpha) ->
-            SPoly(listMap(pts, (pt) -> match pt { (x, y) -> project(x, y) }), fill, alpha),
+            SPoly(listMap(pts, (pt) -> vec2(4.0 + pt.vx * scale, dy + pt.vy * scale)), fill, alpha),
     })
 }
 
@@ -1171,19 +1015,20 @@ def forearmArmorShapes(elbow: (Float, Float), wrist: (Float, Float), w: WeaponVi
 
 def heldWeaponShapes(p: SvgPose, w: WeaponVisual): List ShapePrim = {
     let rp = (pts: List (Float, Float)) -> rotatedPoly(p.spHand, p.spBlade, pts);
+    let boxPts = (x0: Float, x1: Float, hy: Float) -> [(x0, -hy), (x1, -hy), (x1, hy), (x0, hy)];
     match w {
         WeaponJian -> {
             let l = weaponTipLength(w);
             [
-                sPoly(rp([(-9.0, -2.0), (5.0, -2.0), (5.0, 2.0), (-9.0, 2.0)])),
-                sPoly(rp([(6.5, -7.0), (9.5, -7.0), (9.5, 7.0), (6.5, 7.0)])),
+                sPoly(rp(boxPts(-9.0, 5.0, 2.0))),
+                sPoly(rp(boxPts(6.5, 9.5, 7.0))),
                 SPoly(rp([(9.5, -2.0), (l - 8.0, -2.0), (l, 0.0), (l - 8.0, 2.0), (9.5, 2.0)]), Some("#4a575b"), 1.0)
             ]
         },
         WeaponNarrowSword -> {
             let l = weaponTipLength(w);
             [
-                sPoly(rp([(-8.5, -1.6), (5.0, -1.6), (5.0, 1.6), (-8.5, 1.6)])),
+                sPoly(rp(boxPts(-8.5, 5.0, 1.6))),
                 SPoly(rp([(6.3, -5.6), (9.0, -4.6), (9.0, 4.6), (6.3, 5.6)]), Some("#6a777b"), 1.0),
                 SPoly(rp([(9.0, -1.35), (l - 10.0, -1.1), (l, 0.0), (l - 10.0, 1.1), (9.0, 1.35)]), Some("#829094"), 1.0)
             ]
@@ -1193,42 +1038,29 @@ def heldWeaponShapes(p: SvgPose, w: WeaponVisual): List ShapePrim = {
             let (rcx, rcy) = ptAdd(p.spHand, dirVec(p.spBlade), -11.5);
             [
                 SCircle(rcx, rcy, 3.6, Some("#4a575b"), 1.0),
-                sPoly(rp([(-9.0, -2.3), (5.0, -2.3), (5.0, 2.3), (-9.0, 2.3)])),
-                sPoly(rp([(6.7, -6.4), (9.9, -6.4), (9.9, 6.4), (6.7, 6.4)])),
+                sPoly(rp(boxPts(-9.0, 5.0, 2.3))),
+                sPoly(rp(boxPts(6.7, 9.9, 6.4))),
                 SPoly(rp([
-                    (9.5, -2.2),
-                    (32.0, -2.8),
-                    (56.0, -4.2),
-                    (l, -3.5),
-                    (l - 4.0, 2.6),
-                    (l - 12.0, 6.8),
-                    (40.0, 5.2),
-                    (20.0, 3.4),
-                    (9.5, 2.4)
+                    (9.5, -2.2), (32.0, -2.8), (56.0, -4.2), (l, -3.5),
+                    (l - 4.0, 2.6), (l - 12.0, 6.8), (40.0, 5.2), (20.0, 3.4), (9.5, 2.4)
                 ]), Some("#4d5a5f"), 1.0)
             ]
         },
         WeaponSpear -> {
             let l = weaponTipLength(w);
             [
-                SPoly(rp([(-24.0, -1.9), (75.0, -1.9), (75.0, 1.9), (-24.0, 1.9)]), Some("#4a3a2b"), 1.0),
-                SPoly(rp([(-26.0, -2.6), (-21.0, -2.6), (-21.0, 2.6), (-26.0, 2.6)]), Some("#6b5c43"), 1.0),
-                SPoly(rp([(73.0, -3.2), (77.0, -3.2), (77.0, 3.2), (73.0, 3.2)]), Some("#8f261e"), 1.0),
-                SPoly(rp([
-                    (77.0, -2.2),
-                    (84.0, -4.8),
-                    (l, 0.0),
-                    (84.0, 4.8),
-                    (77.0, 2.2)
-                ]), Some("#66767c"), 1.0)
+                SPoly(rp(boxPts(-24.0, 75.0, 1.9)), Some("#4a3a2b"), 1.0),
+                SPoly(rp(boxPts(-26.0, -21.0, 2.6)), Some("#6b5c43"), 1.0),
+                SPoly(rp(boxPts(73.0, 77.0, 3.2)), Some("#8f261e"), 1.0),
+                SPoly(rp([(77.0, -2.2), (84.0, -4.8), (l, 0.0), (84.0, 4.8), (77.0, 2.2)]), Some("#66767c"), 1.0)
             ]
         },
         WeaponStaff -> {
             let l = weaponTipLength(w);
             [
-                SPoly(rp([(-34.0, -2.5), (l, -2.5), (l, 2.5), (-34.0, 2.5)]), Some("#5a4733"), 1.0),
-                SPoly(rp([(-35.0, -3.1), (-26.0, -3.1), (-26.0, 3.1), (-35.0, 3.1)]), Some("#85714c"), 1.0),
-                SPoly(rp([(l - 9.0, -3.1), (l + 1.0, -3.1), (l + 1.0, 3.1), (l - 9.0, 3.1)]), Some("#85714c"), 1.0)
+                SPoly(rp(boxPts(-34.0, l, 2.5)), Some("#5a4733"), 1.0),
+                SPoly(rp(boxPts(-35.0, -26.0, 3.1)), Some("#85714c"), 1.0),
+                SPoly(rp(boxPts(l - 9.0, l + 1.0, 3.1)), Some("#85714c"), 1.0)
             ]
         },
         _ -> Nil,
@@ -1282,23 +1114,25 @@ pub def buildActorParts(
     let root = ptAdd(ptAdd(headC, headUp, headR * 0.5), headBack, headR * 0.62);
     let (rx, ry) = root;
 
-    let backLegShapes = projectFarLimb(listAppend(
-        organicLimb(p.spHip, p.spBackKnee, thighProf(), k),
+    let buildLegShapes = (knee: (Float, Float), foot: (Float, Float), planted: Bool) ->
         listAppend(
-            organicLimb(p.spBackKnee, p.spBackFoot, shinProf(), k),
-            footShapes(p.spBackKnee, p.spBackFoot, p.spBackFootPlanted, k)
-        )
-    ), -7.0);
-    let freeArmRaw = listAppend(
-        organicLimb(p.spShoulder, p.spBackElbow, upperArmProf(), k),
+            organicLimb(p.spHip, knee, thighProf(), k),
+            listAppend(organicLimb(knee, foot, shinProf(), k), footShapes(knee, foot, planted, k))
+        );
+    let buildArmShapes = (elbow: (Float, Float), hand: (Float, Float), extras: List ShapePrim, useGrip: Bool) ->
         listAppend(
-            organicLimb(p.spBackElbow, p.spBackHand, forearmProf(), k),
+            organicLimb(p.spShoulder, elbow, upperArmProf(), k),
             listAppend(
-                forearmArmorShapes(p.spBackElbow, p.spBackHand, weapon, k),
-                roundHandShapes(p.spBackElbow, p.spBackHand, k)
+                organicLimb(elbow, hand, forearmProf(), k),
+                listAppend(
+                    forearmArmorShapes(elbow, hand, weapon, k),
+                    listAppend(extras, if (useGrip) gripHandShapes(elbow, hand, k) else roundHandShapes(elbow, hand, k))
+                )
             )
-        )
-    );
+        );
+
+    let backLegShapes = projectFarLimb(buildLegShapes(p.spBackKnee, p.spBackFoot, p.spBackFootPlanted), -7.0);
+    let freeArmRaw = buildArmShapes(p.spBackElbow, p.spBackHand, Nil, false);
 
     let chestR = if (maiden) 11.4 else 13.5;
     let waistR = if (maiden) 8.6 else 10.6;
@@ -1312,31 +1146,10 @@ pub def buildActorParts(
         headShape(headC, headUp, headR)
     ]);
 
-    let frontLegShapes = listAppend(
-        organicLimb(p.spHip, p.spKnee, thighProf(), k),
-        listAppend(
-            organicLimb(p.spKnee, p.spFoot, shinProf(), k),
-            footShapes(p.spKnee, p.spFoot, p.spFootPlanted, k)
-        )
-    );
+    let frontLegShapes = buildLegShapes(p.spKnee, p.spFoot, p.spFootPlanted);
 
-    let weaponShapes = heldWeaponShapes(p, weapon);
-    let frontArmor = forearmArmorShapes(p.spElbow, p.spHand, weapon, k);
     let gripping = weaponUsesGrip(weapon);
-    let weaponArmRaw = listAppend(
-        organicLimb(p.spShoulder, p.spElbow, upperArmProf(), k),
-        listAppend(
-            organicLimb(p.spElbow, p.spHand, forearmProf(), k),
-            listAppend(
-                frontArmor,
-                listAppend(
-                    weaponShapes,
-                    if (gripping) gripHandShapes(p.spElbow, p.spHand, k)
-                    else roundHandShapes(p.spElbow, p.spHand, k)
-                )
-            )
-        )
-    );
+    let weaponArmRaw = buildArmShapes(p.spElbow, p.spHand, heldWeaponShapes(p, weapon), gripping);
     // Seen from the side a fighter shows the camera one flank. Facing right,
     // the near hand is the right hand, so the player holds the weapon there.
     // Mirroring the enemy would put it in the enemy's left hand; callers pass

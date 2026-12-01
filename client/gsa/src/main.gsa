@@ -16,14 +16,14 @@ use crema.host.envHost
 use prelude.utf8Trim
 use protocol.{
     CreationChoice, PlayerAction, ActGo,
-    encodeAuthLogin, encodeLogin, encodeRequestCreationConfig, encodePlayerAction, decodeServerMsg
+    encodeAuthLogin, encodeRequestCreationConfig, encodePlayerAction, decodeServerMsg
 }
 use pose.{PoseLibrary, parsePoseLibrary}
 use catalog.{ActionCatalog, parseActionCatalog}
 use state.{
     AppPage, PageGame, PageBattleLab, PagePoseSheet, pageEq,
-    ClientCmd, CmdSendWs, CmdConnectWs, CmdCloseWs, CmdOpenConfigWs, CmdSetCursor,
-    CmdPlaySfx, CmdSaveLocal, CmdFocusInput, CmdBlurInput,
+    ClientCmd, CmdSendWs, CmdConnectWs, CmdCloseWs, CmdOpenConfigWs,
+    CmdPlaySfx, CmdSaveLocal, CmdBlurInput,
     AuthState, MkAuthState, WorldView, MkWorldView, BattleStateView, MkBattleStateView,
     ClientModel, withAuth, withWorld, withBattle, markDirty, clearDirty,
     initClientModel, stepClientFrame, applyServerMessage, setDocumentHidden,
@@ -81,10 +81,8 @@ def translateClientCmd(c: ClientCmd): Cmd ClientMsg = match c {
         cmdPerform(() -> tfHostConnectNet(modeStr, u, p))
     },
     CmdCloseWs -> cmdPerform(() -> tfHostCloseNet()),
-    CmdSetCursor(_) -> CmdNone,
     CmdPlaySfx(sfx) -> cmdPerform(() -> tfHostPlaySfx(sfx)),
     CmdSaveLocal(k, v) -> cmdPerform(() -> tfHostSaveLocal(k, v)),
-    CmdFocusInput(_, _, _, _, _, _) -> CmdNone,
     CmdBlurInput -> CmdBlurIme,
 }
 
@@ -354,100 +352,30 @@ pub def crema_init(w: Float, h: Float): Void =
         },
     }
 
+def withRt(f: Runtime ClientModel ClientMsg -> Void): Void =
+    match cellGet(runtimeRef) { Some(rt) -> f(rt), None -> () }
+
+def dispatchRt(msg: ClientMsg): Void = withRt((rt) -> rtDispatch(rt, msg))
+
 pub def crema_step_frame(dtMs: Float, w: Float, h: Float): Bool =
-    match cellGet(runtimeRef) {
-        Some(rt) -> rtStepFrame(rt, dtMs, w, h),
-        None -> false,
-    }
+    match cellGet(runtimeRef) { Some(rt) -> rtStepFrame(rt, dtMs, w, h), None -> false }
 
-pub def crema_pointer_move(x: Float, y: Float): Void =
-    match cellGet(runtimeRef) {
-        Some(rt) -> rtPointerMove(rt, x, y),
-        None -> (),
-    }
+pub def crema_pointer_move(x: Float, y: Float): Void = withRt((rt) -> rtPointerMove(rt, x, y))
+pub def crema_pointer_click(x: Float, y: Float): Void = withRt((rt) -> rtPointerClick(rt, x, y))
+pub def crema_pointer_drag(sx: Float, sy: Float, cx: Float, cy: Float, dx: Float, dy: Float): Void = withRt((rt) -> rtPointerDrag(rt, sx, sy, cx, cy, dx, dy))
+pub def crema_scroll_wheel(x: Float, y: Float, deltaY: Float): Void = withRt((rt) -> rtScrollWheel(rt, x, y, deltaY))
+pub def crema_text_input(inpId: String, valStr: String): Void = withRt((rt) -> rtTextInput(rt, inpId, valStr))
+pub def crema_text_submit(inpId: String): Void = withRt((rt) -> rtTextSubmit(rt, inpId))
+pub def crema_blur_input(): Void = withRt((rt) -> rtBlurInput(rt))
+pub def crema_key_down(keyStr: String): Void = withRt((rt) -> rtKeyDown(rt, keyStr))
 
-pub def crema_pointer_click(x: Float, y: Float): Void =
-    match cellGet(runtimeRef) {
-        Some(rt) -> rtPointerClick(rt, x, y),
-        None -> (),
-    }
-
-pub def crema_pointer_drag(sx: Float, sy: Float, cx: Float, cy: Float, dx: Float, dy: Float): Void =
-    match cellGet(runtimeRef) {
-        Some(rt) -> rtPointerDrag(rt, sx, sy, cx, cy, dx, dy),
-        None -> (),
-    }
-
-pub def crema_scroll_wheel(x: Float, y: Float, deltaY: Float): Void =
-    match cellGet(runtimeRef) {
-        Some(rt) -> rtScrollWheel(rt, x, y, deltaY),
-        None -> (),
-    }
-
-pub def crema_text_input(inpId: String, valStr: String): Void =
-    match cellGet(runtimeRef) {
-        Some(rt) -> rtTextInput(rt, inpId, valStr),
-        None -> (),
-    }
-
-pub def crema_text_submit(inpId: String): Void =
-    match cellGet(runtimeRef) {
-        Some(rt) -> rtTextSubmit(rt, inpId),
-        None -> (),
-    }
-
-pub def crema_blur_input(): Void =
-    match cellGet(runtimeRef) {
-        Some(rt) -> rtBlurInput(rt),
-        None -> (),
-    }
-
-pub def crema_key_down(keyStr: String): Void =
-    match cellGet(runtimeRef) {
-        Some(rt) -> rtKeyDown(rt, keyStr),
-        None -> (),
-    }
-
-pub def tf_on_net_open(mode: String, user: String, pass: String): Void =
-    match cellGet(runtimeRef) {
-        Some(rt) -> rtDispatch(rt, MsgNetOpen(mode, user, pass)),
-        None -> (),
-    }
-
-pub def tf_on_net_message(raw: String): Void =
-    match cellGet(runtimeRef) {
-        Some(rt) -> rtDispatch(rt, MsgNetMessage(raw)),
-        None -> (),
-    }
-
-pub def tf_on_net_close(): Void =
-    match cellGet(runtimeRef) {
-        Some(rt) -> rtDispatch(rt, MsgNetClose),
-        None -> (),
-    }
-
-pub def tf_ui_action(kind: String, a1: String, a2: String): Void =
-    match cellGet(runtimeRef) {
-        Some(rt) -> rtDispatch(rt, MsgUi(kind, a1, a2)),
-        None -> (),
-    }
-
-pub def tf_lab_cmd(cmd: String, a1: String, a2: String, a3: String, numArg: Float): Void =
-    match cellGet(runtimeRef) {
-        Some(rt) -> rtDispatch(rt, MsgLab(cmd, a1, a2, a3, numArg)),
-        None -> (),
-    }
-
-pub def tf_set_hidden(hiddenInt: Int): Void =
-    match cellGet(runtimeRef) {
-        Some(rt) -> rtDispatch(rt, MsgSetHidden(hiddenInt != 0)),
-        None -> (),
-    }
-
+pub def tf_on_net_open(mode: String, user: String, pass: String): Void = dispatchRt(MsgNetOpen(mode, user, pass))
+pub def tf_on_net_message(raw: String): Void = dispatchRt(MsgNetMessage(raw))
+pub def tf_on_net_close(): Void = dispatchRt(MsgNetClose)
+pub def tf_ui_action(kind: String, a1: String, a2: String): Void = dispatchRt(MsgUi(kind, a1, a2))
+pub def tf_lab_cmd(cmd: String, a1: String, a2: String, a3: String, numArg: Float): Void = dispatchRt(MsgLab(cmd, a1, a2, a3, numArg))
+pub def tf_set_hidden(hiddenInt: Int): Void = dispatchRt(MsgSetHidden(hiddenInt != 0))
 pub def tf_lab_state_json(): String =
-    match cellGet(runtimeRef) {
-        Some(rt) -> buildLabStateJson(rtModel(rt)),
-        None -> "{}",
-    }
+    match cellGet(runtimeRef) { Some(rt) -> buildLabStateJson(rtModel(rt)), None -> "{}" }
 
 def main(): Void = ()

@@ -21,18 +21,18 @@ use ordmap.{
     setEmpty, setMember, setInsert, setDelete, setIsEmpty, setFromList, setToAscList
 }
 use entity.{
-    EquipSlot, WeaponSlot, ArmorSlot, equipSlotEq, equipSlotToText,
-    WeaponKind, SwordWeapon, FistWeapon, BladeWeapon, SpearWeapon, StaffWeapon,
+    EquipSlot, WeaponSlot, ArmorSlot, equipSlotToText,
+    WeaponKind, weaponKindToText,
     ItemMedicine, ItemEquip, EquippedItem, MkEquippedItem,
     ItemUse, LearnArtUse, MedicineUse, EquipUse, Item,
     EffectType, DoT, HoT, Buff, DeBuff, effectTypeToText, Effect, ActiveEffect,
     ActiveSkill, AttackMove,
-    ArtType, Foundation, Internal, Lightness, Sword, Fist, Blade, Spear, Staff, artTypeEq, artTypeToText,
+    ArtType, Foundation, Internal, Lightness, Sword, Fist, Blade, Spear, Staff, artTypeToText,
     ArtTier, artTierToText, ArtRequirement, MartialArt, ArtEntity, MkArtEntity,
     CharAction, Attacking, Dialogue, Sparring,
-    CharStatus, CharAlive, CharDead, CharBattle, charStatusEq,
+    CharStatus, CharAlive, CharDead, CharBattle,
     Gender, genderToText,
-    Character, PlayerStatus, PlayerNormal, PlayerInBattle, PlayerDead, PlayerBanned, playerStatusEq,
+    Character, PlayerStatus, PlayerNormal, PlayerInBattle, PlayerDead, PlayerBanned,
     Player, DerivedStats, emptyDerivedStatSources, characterDerivedStatSources, deriveCharacterStats, deriveStats,
     appearanceDescription, appearancePortraitKey,
     characterKnownArtLevel, characterCombatRank, equippedArtLevel,
@@ -56,8 +56,8 @@ use progression.{
     battleCombatExpGain, battlePotentialGain, potentialCap
 }
 use quest.{
-    Quest, QuestReward, MkQuestReward, QuestEvent,
-    StoryTrigger, TriggerTalk, TriggerEnterRoom, TriggerKill, storyTriggerEq,
+    Quest, QuestReward, MkQuestReward, QuestRewardItem, QuestEvent,
+    StoryTrigger, TriggerTalk, TriggerEnterRoom, TriggerKill,
     StoryCondition, QuestNotStarted, QuestStageIs, QuestCompleted,
     FlagSet, FlagUnset, NpcDead, NpcAlive, HasItem, LacksItem, InMap, ArtLevelAtLeast,
     StoryAction, StoryMessage, StoryDelay, StoryTransition,
@@ -124,15 +124,9 @@ pub data PreparedActiveSkill {
     },
 }
 
-pub data BattleSyncPolicy {
+pub data BattleSyncPolicy : Eq {
     SyncEveryTick,
     SyncOnVisibleResponse,
-}
-
-def syncPolicyEq(a: BattleSyncPolicy, b: BattleSyncPolicy): Bool = match (a, b) {
-    (SyncEveryTick, SyncEveryTick) -> true,
-    (SyncOnVisibleResponse, SyncOnVisibleResponse) -> true,
-    _ -> false,
 }
 
 // ============================================================================
@@ -386,19 +380,8 @@ pub def sendPlayerInventory(pid: String): Game Void =
         tellGame(pid, InventoryMsg(player.playerMoney, summaries))
     }))
 
-pub def playerKnownArtLevel(player: Player, artId: String): Option Int = {
-    let levels = fp.listConcatMap(
-        mapElems(player.playerCharacter.charArt),
-        (knownArts) -> fp.listFilterMap(
-            knownArts,
-            (k) -> if (k.artDef == artId) Some(k.artLevel) else None
-        )
-    );
-    match levels {
-        Nil -> None,
-        _ -> Some(listMaxInt(levels, 0)),
-    }
-}
+pub def playerKnownArtLevel(player: Player, artId: String): Option Int =
+    fmap((p) -> match p { (_, e) -> e.artLevel }, playerKnownArtEntity(player, artId))
 
 pub def playerKnownArtEntity(player: Player, artId: String): Option (ArtType, ArtEntity) = {
     let matches = fp.listConcatMap(
@@ -480,7 +463,7 @@ def artToSummary(martialArtMap: OrdMap String MartialArt, player: Player, known:
         artSummaryProgress: known.artProgress,
         artSummaryNextProgress: if (lvl >= ma.artMaxLevel) 0 else artProgressRequired(lvl + 1),
         artSummaryMaxLevel: ma.artMaxLevel,
-        artSummaryIsFoundation: artTypeEq(ma.artType, Foundation),
+        artSummaryIsFoundation: ma.artType == Foundation,
         artSummaryEnabled: isEnabled,
         artSummaryFoundation: ma.artFoundation,
         artSummaryRequirements: reqSums,
@@ -525,7 +508,7 @@ pub def playerView(pid: String): Game Void =
                 match mapLookup(gs.world.chars, cid) {
                     None -> None,
                     Some(ch) ->
-                        if (!charStatusEq(ch.charStatus, CharAlive)) None
+                        if (ch.charStatus != CharAlive) None
                         else {
                             let teaches = listMap(mapToAscList(ch.charTeaches), (tp) -> match tp {
                                 (aid, maxL) -> {
@@ -722,7 +705,7 @@ def upsertKnownArtEntity(pid: String, artType: ArtType, artEnt: ArtEntity): Game
     }))
 
 def refreshEquippedArt(pid: String, artType: ArtType, artEnt: ArtEntity): Game Void =
-    whenM(!artTypeEq(artType, Foundation), () ->
+    whenM(artType != Foundation, () ->
         getsPlayer(pid) >>= ((player) ->
             match mapLookup(player.playerCharacter.charEnabled, artType) {
                 Some(en) if (en.artDef == artEnt.artDef) ->
@@ -777,7 +760,7 @@ pub def grantArtRewards(pid: String, artId: String, level: Int): Game (List Rewa
                         let at = ma.artType;
                         upsertKnownArtEntity(pid, at, learned)
                         *>> refreshEquippedArt(pid, at, learned)
-                        *>> whenM(!artTypeEq(at, Foundation), () ->
+                        *>> whenM(at != Foundation, () ->
                             getsPlayer(pid) >>= ((p2) ->
                                 whenM(optIsNone(mapLookup(p2.playerCharacter.charEnabled, at)), () ->
                                     updatePlayer(pid, overF(playerCharL() ~>> charEnabledL(), (m) -> mapInsert(m, at, learned)))
@@ -796,22 +779,32 @@ pub def grantArt(pid: String, artId: String, level: Int): Game Void =
         unlessM(listLen(rewards) == 0, () -> tellGame(pid, RewardMsg(rewards)))
     )
 
+def applyQuestReward(
+    pid: String,
+    worldItems: OrdMap String Item,
+    money: Int,
+    rewardItems: List QuestRewardItem,
+    combatExp: Int,
+    potential: Int
+): Game (List RewardSummary) =
+    whenM(money > 0, () -> updatePlayer(pid, overF(playerMoneyL(), (m) -> m + money)))
+    *>> forEachM(rewardItems, (ri) -> addInventoryItem(pid, ri.questRewardItemId, ri.questRewardItemAmount))
+    *>> grantGrowth(pid, combatExp, potential) >>= ((growth) -> {
+        let itemAndMoneyRew = MkQuestReward {
+            questRewardMoney: money,
+            questRewardItems: rewardItems,
+            questRewardCombatExp: 0,
+            questRewardPotential: 0,
+        };
+        pure(questRewardSummariesPure(worldItems, itemAndMoneyRew) <+> growth)
+    })
+
 pub def grantQuestRewardSummaries(pid: String, qid: String): Game (List RewardSummary) =
     get() >>= ((gs) -> match mapLookup(gs.world.quests, qid) {
         None -> throwStructured("quest_reward_not_found", [("questId", qid)]),
         Some(quest) -> {
             let rew = quest.questReward;
-            whenM(rew.questRewardMoney > 0, () -> updatePlayer(pid, overF(playerMoneyL(), (m) -> m + rew.questRewardMoney)))
-            *>> forEachM(rew.questRewardItems, (ri) -> addInventoryItem(pid, ri.questRewardItemId, ri.questRewardItemAmount))
-            *>> grantGrowth(pid, rew.questRewardCombatExp, rew.questRewardPotential) >>= ((growth) -> {
-                let itemAndMoneyRew = MkQuestReward {
-                    questRewardMoney: rew.questRewardMoney,
-                    questRewardItems: rew.questRewardItems,
-                    questRewardCombatExp: 0,
-                    questRewardPotential: 0,
-                };
-                pure(questRewardSummariesPure(gs.world.items, itemAndMoneyRew) <+> growth)
-            })
+            applyQuestReward(pid, gs.world.items, rew.questRewardMoney, rew.questRewardItems, rew.questRewardCombatExp, rew.questRewardPotential)
         },
     })
 
@@ -825,8 +818,7 @@ pub def completeRepeatableJob(pid: String, qid: String): Game (List RewardSummar
         None -> throwStructured("quest_reward_not_found", [("questId", qid)]),
         Some(quest) ->
             ensureStoryState(pid) >>= ((st) -> {
-                let prevStreak = optOr(mapLookup(st.storyJobStreaks, qid), 0);
-                let newStreak = prevStreak + 1;
+                let newStreak = optOr(mapLookup(st.storyJobStreaks, qid), 0) + 1;
                 let rew = quest.questReward;
                 let scaledMoney = jobStreakScale(newStreak, rew.questRewardMoney);
                 let scaledExp = jobStreakScale(newStreak, rew.questRewardCombatExp);
@@ -836,23 +828,14 @@ pub def completeRepeatableJob(pid: String, qid: String): Game (List RewardSummar
                         |> overF(storyQuestStagesL(), (qs) -> mapDelete(qs, qid))
                         |> overF(storyJobStreaksL(), (js) -> mapInsert(js, qid, newStreak))
                 ))
-                *>> whenM(scaledMoney > 0, () -> updatePlayer(pid, overF(playerMoneyL(), (mon) -> mon + scaledMoney)))
-                *>> forEachM(rew.questRewardItems, (ri) -> addInventoryItem(pid, ri.questRewardItemId, ri.questRewardItemAmount))
-                *>> grantGrowth(pid, scaledExp, scaledPot) >>= ((growth) -> {
-                    let scaledItemsAndMoney = MkQuestReward {
-                        questRewardMoney: scaledMoney,
-                        questRewardItems: rew.questRewardItems,
-                        questRewardCombatExp: 0,
-                        questRewardPotential: 0,
-                    };
-                    let sums = questRewardSummariesPure(gs.world.items, scaledItemsAndMoney);
+                *>> applyQuestReward(pid, gs.world.items, scaledMoney, rew.questRewardItems, scaledExp, scaledPot) >>= ((sums) ->
                     tellGame(pid, SystemMsg(MkSystemMessage {
                         systemMessageKey: "job_completed",
                         systemMessageParams: mapFromList([("job", quest.questName), ("streak", intToStr(newStreak))]),
                     }))
                     *>> markPlayerDirty(pid)
-                    *>> pure(sums <+> growth)
-                })
+                    *>> pure(sums)
+                )
             }),
     })
 
@@ -877,11 +860,7 @@ def defaultVisualForStyle(st: String): String =
 pub def combatStyleForCharacter(char: Character): String =
     match mapLookup(char.charEquipped, WeaponSlot) {
         Some(eq) -> match eq.equippedWeaponKind {
-            Some(SwordWeapon) -> "sword",
-            Some(BladeWeapon) -> "blade",
-            Some(SpearWeapon) -> "spear",
-            Some(StaffWeapon) -> "staff",
-            Some(FistWeapon) -> "fist",
+            Some(wk) -> weaponKindToText(wk),
             None -> enabledMeleeStyle(char),
         },
         None -> enabledMeleeStyle(char),
@@ -891,14 +870,7 @@ pub def weaponVisualForCharacter(char: Character): String =
     match mapLookup(char.charEquipped, WeaponSlot) {
         Some(eq) -> match eq.equippedWeaponVisual {
             Some(v) if (strLen(v) > 0) -> v,
-            _ -> match eq.equippedWeaponKind {
-                Some(SwordWeapon) -> "jian",
-                Some(BladeWeapon) -> "saber",
-                Some(SpearWeapon) -> "spear",
-                Some(StaffWeapon) -> "staff",
-                Some(FistWeapon) -> "unarmed",
-                None -> defaultVisualForStyle(enabledMeleeStyle(char)),
-            },
+            _ -> defaultVisualForStyle(combatStyleForCharacter(char)),
         },
         None -> defaultVisualForStyle(enabledMeleeStyle(char)),
     }
@@ -1062,8 +1034,8 @@ pub def storyConditionMet(pid: String, cond: StoryCondition): Game Bool =
         }),
         FlagSet(fl) -> pure(setMember(st.storyFlags, fl)),
         FlagUnset(fl) -> pure(!setMember(st.storyFlags, fl)),
-        NpcDead(cid) -> getsWorldChar(cid) >>= ((npc) -> pure(charStatusEq(npc.charStatus, CharDead))),
-        NpcAlive(cid) -> getsWorldChar(cid) >>= ((npc) -> pure(charStatusEq(npc.charStatus, CharAlive))),
+        NpcDead(cid) -> getsWorldChar(cid) >>= ((npc) -> pure(npc.charStatus == CharDead)),
+        NpcAlive(cid) -> getsWorldChar(cid) >>= ((npc) -> pure(npc.charStatus == CharAlive)),
         HasItem(iid) -> getsPlayer(pid) >>= ((p) -> pure(optOr(mapLookup(p.playerInventory, iid), 0) > 0)),
         LacksItem(iid) -> getsPlayer(pid) >>= ((p) -> pure(optOr(mapLookup(p.playerInventory, iid), 0) <= 0)),
         InMap(mid) -> getsPlayer(pid) >>= ((p) -> {
@@ -1153,7 +1125,7 @@ def executeOneStoryAction(pid: String, elapsedMs: Int, act: StoryAction): Game (
         getsPlayer(pid) >>= ((player) -> match playerKnownArtEntity(player, aid) {
             None -> pure(Nil),
             Some((at, known)) ->
-                if (artTypeEq(at, Foundation)) pure(Nil)
+                if (at == Foundation) pure(Nil)
                 else {
                     let newLv = maxInt(1, floorDiv(known.artLevel, 2));
                     let updated = MkArtEntity { artDef: known.artDef, artLevel: newLv, artProgress: 0 };
@@ -1215,7 +1187,7 @@ pub def runStoryTrigger(pid: String, trigger: StoryTrigger): Game Bool =
     *>> get() >>= ((gs) -> {
         let allEvents = fp.listConcatMap(mapElems(gs.world.quests), (q) -> q.questEvents);
         filterM(allEvents, (ev) ->
-            if (!storyTriggerEq(ev.questEventTrigger, trigger)) pure(false)
+            if (ev.questEventTrigger != trigger) pure(false)
             else allM(ev.questEventConditions, (c) -> storyConditionMet(pid, c))
         ) >>= ((matches) -> match matches {
             Nil -> pure(false),
@@ -1247,7 +1219,7 @@ pub def playerMove(pid: String, dir: Direction): Game Void =
 
 pub def playerTalk(pid: String, target: String): Game Void =
     getsRoomCharacter(pid, target, Dialogue) >>= ((npc) -> {
-        let talkable = setMember(npc.charActions, Dialogue) && charStatusEq(npc.charStatus, CharAlive);
+        let talkable = setMember(npc.charActions, Dialogue) && npc.charStatus == CharAlive;
         if (!talkable) throwErr(UnableToInteract(npc, Dialogue))
         else runStoryTrigger(pid, TriggerTalk(target)) >>= ((handled) ->
             if (handled) pure(())
@@ -1261,7 +1233,7 @@ pub def playerTalk(pid: String, target: String): Game Void =
 pub def playerAttack(pid: String, target: String): Game Void =
     getsPlayer(pid) >>= ((player) ->
     getsRoomCharacter(pid, target, Attacking) >>= ((npc) -> {
-        let attackable = setMember(npc.charActions, Attacking) && charStatusEq(npc.charStatus, CharAlive);
+        let attackable = setMember(npc.charActions, Attacking) && npc.charStatus == CharAlive;
         if (!attackable) throwErr(UnableToInteract(npc, Attacking))
         else usePlayerRuntime(pid) >>= ((rt) ->
             if (rt.runtimeInjuredRemaining > 0.0) {
@@ -1277,6 +1249,15 @@ pub def playerAttack(pid: String, target: String): Game Void =
         )
     }))
 
+def updateEquippedWithMsg(pid: String, f: OrdMap EquipSlot EquippedItem -> OrdMap EquipSlot EquippedItem, msg: String): Game Void =
+    updatePlayer(pid, overF(playerCharL() ~>> charEquippedL(), f))
+    *>> clampPlayerVitalsToDerived(pid)
+    *>> getsPlayer(pid) >>= ((player) ->
+        tellGame(pid, UseItemMsg(player.playerCharacter.charName, msg))
+        *>> sendPlayerStats(pid)
+        *>> markPlayerDirty(pid)
+    )
+
 def equipItemWithMsg(pid: String, item: Item, eq: ItemEquip, msg: String): Game Void = {
     let equipped = MkEquippedItem {
         equippedItemId: item.itemId,
@@ -1285,23 +1266,11 @@ def equipItemWithMsg(pid: String, item: Item, eq: ItemEquip, msg: String): Game 
         equippedWeaponVisual: eq.equipWeaponVisual,
         equippedModifiers: eq.equipModifiers,
     };
-    updatePlayer(pid, overF(playerCharL() ~>> charEquippedL(), (m) -> mapInsert(m, eq.equipSlot, equipped)))
-    *>> clampPlayerVitalsToDerived(pid)
-    *>> getsPlayer(pid) >>= ((player) ->
-        tellGame(pid, UseItemMsg(player.playerCharacter.charName, msg))
-        *>> sendPlayerStats(pid)
-        *>> markPlayerDirty(pid)
-    )
+    updateEquippedWithMsg(pid, (m) -> mapInsert(m, eq.equipSlot, equipped), msg)
 }
 
 def unequipSlotWithMsg(pid: String, slot: EquipSlot, msg: String): Game Void =
-    updatePlayer(pid, overF(playerCharL() ~>> charEquippedL(), (m) -> mapDelete(m, slot)))
-    *>> clampPlayerVitalsToDerived(pid)
-    *>> getsPlayer(pid) >>= ((player) ->
-        tellGame(pid, UseItemMsg(player.playerCharacter.charName, msg))
-        *>> sendPlayerStats(pid)
-        *>> markPlayerDirty(pid)
-    )
+    updateEquippedWithMsg(pid, (m) -> mapDelete(m, slot), msg)
 
 pub def playerEquipItem(pid: String, iid: String): Game Void =
     getsPlayer(pid) >>= ((player) ->
@@ -1412,7 +1381,7 @@ def resolveShopMerchant(pid: String, maybeMerchant: Option String, iid: String):
                 get() >>= ((gs) -> {
                     let matching = fp.listFilterMap(visIds, (cid) ->
                         match mapLookup(gs.world.chars, cid) {
-                            Some(ch) if (charStatusEq(ch.charStatus, CharAlive) && mapMember(ch.charShop, iid)) -> Some(ch),
+                            Some(ch) if (ch.charStatus == CharAlive && mapMember(ch.charShop, iid)) -> Some(ch),
                             _ -> None,
                         }
                     );
@@ -1520,7 +1489,7 @@ def addKnownArtProgress(pid: String, ma: MartialArt, sourceCap: Option Int, gain
 def gainArtProgress(pid: String, ma: MartialArt, sourceCap: Option Int, gain: Int): Game (List RewardSummary) =
     addKnownArtProgress(pid, ma, sourceCap, gain) >>= ((rew1) ->
     getsPlayer(pid) >>= ((player) -> {
-        let fndStep = if (artTypeEq(ma.artType, Foundation)) pure(None) else knownFoundationArt(player, ma);
+        let fndStep = if (ma.artType == Foundation) pure(None) else knownFoundationArt(player, ma);
         fndStep >>= ((fndOpt) -> match fndOpt {
             None -> pure(rew1),
             Some((fArt, _)) ->
@@ -1537,7 +1506,7 @@ def currentRoomInsight(pid: String, artType: ArtType): Game (Int, Int) =
         match world.lookupWorldRoom(gs.world, mid, pos) {
             Some(room) -> match room.roomInsight {
                 Some(ri) -> {
-                    let applies = listLen(ri.roomInsightArts) == 0 || listAny(ri.roomInsightArts, (t) -> artTypeEq(t, artType));
+                    let applies = listLen(ri.roomInsightArts) == 0 || listAny(ri.roomInsightArts, (t) -> t == artType);
                     if (applies) pure((maxInt(0, ri.roomInsightBonus), maxInt(0, ri.roomInsightJingDiscount)))
                     else pure((0, 0))
                 },
@@ -1579,6 +1548,8 @@ def consumePracticeBody(pid: String, ma: MartialArt, level: Int): Game Void =
         let ch = player.playerCharacter;
         let vit = deriveStats(player).dsVitality;
         match ma.artType {
+            Foundation -> pure(()),
+            Lightness -> pure(()),
             Internal -> {
                 let cost = practiceQiCost(level);
                 if (ch.charQi < cost) {
@@ -1587,7 +1558,7 @@ def consumePracticeBody(pid: String, ma: MartialArt, level: Int): Game Void =
                     updatePlayer(pid, overF(playerCharL() ~>> charQiL(), (q) -> q - cost))
                 }
             },
-            Sword -> {
+            _ -> {
                 let cost = practiceHpCost(level, vit);
                 if (cost > 0 && ch.charHP <= cost) {
                     throwStructured("not_enough_hp", [("required", intToStr(cost + 1)), ("current", intToStr(ch.charHP))])
@@ -1595,45 +1566,12 @@ def consumePracticeBody(pid: String, ma: MartialArt, level: Int): Game Void =
                     updatePlayer(pid, overF(playerCharL() ~>> charHpL(), (h) -> h - cost))
                 }
             },
-            Blade -> {
-                let cost = practiceHpCost(level, vit);
-                if (cost > 0 && ch.charHP <= cost) {
-                    throwStructured("not_enough_hp", [("required", intToStr(cost + 1)), ("current", intToStr(ch.charHP))])
-                } else {
-                    updatePlayer(pid, overF(playerCharL() ~>> charHpL(), (h) -> h - cost))
-                }
-            },
-            Spear -> {
-                let cost = practiceHpCost(level, vit);
-                if (cost > 0 && ch.charHP <= cost) {
-                    throwStructured("not_enough_hp", [("required", intToStr(cost + 1)), ("current", intToStr(ch.charHP))])
-                } else {
-                    updatePlayer(pid, overF(playerCharL() ~>> charHpL(), (h) -> h - cost))
-                }
-            },
-            Staff -> {
-                let cost = practiceHpCost(level, vit);
-                if (cost > 0 && ch.charHP <= cost) {
-                    throwStructured("not_enough_hp", [("required", intToStr(cost + 1)), ("current", intToStr(ch.charHP))])
-                } else {
-                    updatePlayer(pid, overF(playerCharL() ~>> charHpL(), (h) -> h - cost))
-                }
-            },
-            Fist -> {
-                let cost = practiceHpCost(level, vit);
-                if (cost > 0 && ch.charHP <= cost) {
-                    throwStructured("not_enough_hp", [("required", intToStr(cost + 1)), ("current", intToStr(ch.charHP))])
-                } else {
-                    updatePlayer(pid, overF(playerCharL() ~>> charHpL(), (h) -> h - cost))
-                }
-            },
-            _ -> pure(()),
         }
     })
 
 pub def practiceStep(pid: String, artId: String): Game Void =
     lookupMartialArt("martial_art_not_found_training", artId) >>= ((ma) ->
-        if (artTypeEq(ma.artType, Foundation)) {
+        if (ma.artType == Foundation) {
             throwStructured("foundation_art_cannot_train", [("art", ma.artName)])
         } else {
             getsPlayer(pid) >>= ((player) ->
@@ -1764,7 +1702,7 @@ pub def studyStep(pid: String, iid: String): Game Void =
 
 pub def researchStep(pid: String, artId: String): Game Void =
     lookupMartialArt("martial_art_not_found_research", artId) >>= ((ma) ->
-        if (artTypeEq(ma.artType, Foundation)) {
+        if (ma.artType == Foundation) {
             throwStructured("foundation_art_cannot_research", [("art", ma.artName)])
         } else {
             getsPlayer(pid) >>= ((player) ->
@@ -1859,9 +1797,6 @@ pub def startTraining(pid: String, act: TrainingAction, times: Int): Game Void =
 pub def playerLearnArt(pid: String, teacherId: String, artId: String, times: Int): Game Void =
     startTraining(pid, TrainLearn(teacherId, artId), times)
 
-pub def playerPracticeArt(pid: String, artId: String): Game Void =
-    startTraining(pid, TrainPractice(artId), 1)
-
 pub def playerStudyItem(pid: String, iid: String): Game Void =
     startTraining(pid, TrainStudy(iid), 1)
 
@@ -1902,7 +1837,7 @@ pub def tickTraining(dt: Float): Game Void =
             (pid, task) ->
                 get() >>= ((curGs) -> {
                     let isNormal = match mapLookup(curGs.players, pid) {
-                        Some(pl) -> playerStatusEq(pl.playerStatus, PlayerNormal),
+                        Some(pl) -> pl.playerStatus == PlayerNormal,
                         None -> false,
                     };
                     let timer = task.busyTimer - dt;
@@ -1950,7 +1885,7 @@ pub def playerEnableArt(pid: String, expectedType: ArtType, artId: String): Game
     get() >>= ((gs) -> match mapLookup(gs.world.martialArts, artId) {
         None -> throwStructured("martial_art_not_found", [("artId", artId)]),
         Some(ma) ->
-            if (!artTypeEq(ma.artType, expectedType)) {
+            if (ma.artType != expectedType) {
                 throwStructured("enable_art_type_mismatch", [
                     ("art", ma.artName),
                     ("expected", artTypeToText(expectedType)),
@@ -1960,7 +1895,7 @@ pub def playerEnableArt(pid: String, expectedType: ArtType, artId: String): Game
                 getsPlayer(pid) >>= ((player) -> match playerKnownArtEntity(player, artId) {
                     None -> throwStructured("art_not_learned", [("art", ma.artName)]),
                     Some((_, artEnt)) ->
-                        if (artTypeEq(expectedType, Foundation)) {
+                        if (expectedType == Foundation) {
                             throwStructured("foundation_art_cannot_enable", [("artId", artId)])
                         } else {
                             updatePlayer(pid, overF(playerCharL() ~>> charEnabledL(), (m) -> mapInsert(m, expectedType, artEnt)))
@@ -2002,9 +1937,6 @@ def writeBattleEnemyToWorld(status: CharStatus, battle: Battle): Game Void = {
     let enemy = battleEnemyCharacter(battle) |> setF(charStatusL(), status);
     overL(gsWorldL() ~>> worldCharsL(), (m) -> mapInsert(m, enemy.charId, enemy))
 }
-
-def syncBattleEnemyToWorld(battle: Battle): Game Void =
-    writeBattleEnemyToWorld(CharBattle, battle)
 
 pub def releasePlayerBattleLock(pid: String, gs: GameState): GameState = {
     let isolated = setMember(gs.isolatedBattles, pid);
@@ -2139,7 +2071,7 @@ pub def playerPerformActiveSkill(pid: String, targetSkillId: String): Game Void 
                                         if (enemyDefeated || playerDefeated) {
                                             battleSettlement(enemyDefeated, b2)
                                         } else {
-                                            syncBattleEnemyToWorld(b2)
+                                            writeBattleEnemyToWorld(CharBattle, b2)
                                             *>> overL(gsBattlesL(), (m) -> mapInsert(m, pid, b2))
                                             *>> sendBattleSnapshot(pid, b2)
                                         }
@@ -2167,7 +2099,7 @@ pub def updateBattleWith(
                 let effExpired =
                     mapSize(b2.battleState.battleEffects) < mapSize(battle.battleState.battleEffects)
                     || mapSize(b2.battleEnemyState.battleEffects) < mapSize(battle.battleEnemyState.battleEffects);
-                let shouldSync = syncPolicyEq(policy, SyncEveryTick) || battleOver || listLen(msgs) > 0 || cdExpired || effExpired;
+                let shouldSync = policy == SyncEveryTick || battleOver || listLen(msgs) > 0 || cdExpired || effExpired;
                 tell(msgs)
                 *>> whenM(shouldSync, () -> sendBattleStats(pid, b2))
                 *>> (
@@ -2177,7 +2109,7 @@ pub def updateBattleWith(
                     } else {
                         get() >>= ((curGs) -> {
                             let isolated = setMember(curGs.isolatedBattles, pid);
-                            unlessM(isolated, () -> syncBattleEnemyToWorld(b2))
+                            unlessM(isolated, () -> writeBattleEnemyToWorld(CharBattle, b2))
                             *>> overL(gsBattlesL(), (m) -> mapInsert(m, bid, b2))
                         })
                     }
@@ -2196,9 +2128,6 @@ pub def tickBattlesWith(policy: BattleSyncPolicy, combatTick: Float -> Combat Bo
 
 pub def tickBattleMaintenance(dt: Float): Game Void =
     tickBattlesWith(SyncOnVisibleResponse, flushBattleMaintenanceTick, dt)
-
-pub def tickBattleActions(dt: Float): Game Void =
-    tickBattlesWith(SyncOnVisibleResponse, flushBattleActionTick, dt)
 
 def reviveCharacter(ch: Character): Character = {
     let d = deriveCharacterStats(ch, 0, emptyDerivedStatSources());
@@ -2257,8 +2186,8 @@ pub def tickPlayerRecovery(dt: Float): Game Void =
                     None -> false,
                 };
                 let st = player.playerStatus;
-                let outOfCombat = playerStatusEq(st, PlayerNormal);
-                let activeStatus = outOfCombat || playerStatusEq(st, PlayerInBattle);
+                let outOfCombat = st == PlayerNormal;
+                let activeStatus = outOfCombat || st == PlayerInBattle;
                 if (!activeStatus) pure(())
                 else {
                     let wasInjured = rt.runtimeInjuredRemaining > 0.0;
@@ -2310,11 +2239,18 @@ pub def onGameTick(dt: Float): Game Void =
     *>> tickPlayerRecovery(dt)
 
 pub def onBattleTick(dt: Float): Game Void =
-    tickBattleActions(dt)
+    tickBattlesWith(SyncOnVisibleResponse, flushBattleActionTick, dt)
 
 // ============================================================================
 // Top-Level Action Dispatcher (`processPlayerAction`)
 // ============================================================================
+
+def processCommonQueryCmd(pid: String, cmd: String): Game Void =
+    if (cmd == "quests") playerQuestLog(pid)
+    else if (cmd == "inventory") sendPlayerInventory(pid)
+    else if (cmd == "arts") playerArts(pid)
+    else if (cmd == "map") playerMapOverview(pid)
+    else pure(())
 
 pub def processNormalAction(pid: String, action: PlayerAction): Game Void = match action {
     Go(dir) -> haltTraining(pid) *>> playerMove(pid, dir),
@@ -2343,23 +2279,14 @@ pub def processNormalAction(pid: String, action: PlayerAction): Game Void = matc
         }),
     Other(cmd) ->
         if (cmd == "halt") haltTraining(pid)
-        else if (cmd == "quests") playerQuestLog(pid)
-        else if (cmd == "inventory") sendPlayerInventory(pid)
-        else if (cmd == "arts") playerArts(pid)
-        else if (cmd == "map") playerMapOverview(pid)
         else if (cmd == "view") playerView(pid)
-        else pure(()),
+        else processCommonQueryCmd(pid, cmd),
     _ -> pure(()),
 }
 
 pub def processBattleAction(pid: String, action: PlayerAction): Game Void = match action {
     Perform(sid) -> playerPerformActiveSkill(pid, sid),
-    Other(cmd) ->
-        if (cmd == "quests") playerQuestLog(pid)
-        else if (cmd == "inventory") sendPlayerInventory(pid)
-        else if (cmd == "arts") playerArts(pid)
-        else if (cmd == "map") playerMapOverview(pid)
-        else pure(()),
+    Other(cmd) -> processCommonQueryCmd(pid, cmd),
     _ -> pure(()),
 }
 

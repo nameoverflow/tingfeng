@@ -1,7 +1,8 @@
 // Higher-Kinded & Multi-Param Effect Prelude (`fp`), built on Geisha's `std.control`
 // (Kind checking, Superclasses `Functor -> Applicative -> Monad`, Multi-Param Concepts & FunDeps).
 
-use std.option.{Option, Some, None}
+use std.option.{Option, Some, None, unwrapOr, isSome, isNone}
+use std.math.{floor, ceil}
 use std.result.{Result, Ok, Err}
 use std.list.{listRev, listAppend, listLen, listNth}
 use std.buf.{bufNew, bufPushByte, bufToString}
@@ -31,16 +32,6 @@ pub concept Ord a {
 
 pub def ordEq(a: t, b: t): Bool = match compare(a, b) {
     EqOrd -> true,
-    _ -> false,
-}
-
-pub def ordLt(a: t, b: t): Bool = match compare(a, b) {
-    Lt -> true,
-    _ -> false,
-}
-
-pub def ordGt(a: t, b: t): Bool = match compare(a, b) {
-    Gt -> true,
     _ -> false,
 }
 
@@ -112,11 +103,6 @@ instance Monoid (List a) {
 }
 
 // Superclass expansion: `Monoid a` automatically entails `Semigroup a` (`<+>`)!
-pub def mconcat(xs: List a): a = match xs {
-    Nil -> empty(),
-    Cons(h, t) -> h <+> mconcat(t),
-}
-
 pub def foldMapList(xs: List a, f: a -> m): m = match xs {
     Nil -> empty(),
     Cons(h, t) -> f(h) <+> foldMapList(t, f),
@@ -134,12 +120,9 @@ pub concept MonadRng m : Monad m {
     def rollRange(lo: Int, hi: Int): m Int
 }
 
-// Sequencing & Kleisli operators (`*>>` avoids clashing with Int bitwise `>>`)
+// Sequencing operator (`*>>` avoids clashing with Int bitwise `>>`)
 pub def (*>>)(ma: m a, mb: m b): m b =
     ma >>= (_) -> mb
-
-pub def (>=>)(f: a -> m b, g: b -> m c): a -> m c =
-    (x) -> f(x) >>= g
 
 // Polymorphic monadic traversals over any `Monad m` / `MonadRng m`
 pub def pickRandom(xs: List a): m (Option a) =
@@ -184,10 +167,6 @@ pub def whenM(cond: Bool, action: () -> m Void): m Void =
 
 pub def unlessM(cond: Bool, action: () -> m Void): m Void =
     if (!cond) action() else pure(())
-
-pub def replicateM(n: Int, action: () -> m Void): m Void =
-    if (n <= 0) pure(())
-    else action() >>= (_) -> replicateM(n - 1, action)
 
 // ============================================================================
 // First-Class Composable Lenses (`Lens s a`) + Polymorphic `MonadState` Zooming
@@ -245,15 +224,9 @@ pub def floorDiv(a: Int, b: Int): Int = {
     else q
 }
 
-pub def floorInt(x: Float): Int = {
-    let t = floatToInt(x);
-    if (intToFloat(t) > x) t - 1 else t
-}
+pub def floorInt(x: Float): Int = floatToInt(floor(x))
 
-pub def ceilInt(x: Float): Int = {
-    let t = floatToInt(x);
-    if (intToFloat(t) < x) t + 1 else t
-}
+pub def ceilInt(x: Float): Int = floatToInt(ceil(x))
 
 pub def roundInt(x: Float): Int = {
     let f = floorInt(x);
@@ -264,49 +237,24 @@ pub def roundInt(x: Float): Int = {
     else f + 1
 }
 
-pub def optOr(opt: Option a, fallback: a): a = match opt {
-    Some(x) -> x,
-    None -> fallback,
-}
+pub def optOr(opt: Option a, fallback: a): a = unwrapOr(opt, fallback)
 
 pub def optOrElse(opt: Option a, fallback: Option a): Option a = match opt {
     Some(x) -> Some(x),
     None -> fallback,
 }
 
-pub def optIsSome(opt: Option a): Bool = match opt {
-    Some(_) -> true,
-    None -> false,
-}
+pub def optIsSome(opt: Option a): Bool = isSome(opt)
 
-pub def optIsNone(opt: Option a): Bool = match opt {
-    Some(_) -> false,
-    None -> true,
-}
-
-pub def listHead(xs: List a): Option a = match xs {
-    Nil -> None,
-    Cons(h, _) -> Some(h),
-}
-
-pub def listLast(xs: List a): Option a = match xs {
-    Nil -> None,
-    Cons(h, Nil) -> Some(h),
-    Cons(_, t) -> listLast(t),
-}
+pub def optIsNone(opt: Option a): Bool = isNone(opt)
 
 pub def listFind(xs: List a, pred: a -> Bool): Option a = match xs {
     Nil -> None,
     Cons(h, t) -> if (pred(h)) Some(h) else listFind(t, pred),
 }
 
-def listFindIndexLoop(xs: List a, pred: a -> Bool, idx: Int): Option Int = match xs {
-    Nil -> None,
-    Cons(h, t) -> if (pred(h)) Some(idx) else listFindIndexLoop(t, pred, idx + 1),
-}
-
-pub def listFindIndex(xs: List a, pred: a -> Bool): Option Int =
-    listFindIndexLoop(xs, pred, 0)
+pub def listForEach(xs: List a, f: a -> Void): Void =
+    std.list.listFold(xs, (), (_, x) -> f(x))
 
 def filterMapLoop(xs: List a, f: a -> Option b, acc: List b): List b = match xs {
     Nil -> listRev(acc),
@@ -371,27 +319,6 @@ pub def strToUpperAscii(s: String): String = {
         cellSet(i, cellGet(i) + 1)
     };
     bufToString(b)
-}
-
-pub def strContains(haystack: String, needle: String): Bool = {
-    let hl = strLen(haystack);
-    let nl = strLen(needle);
-    if (nl == 0) true
-    else if (nl > hl) false
-    else {
-        let limit = hl - nl;
-        let i = cellNew(0);
-        let found = cellNew(false);
-        while (cellGet(i) <= limit && !cellGet(found)) {
-            let cur = cellGet(i);
-            if (strSlice(haystack, cur, cur + nl) == needle) {
-                cellSet(found, true)
-            } else {
-                cellSet(i, cur + 1)
-            }
-        };
-        cellGet(found)
-    }
 }
 
 pub def utf8CharCount(s: String): Int = {

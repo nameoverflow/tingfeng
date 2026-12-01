@@ -14,7 +14,7 @@ use std.codec.{
     Encode, encode, object, (:=), i64Val,
     Decoder, (|>), succeed, int, i64, str, list, opt, req, withDefault
 }
-use std.json.{toJson, decodeString}
+use json.{toJson, decodeString}
 use sqlite.{
     Db, Stmt, StepRow, StepDone,
     openDb, closeDb, execSimple, withStmt, stmtReset, stmtBindAll, stmtStep, walCheckpoint,
@@ -30,11 +30,11 @@ use fp.{
 }
 use ordmap.{
     OrdMap,
-    mapEmpty, mapSize, mapLookup, mapMember, mapInsert, mapDelete, mapUpdate, mapFilterWithKey, mapMap, mapMapMaybeWithKey, mapKeys, mapToAscList,
+    mapEmpty, mapSize, mapLookup, mapMember, mapInsert, mapDelete, mapUpdate, mapFilterWithKey, mapMap, mapMapMaybeWithKey, mapElems,
     setDelete, setInsert
 }
 use entity.{
-    EquipSlot, equipSlotEq, equipSlotToText, equipSlotFromText,
+    EquipSlot, equipSlotToText, equipSlotFromText,
     EquippedItem, MkEquippedItem, ItemUse, EquipUse,
     ArtType, artTypeToText, parseArtTypeKey, ArtEntity, decodeArtEntity,
     Gender, decodeGender, InnateAttrs, decodeInnateAttrs, clampAppearanceScore,
@@ -378,7 +378,7 @@ pub def applyPlayerSaveToGameState(save: PlayerSave, gs: GameState): GameState =
                 else match mapLookup(gs.world.items, savedItemId) {
                     None -> None,
                     Some(item) -> match item.itemUse {
-                        Some(EquipUse(eq)) if (equipSlotEq(eq.equipSlot, slot)) ->
+                        Some(EquipUse(eq)) if (eq.equipSlot == slot) ->
                             Some(MkEquippedItem {
                                 equippedItemId: savedItemId,
                                 equippedSlot: slot,
@@ -676,43 +676,30 @@ def stepStmtDone(st: Stmt): Result Void SqlErr =
         Ok(StepRow) -> stepStmtDone(st),
     }
 
+def sqlStrErr(res: Result a SqlErr): Result a String = match res {
+    Ok(v) -> Ok(v),
+    Err(e) -> Err(formatSqlErr(e)),
+}
+
+def execSaveBatch(st: Stmt, ts: Int64, saves: List PlayerSave, count: Int): Result Int SqlErr =
+    match saves {
+        Nil -> Ok(count),
+        Cons(s, rest) -> {
+            let _ = stmtReset(st)?;
+            let _ = stmtBindAll(st, playerSaveParams(s, ts))?;
+            let _ = stepStmtDone(st)?;
+            execSaveBatch(st, ts, rest, count + 1)
+        },
+    }
+
 pub def savePlayerBatchDb(db: Db, saves: List PlayerSave): Result Int String =
     match saves {
         Nil -> Ok(0),
         _ -> {
             let ts = nowMs();
-            match withTx(db, () ->
-                withStmt(db, upsertPlayerSql(), (st) -> {
-                    let count = cellNew(0);
-                    let cur = cellNew(saves);
-                    let errCell: Cell (Option SqlErr) = cellNew(None);
-                    while (match cellGet(cur) { Nil -> false, _ -> match cellGet(errCell) { None -> true, Some(_) -> false } }) {
-                        match cellGet(cur) {
-                            Cons(s, rest) -> {
-                                match stmtReset(st) {
-                                    Err(e) -> cellSet(errCell, Some(e)),
-                                    Ok(_) -> match stmtBindAll(st, playerSaveParams(s, ts)) {
-                                        Err(e) -> cellSet(errCell, Some(e)),
-                                        Ok(_) -> match stepStmtDone(st) {
-                                            Err(e) -> cellSet(errCell, Some(e)),
-                                            Ok(_) -> cellSet(count, cellGet(count) + 1),
-                                        },
-                                    },
-                                };
-                                cellSet(cur, rest)
-                            },
-                            Nil -> (),
-                        }
-                    };
-                    match cellGet(errCell) {
-                        Some(e) -> Err(e),
-                        None -> Ok(cellGet(count)),
-                    }
-                })
-            ) {
-                Ok(n) -> Ok(n),
-                Err(e) -> Err(formatSqlErr(e)),
-            }
+            sqlStrErr(withTx(db, () ->
+                withStmt(db, upsertPlayerSql(), (st) -> execSaveBatch(st, ts, saves, 0))
+            ))
         },
     }
 
@@ -738,80 +725,59 @@ pub def saveAccountAuthDb(db: Db, auth: AccountAuth): Result Void String = {
         sqlI64(auth.authLastLoginMs),
         sqlI64(nowMs()),
     ];
-    match execSql(db, upsertAccountSql(), params) {
-        Ok(_) -> Ok(()),
-        Err(e) -> Err(formatSqlErr(e)),
-    }
+    let _ = sqlStrErr(execSql(db, upsertAccountSql(), params))?;
+    Ok(())
 }
 
-pub def clearAccountTokenDb(db: Db, pid: String): Result Void String =
-    match execSql(
+pub def clearAccountTokenDb(db: Db, pid: String): Result Void String = {
+    let _ = sqlStrErr(execSql(
         db,
         "UPDATE accounts SET token_hash = NULL, token_expires_at_ms = 0, updated_at_ms = ? WHERE player_id = ?",
         [sqlI64(nowMs()), sqlText(pid)]
-    ) {
-        Ok(_) -> Ok(()),
-        Err(e) -> Err(formatSqlErr(e)),
-    }
+    ))?;
+    Ok(())
+}
 
-def loadPlayerSaveFromDbOnly(db: Db, pid: String): Result (Option PlayerSave) String =
-    match queryRows(db, "SELECT save_json FROM players WHERE player_id = ?", [sqlText(pid)]) {
-        Err(e) -> Err(formatSqlErr(e)),
-        Ok(rs) ->
-            if (rowsCount(rs) == 0) Ok(None)
-            else {
-                match rowAt(rs, 0) {
-                    Err(e) -> Err(formatSqlErr(e)),
-                    Ok(row) -> match rowGet(row, "save_json") {
-                        Err(e) -> Err(formatSqlErr(e)),
-                        Ok(rawJson) -> {
-                            let save = decodePlayerSaveJson(rawJson)?;
-                            Ok(Some(save))
-                        },
-                    },
-                }
-            },
+def loadPlayerSaveFromDbOnly(db: Db, pid: String): Result (Option PlayerSave) String = {
+    let rs = sqlStrErr(queryRows(db, "SELECT save_json FROM players WHERE player_id = ?", [sqlText(pid)]))?;
+    if (rowsCount(rs) == 0) Ok(None)
+    else {
+        let row = sqlStrErr(rowAt(rs, 0))?;
+        let rawJson = sqlStrErr(rowGet(row, "save_json"))?;
+        let save = decodePlayerSaveJson(rawJson)?;
+        Ok(Some(save))
     }
+}
 
-def loadAccountAuthFromDbOnly(db: Db, pid: String): Result (Option AccountAuth) String =
-    match queryRows(
+def loadAccountAuthFromDbOnly(db: Db, pid: String): Result (Option AccountAuth) String = {
+    let rs = sqlStrErr(queryRows(
         db,
         "SELECT player_id, salt, password_hash, token_hash, token_expires_at_ms, last_login_ms FROM accounts WHERE player_id = ?",
         [sqlText(pid)]
-    ) {
-        Err(e) -> Err(formatSqlErr(e)),
-        Ok(rs) ->
-            if (rowsCount(rs) == 0) Ok(None)
-            else match rowAt(rs, 0) {
-                Err(e) -> Err(formatSqlErr(e)),
-                Ok(row) -> {
-                    let rPid: Result String SqlErr = rowGet(row, "player_id");
-                    let rSalt: Result String SqlErr = rowGet(row, "salt");
-                    let rPw: Result String SqlErr = rowGet(row, "password_hash");
-                    let rTok: Result SqlVal SqlErr = rowGetVal(row, "token_hash");
-                    let rExp: Result Int64 SqlErr = rowGet(row, "token_expires_at_ms");
-                    let rLast: Result Int64 SqlErr = rowGet(row, "last_login_ms");
-                    match (rPid, rSalt, rPw, rTok, rExp, rLast) {
-                        (Ok(p), Ok(sa), Ok(pw), Ok(tv), Ok(ex), Ok(la)) -> {
-                            let tokOpt = match tv {
-                                SqlNull -> None,
-                                SqlText(ts) -> if (strLen(ts) > 0) Some(ts) else None,
-                                _ -> None,
-                            };
-                            Ok(Some(MkAccountAuth {
-                                authPlayerId: p,
-                                authSalt: sa,
-                                authPasswordHash: pw,
-                                authTokenHash: tokOpt,
-                                authTokenExpiresAtMs: ex,
-                                authLastLoginMs: la,
-                            }))
-                        },
-                        _ -> Err("Failed to decode account row from SQLite"),
-                    }
-                },
-            },
+    ))?;
+    if (rowsCount(rs) == 0) Ok(None)
+    else {
+        let row = sqlStrErr(rowAt(rs, 0))?;
+        let p: String = sqlStrErr(rowGet(row, "player_id"))?;
+        let sa: String = sqlStrErr(rowGet(row, "salt"))?;
+        let pw: String = sqlStrErr(rowGet(row, "password_hash"))?;
+        let tv: SqlVal = sqlStrErr(rowGetVal(row, "token_hash"))?;
+        let ex: Int64 = sqlStrErr(rowGet(row, "token_expires_at_ms"))?;
+        let la: Int64 = sqlStrErr(rowGet(row, "last_login_ms"))?;
+        let tokOpt = match tv {
+            SqlText(ts) if (strLen(ts) > 0) -> Some(ts),
+            _ -> None,
+        };
+        Ok(Some(MkAccountAuth {
+            authPlayerId: p,
+            authSalt: sa,
+            authPasswordHash: pw,
+            authTokenHash: tokOpt,
+            authTokenExpiresAtMs: ex,
+            authLastLoginMs: la,
+        }))
     }
+}
 
 def loadPlayerSaveWithLegacyDb(db: Db, saveDir: String, pid: String): Result (Option PlayerSave) String =
     match loadPlayerSaveFromDbOnly(db, pid) {
@@ -849,17 +815,15 @@ def loadAccountAuthWithLegacyDb(db: Db, saveDir: String, pid: String): Result (O
         },
     }
 
-def cleanupLegacyFiles(saveDir: String, pid: String): Void = {
-    let sp = playerSavePath(saveDir, pid);
-    if (fileExists(sp)) {
-        let _ = removeFile(sp);
-        ()
-    } else ();
-    let ap = accountAuthPath(saveDir, pid);
-    if (fileExists(ap)) {
-        let _ = removeFile(ap);
+def removeIfExists(path: String): Void =
+    if (fileExists(path)) {
+        let _ = removeFile(path);
         ()
     } else ()
+
+def cleanupLegacyFiles(saveDir: String, pid: String): Void = {
+    removeIfExists(playerSavePath(saveDir, pid));
+    removeIfExists(accountAuthPath(saveDir, pid))
 }
 
 def deletePlayerDataDb(db: Db, saveDir: String, pid: String): Result Void String = {
@@ -869,10 +833,7 @@ def deletePlayerDataDb(db: Db, saveDir: String, pid: String): Result Void String
         Ok(())
     });
     cleanupLegacyFiles(saveDir, pid);
-    match res {
-        Ok(_) -> Ok(()),
-        Err(e) -> Err(formatSqlErr(e)),
-    }
+    sqlStrErr(res)
 }
 
 // ============================================================================
@@ -890,33 +851,16 @@ pub data PersistState {
     },
 }
 
-def extractBatchValues(pairs: List (String, PlayerSave)): List PlayerSave =
-    match pairs {
-        Nil -> Nil,
-        Cons((_, sv), rest) -> Cons(sv, extractBatchValues(rest)),
-    }
-
 def collectPendingSaves(pending: Cell (OrdMap String PlayerSave)): List PlayerSave = {
     let snap = cellGet(pending);
     cellSet(pending, mapEmpty());
-    extractBatchValues(mapToAscList(snap))
+    mapElems(snap)
 }
 
-def restoreFailedBatch(pending: Cell (OrdMap String PlayerSave), batch: List PlayerSave): Void = {
-    let cur = cellNew(batch);
-    while (match cellGet(cur) { Nil -> false, _ -> true }) {
-        match cellGet(cur) {
-            Cons(sv, rest) -> {
-                let m = cellGet(pending);
-                if (!mapMember(m, sv.savePlayerId)) {
-                    cellSet(pending, mapInsert(m, sv.savePlayerId, sv))
-                } else ();
-                cellSet(cur, rest)
-            },
-            Nil -> (),
-        }
-    }
-}
+def restoreFailedBatch(pending: Cell (OrdMap String PlayerSave), batch: List PlayerSave): Void =
+    cellSet(pending, std.list.listFold(batch, cellGet(pending), (m, sv) ->
+        if (mapMember(m, sv.savePlayerId)) m else mapInsert(m, sv.savePlayerId, sv)
+    ))
 
 def flushPendingInActor(ps: PersistState): Result Int String =
     match cellGet(ps.psDb) {
@@ -968,18 +912,11 @@ pub def spawnPersistActor(saveDir: String): Result (Actor PersistState) String =
 pub def persistEnqueueSaves(persist: Actor PersistState, saves: List PlayerSave): Void =
     match saves {
         Nil -> (),
-        _ -> actorSend(persist, (ps) -> {
-            let cur = cellNew(saves);
-            while (match cellGet(cur) { Nil -> false, _ -> true }) {
-                match cellGet(cur) {
-                    Cons(s, rest) -> {
-                        cellSet(ps.psPendingSaves, mapInsert(cellGet(ps.psPendingSaves), s.savePlayerId, s));
-                        cellSet(cur, rest)
-                    },
-                    Nil -> (),
-                }
-            }
-        }),
+        _ -> actorSend(persist, (ps) ->
+            cellSet(ps.psPendingSaves, std.list.listFold(saves, cellGet(ps.psPendingSaves), (m, s) ->
+                mapInsert(m, s.savePlayerId, s)
+            ))
+        ),
     }
 
 /// Non-blocking periodic batch flush triggered by the server ticker.
@@ -1090,28 +1027,6 @@ pub def savePlayerState(saveDir: String, pid: String, gs: GameState): Void =
         },
     }
 
-pub def saveAllPlayerSaves(saveDir: String, gs: GameState): Void = {
-    let acc = cellNew(Nil);
-    let cur = cellNew(mapKeys(gs.players));
-    while (match cellGet(cur) { Nil -> false, _ -> true }) {
-        match cellGet(cur) {
-            Cons(pid, rest) -> {
-                match playerSaveFromGameState(pid, gs) {
-                    Some(s) -> cellSet(acc, Cons(s, cellGet(acc))),
-                    None -> (),
-                };
-                cellSet(cur, rest)
-            },
-            Nil -> (),
-        }
-    };
-    let _ = withServerDb(saveDir, (db) -> {
-        let _ = savePlayerBatchDb(db, cellGet(acc))?;
-        Ok(())
-    });
-    ()
-}
-
 pub def deletePlayerSave(saveDir: String, pid: String): Void = {
     let _ = withServerDb(saveDir, (db) -> deletePlayerDataDb(db, saveDir, pid));
     ()
@@ -1122,15 +1037,3 @@ pub def loadAccountAuth(saveDir: String, pid: String): Result (Option AccountAut
 
 pub def saveAccountAuth(saveDir: String, auth: AccountAuth): Result Void String =
     withServerDb(saveDir, (db) -> saveAccountAuthDb(db, auth))
-
-pub def deleteAccountAuth(saveDir: String, pid: String): Void = {
-    let _ = withServerDb(saveDir, (db) -> match execSql(db, "DELETE FROM accounts WHERE player_id = ?", [sqlText(pid)]) {
-        Ok(_) -> Ok(()),
-        Err(e) -> Err(formatSqlErr(e)),
-    });
-    let ap = accountAuthPath(saveDir, pid);
-    if (fileExists(ap)) {
-        let _ = removeFile(ap);
-        ()
-    } else ()
-}

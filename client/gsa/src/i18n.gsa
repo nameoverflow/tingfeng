@@ -1,414 +1,147 @@
 // Bilingual UI Dictionary, Martial Art Rank Titles, and System/Error Message Formatting (`i18n`).
 
 use std.option.{Option, Some, None}
-use std.map.{StrMap, strMapNew, strMapGet, strMapInsert}
+use std.list.{listFold, listMap}
+use std.map.{Map, mapNew, mapGet, mapInsert}
 use ordmap.{OrdMap, mapLookup, mapToAscList}
 use prelude.{strReplace, strToLowerAscii}
 
-pub data Locale {
-    Zh,
-    En,
-}
+pub data Locale { Zh, En }
+pub def isZh(loc: Locale): Bool = match loc { Zh -> true, En -> false }
+pub def parseLocale(raw: String): Locale = if (raw == "en") En else Zh
 
-pub def isZh(loc: Locale): Bool = match loc {
-    Zh -> true,
-    En -> false,
-}
-
-pub def localeText(loc: Locale): String = match loc {
-    Zh -> "zh",
-    En -> "en",
-}
-
-pub def parseLocale(raw: String): Locale =
-    if (raw == "en") En else Zh
-
-def buildStrMap(pairs: List (String, String)): StrMap String = {
-    let m: StrMap String = strMapNew();
-    let cur = cellNew(pairs);
-    while (match cellGet(cur) { Nil -> false, _ -> true }) {
-        match cellGet(cur) {
-            Cons((k, v), rest) -> {
-                strMapInsert(m, k, v);
-                cellSet(cur, rest)
-            },
-            Nil -> (),
-        }
-    };
-    m
-}
-
-def zhEntries(): List (String, String) = [
-    ("app.title", "听风录"),
-    ("connection.connected", "已连接"),
-    ("connection.disconnected", "未连接"),
-    ("connection.connecting", "正在连接 {user}..."),
-    ("connection.ready", "已连入江湖。"),
-    ("connection.closed", "已断开连接。"),
-    ("connection.lost", "与游戏服务端断开连接，请重新连接。"),
-    ("connection.failed", "无法连接游戏服务端，请稍后重试。"),
-    ("connection.config_failed", "无法读取身世配置，请确认服务端已启动后重试。"),
-    ("error.username_required", "请输入用户名。"),
-    ("error.password_too_short", "密码至少需要 4 个字符。"),
-    ("error.invalid_credentials", "名号或密码错误，请重试。"),
-    ("error.account_not_found", "未找到该角色存档，请先创建角色。"),
-    ("error.account_already_exists", "该名号已被注册，请直接登录或更换名号。"),
-    ("error.session_expired", "登录状态已过期，请重新登录。"),
-    ("error.user_exists", "该角色当前已在线。"),
-    ("error.not_logged_in", "尚未登录，请先进入江湖。"),
-    ("error.character_creation_config_load_failed", "身世配置读取失败：{error}"),
-    ("error.player_not_found", "未找到角色：{playerId}"),
-    ("error.battle_not_found", "当前未处于有效战斗中。"),
-    ("error.world_exception", "江湖场景异常：{detail}"),
-    ("error.combat_exception", "战斗结算异常：{detail}"),
-    ("error.other", "{detail}"),
-    ("error.martial_art_not_found", "未找到武学：{artId}"),
-    ("error.martial_art_not_found_learning", "未找到可学习的武学：{artId}"),
-    ("error.martial_art_not_found_training", "未找到可修炼的武学：{artId}"),
-    ("error.martial_art_not_found_research", "未找到可自研的武学：{artId}"),
-    ("error.learning_level_exceeds_max", "{art}最高只能修至 {max} 级。"),
-    ("error.quest_reward_not_found", "未找到任务奖励配置：{questId}"),
-    ("error.enable_art_type_mismatch", "{art}属于{actual}，不能启用到{expected}槽位。"),
-    ("error.meditate_amount_must_be_positive", "打坐消耗的内力必须大于 0。"),
-    ("error.training_times_must_be_positive", "修炼次数必须大于 0。"),
-    ("error.dev_mode_required", "测试重置需要用 MUD_DEV_MODE=1 启动 server。"),
-    ("error.unable_to_move", "不能从{room}往{direction}走。"),
-    ("error.unable_to_interact", "现在不能对{target}执行「{action}」。"),
-    ("error.item_cannot_be_used", "现在不能使用{item}。"),
-    ("error.item_not_in_inventory", "背包里没有这个物品：{itemId}"),
-    ("error.art_not_learned", "你尚未学会{art}。"),
-    ("error.art_already_max", "{art}已经修炼到顶。"),
-    ("error.foundation_art_cannot_train", "{art}不能直接修炼。"),
-    ("error.cannot_learn_art", "不能学习{art}，需要：{requirements}。"),
-    ("error.not_enough_jing", "精神不足，需要 {required}，当前 {current}。"),
-    ("error.teacher_refuses", "{teacher}：{reason}"),
-    ("error.teacher_cannot_teach_art", "{teacher}不教这门武功。"),
-    ("error.teacher_art_level_cap", "{teacher}只能把{art}教到 {max} 级。"),
-    ("error.player_busy", "正忙着，还要 {seconds} 秒。"),
-    ("error.player_injured", "伤势未愈，{seconds} 秒内不宜动手。"),
-    ("error.not_enough_hp", "气血不足，练功需要 {required}，当前 {current}。"),
-    ("error.not_enough_qi", "内力不足，需要 {required}，当前 {current}。"),
-    ("error.not_enough_potential", "潜能不足，需要 {required}，当前 {current}。"),
-    ("error.combat_exp_too_low", "实战经验不足：练到 {level} 级需要 {required}，当前 {current}。"),
-    ("error.research_too_early", "{art}要练到 {level} 级才能自行钻研。"),
-    ("error.book_exhausted", "{item}已经读不出新东西了。"),
-    ("error.book_too_advanced", "{item}太深，要先练到 {level} 级。"),
-    ("error.max_qi_at_cap", "内功火候不足，内力上限已到 {cap}。"),
-    ("error.foundation_art_cannot_research", "{art}不能自研。"),
-    ("error.foundation_art_cannot_enable", "基础功不能启用。"),
-    ("error.item_cannot_be_studied", "{item}没什么可研读的。"),
-    ("error.item_cannot_be_equipped", "{item}不能穿戴。"),
-    ("error.slot_not_equipped", "该部位当前未穿戴装备。"),
-    ("error.merchant_not_carrying_item", "此处没有出售这件物品。"),
-    ("error.not_enough_money", "碎银不足，需要 {required}，当前 {current}。"),
-    ("error.unknown", "错误：{code}"),
-    ("system.art_enabled", "启用的武功已更换。"),
-    ("system.item_bought", "在{merchant}处花费 {price} 碎银买下了{item}。"),
-    ("system.job_completed", "完成了【{job}】（当前连环第 {streak} 趟）。"),
-    ("system.combat_insight_gained", "此战略有心得，获得 {stacks} 层实战印证（后续练功/自研受益提升）。"),
-    ("system.battle_reward_none", "与{enemy}这一战，已经练不出什么长进了。"),
-    ("system.potential_full", "潜能已满（上限 {cap}），该去学些东西了。"),
-    ("system.training_finished", "{action}告一段落，共 {completed} 次。"),
-    ("system.training_halted", "{action}中止，完成了 {completed} 次。"),
-    ("system.training_stopped", "{action}停下，完成了 {completed} 次。"),
-    ("system.welcome", "已进入江湖。当前在线：{users}"),
-    ("system.user_joined", "{user} 已进入江湖。"),
-    ("system.user_disconnected", "{user} 已离开。"),
-    ("system.unknown", "系统消息：{code}"),
-    ("training.action.practice", "练功"),
-    ("training.action.learn", "学艺"),
-    ("training.action.study", "研读"),
-    ("training.action.research", "自研"),
-    ("training.action.meditate", "打坐"),
-    ("action.practice", "练功"),
-    ("action.practice_many", "练十次"),
-    ("action.research", "自研"),
-    ("action.enable", "启用"),
-    ("action.enabled", "已启用"),
-    ("action.learn", "学艺"),
-    ("action.learn_many", "学十次"),
-    ("action.study", "研读"),
-    ("action.meditate", "打坐"),
-    ("action.halt", "停下"),
-    ("action.buy", "购买"),
-    ("action.equip", "佩带"),
-    ("action.unequip", "卸下"),
-    ("action.talk", "交谈"),
-    ("action.attack", "攻击"),
-    ("action.spar", "切磋"),
-    ("action.use", "使用"),
-    ("action.send", "发送"),
-    ("action.clear", "清屏"),
-    ("action.close", "关闭"),
-    ("action.refresh", "刷新"),
-    ("art.rank.1", "初学乍练"),
-    ("art.rank.10", "粗通皮毛"),
-    ("art.rank.20", "略有小成"),
-    ("art.rank.35", "驾轻就熟"),
-    ("art.rank.50", "融会贯通"),
-    ("art.rank.70", "炉火纯青"),
-    ("art.rank.90", "登峰造极"),
-    ("art.blocker.combat_exp", "实战不足：下一级需实战经验 {required}"),
-    ("art.blocker.foundation", "已追上根基，再练只长基础功"),
-    ("art.blocker.max_level", "已至顶"),
-    ("art.level", "{level}/{max} 重"),
-    ("art.type.foundation", "基础功"),
-    ("art.type.internal", "内功"),
-    ("art.type.lightness", "轻功"),
-    ("art.type.sword", "剑法"),
-    ("art.type.fist", "拳法"),
-    ("art.type.blade", "刀法"),
-    ("art.type.spear", "枪法"),
-    ("art.type.staff", "棍法"),
-    ("panel.character", "角色"),
-    ("panel.inventory", "背包"),
-    ("panel.arts", "武学"),
-    ("panel.quest", "任务"),
-    ("panel.messages", "江湖纪事"),
-    ("panel.innate", "先天属性"),
-    ("panel.effects", "状态"),
-    ("nav.world", "江湖"),
-    ("nav.battle", "交锋"),
-    ("nav.log", "纪事"),
-    ("nav.arts", "武学"),
-    ("nav.character", "角色"),
-    ("nav.quests", "任务"),
-    ("resource.hp", "气血"),
-    ("resource.qi", "内力"),
-    ("resource.jing", "精神"),
-    ("resource.ap", "行动"),
-    ("field.money", "碎银"),
-    ("field.potential", "潜能"),
-    ("field.combat_exp", "实战经验"),
-    ("field.appearance", "容貌"),
-    ("field.combat_insight", "实战印证"),
-    ("attr.strength", "臂力"),
-    ("attr.agility", "身法"),
-    ("attr.vitality", "根骨"),
-    ("gender.male", "男"),
-    ("gender.female", "女"),
-    ("gender.unknown", "未定"),
-    ("npc.teaches", "可传武学"),
-    ("npc.teach_cap", "教到 {max} 级"),
-    ("npc.shop", "行商货架"),
-    ("inventory.equipped", "已佩带"),
-    ("quest.completed", "已完成"),
-    ("quest.active", "进行中"),
-    ("quest.reward", "奖励：{value}"),
-    ("ui.none", "暂无"),
-    ("ui.command_placeholder", "输入发言，回车发送...")
+def dictEntries(): List (String, String, String) = [
+    ("app.title", "听风录", "Tingfeng"),
+    ("connection.lost", "与游戏服务端断开连接，请重新连接。", "Disconnected from game server. Please reconnect."),
+    ("connection.failed", "无法连接游戏服务端，请稍后重试。", "Unable to reach the game server. Please retry."),
+    ("connection.config_failed", "无法读取身世配置，请确认服务端已启动后重试。", "Failed to load creation config. Ensure the server is running and retry."),
+    ("error.username_required", "请输入用户名。", "Enter a username."),
+    ("error.password_too_short", "密码至少需要 4 个字符。", "Password must be at least 4 characters."),
+    ("error.invalid_credentials", "名号或密码错误，请重试。", "Invalid username or password."),
+    ("error.account_not_found", "未找到该角色存档，请先创建角色。", "Account not found. Please create a character first."),
+    ("error.account_already_exists", "该名号已被注册，请直接登录或更换名号。", "Username already exists. Please log in instead."),
+    ("error.session_expired", "登录状态已过期，请重新登录。", "Session expired. Please log in again."),
+    ("error.user_exists", "该角色当前已在线。", "This character is already online."),
+    ("error.not_logged_in", "尚未登录，请先进入江湖。", "Not logged in."),
+    ("error.character_creation_config_load_failed", "身世配置读取失败：{error}", "Failed to load creation config: {error}"),
+    ("error.player_not_found", "未找到角色：{playerId}", "Player not found: {playerId}"),
+    ("error.battle_not_found", "当前未处于有效战斗中。", "Battle is no longer active."),
+    ("error.world_exception", "江湖场景异常：{detail}", "World error: {detail}"),
+    ("error.combat_exception", "战斗结算异常：{detail}", "Combat error: {detail}"),
+    ("error.other", "{detail}", "{detail}"),
+    ("error.martial_art_not_found", "未找到武学：{artId}", "Martial art not found: {artId}"),
+    ("error.martial_art_not_found_learning", "未找到可学习的武学：{artId}", "Martial art not found for learning: {artId}"),
+    ("error.martial_art_not_found_training", "未找到可修炼的武学：{artId}", "Martial art not found for training: {artId}"),
+    ("error.martial_art_not_found_research", "未找到可自研的武学：{artId}", "Martial art not found for research: {artId}"),
+    ("error.learning_level_exceeds_max", "{art}最高只能修至 {max} 级。", "{art} can only be learned up to level {max}."),
+    ("error.quest_reward_not_found", "未找到任务奖励配置：{questId}", "Quest reward not found: {questId}"),
+    ("error.enable_art_type_mismatch", "{art}属于{actual}，不能启用到{expected}槽位。", "{art} is {actual} and cannot fill the {expected} slot."),
+    ("error.meditate_amount_must_be_positive", "打坐消耗的内力必须大于 0。", "Meditation Qi amount must be positive."),
+    ("error.training_times_must_be_positive", "修炼次数必须大于 0。", "Training repeat count must be positive."),
+    ("error.dev_mode_required", "测试重置需要用 MUD_DEV_MODE=1 启动 server。", "Test reset requires MUD_DEV_MODE=1 on the server."),
+    ("error.unable_to_move", "不能从{room}往{direction}走。", "Cannot move {direction} from {room}."),
+    ("error.unable_to_interact", "现在不能对{target}执行「{action}」。", "Cannot {action} {target} right now."),
+    ("error.item_cannot_be_used", "现在不能使用{item}。", "Cannot use {item} right now."),
+    ("error.item_not_in_inventory", "背包里没有这个物品：{itemId}", "Item not in bag: {itemId}"),
+    ("error.art_not_learned", "你尚未学会{art}。", "You have not learned {art} yet."),
+    ("error.art_already_max", "{art}已经修炼到顶。", "{art} is already at max level."),
+    ("error.foundation_art_cannot_train", "{art}不能直接修炼。", "{art} cannot be trained directly."),
+    ("error.cannot_learn_art", "不能学习{art}，需要：{requirements}。", "Cannot learn {art}; requires: {requirements}."),
+    ("error.not_enough_jing", "精神不足，需要 {required}，当前 {current}。", "Not enough spirit: need {required}, current {current}."),
+    ("error.teacher_refuses", "{teacher}：{reason}", "{teacher}: {reason}"),
+    ("error.teacher_cannot_teach_art", "{teacher}不教这门武功。", "{teacher} does not teach this art."),
+    ("error.teacher_art_level_cap", "{teacher}只能把{art}教到 {max} 级。", "{teacher} can only teach {art} up to level {max}."),
+    ("error.player_busy", "正忙着，还要 {seconds} 秒。", "Busy for another {seconds}s."),
+    ("error.player_injured", "伤势未愈，{seconds} 秒内不宜动手。", "Still injured; avoid fighting for {seconds}s."),
+    ("error.not_enough_hp", "气血不足，练功需要 {required}，当前 {current}。", "Not enough HP to practise: need {required}, current {current}."),
+    ("error.not_enough_qi", "内力不足，需要 {required}，当前 {current}。", "Not enough Qi: need {required}, current {current}."),
+    ("error.not_enough_potential", "潜能不足，需要 {required}，当前 {current}。", "Not enough potential: need {required}, current {current}."),
+    ("error.combat_exp_too_low", "实战经验不足：练到 {level} 级需要 {required}，当前 {current}。", "Need {required} combat exp for level {level} (current {current})."),
+    ("error.research_too_early", "{art}要练到 {level} 级才能自行钻研。", "{art} must reach level {level} before researching."),
+    ("error.book_exhausted", "{item}已经读不出新东西了。", "{item} has nothing more to teach you."),
+    ("error.book_too_advanced", "{item}太深，要先练到 {level} 级。", "{item} is too deep; reach level {level} first."),
+    ("error.max_qi_at_cap", "内功火候不足，内力上限已到 {cap}。", "Max Qi capped at {cap}."),
+    ("error.foundation_art_cannot_research", "{art}不能自研。", "{art} cannot be researched."),
+    ("error.foundation_art_cannot_enable", "基础功不能启用。", "Foundation arts cannot be enabled."),
+    ("error.item_cannot_be_studied", "{item}没什么可研读的。", "{item} cannot be studied."),
+    ("error.item_cannot_be_equipped", "{item}不能穿戴。", "{item} cannot be equipped."),
+    ("error.slot_not_equipped", "该部位当前未穿戴装备。", "No item equipped in that slot."),
+    ("error.merchant_not_carrying_item", "此处没有出售这件物品。", "Merchant does not carry that item."),
+    ("error.not_enough_money", "碎银不足，需要 {required}，当前 {current}。", "Not enough money: need {required}, current {current}."),
+    ("error.unknown", "错误：{code}", "Error: {code}"),
+    ("system.art_enabled", "启用的武功已更换。", "Enabled art changed."),
+    ("system.item_bought", "在{merchant}处花费 {price} 碎银买下了{item}。", "Bought {item} from {merchant} for {price} copper."),
+    ("system.job_completed", "完成了【{job}】（当前连环第 {streak} 趟）。", "Completed {job} (streak {streak})."),
+    ("system.combat_insight_gained", "此战略有心得，获得 {stacks} 层实战印证（后续练功/自研受益提升）。", "Gained {stacks} stacks of combat insight."),
+    ("system.battle_reward_none", "与{enemy}这一战，已经练不出什么长进了。", "Nothing more to learn from fighting {enemy}."),
+    ("system.potential_full", "潜能已满（上限 {cap}），该去学些东西了。", "Potential is full (cap {cap})."),
+    ("system.training_finished", "{action}告一段落，共 {completed} 次。", "{action} finished ({completed}x)."),
+    ("system.training_halted", "{action}中止，完成了 {completed} 次。", "{action} halted ({completed}x)."),
+    ("system.training_stopped", "{action}停下，完成了 {completed} 次。", "{action} stopped ({completed}x)."),
+    ("system.welcome", "已进入江湖。当前在线：{users}", "Welcome. Online: {users}"),
+    ("system.user_joined", "{user} 已进入江湖。", "{user} joined."),
+    ("system.user_disconnected", "{user} 已离开。", "{user} left."),
+    ("system.unknown", "系统消息：{code}", "System: {code}"),
+    ("training.action.practice", "练功", "Practice"),
+    ("training.action.learn", "学艺", "Lesson"),
+    ("training.action.study", "研读", "Study"),
+    ("training.action.research", "自研", "Research"),
+    ("training.action.meditate", "打坐", "Meditation"),
+    ("action.talk", "交谈", "Talk"),
+    ("action.attack", "攻击", "Attack"),
+    ("action.spar", "切磋", "Spar"),
+    ("art.rank.1", "初学乍练", "Novice"),
+    ("art.rank.10", "粗通皮毛", "Apprentice"),
+    ("art.rank.20", "略有小成", "Adept"),
+    ("art.rank.35", "驾轻就熟", "Skilled"),
+    ("art.rank.50", "融会贯通", "Expert"),
+    ("art.rank.70", "炉火纯青", "Master"),
+    ("art.rank.90", "登峰造极", "Grandmaster"),
+    ("art.blocker.combat_exp", "实战不足：下一级需实战经验 {required}", "Needs {required} combat exp for next level"),
+    ("art.blocker.foundation", "已追上根基，再练只长基础功", "Caught up with foundation"),
+    ("art.blocker.max_level", "已至顶", "Maxed"),
+    ("art.level", "{level}/{max} 重", "Lv.{level}/{max}"),
+    ("art.type.foundation", "基础功", "Foundation"),
+    ("art.type.internal", "内功", "Internal"),
+    ("art.type.lightness", "轻功", "Lightness"),
+    ("art.type.sword", "剑法", "Sword"),
+    ("art.type.fist", "拳法", "Fist"),
+    ("art.type.blade", "刀法", "Saber"),
+    ("art.type.spear", "枪法", "Spear"),
+    ("art.type.staff", "棍法", "Staff"),
+    ("resource.hp", "气血", "HP"),
 ]
 
-def enEntries(): List (String, String) = [
-    ("app.title", "Tingfeng"),
-    ("connection.connected", "Connected"),
-    ("connection.disconnected", "Disconnected"),
-    ("connection.connecting", "Connecting {user}..."),
-    ("connection.ready", "Connected to Jianghu."),
-    ("connection.closed", "Disconnected."),
-    ("connection.lost", "Disconnected from game server. Please reconnect."),
-    ("connection.failed", "Unable to reach the game server. Please retry."),
-    ("connection.config_failed", "Failed to load creation config. Ensure the server is running and retry."),
-    ("error.username_required", "Enter a username."),
-    ("error.password_too_short", "Password must be at least 4 characters."),
-    ("error.invalid_credentials", "Invalid username or password."),
-    ("error.account_not_found", "Account not found. Please create a character first."),
-    ("error.account_already_exists", "Username already exists. Please log in instead."),
-    ("error.session_expired", "Session expired. Please log in again."),
-    ("error.user_exists", "This character is already online."),
-    ("error.not_logged_in", "Not logged in."),
-    ("error.character_creation_config_load_failed", "Failed to load creation config: {error}"),
-    ("error.player_not_found", "Player not found: {playerId}"),
-    ("error.battle_not_found", "Battle is no longer active."),
-    ("error.world_exception", "World error: {detail}"),
-    ("error.combat_exception", "Combat error: {detail}"),
-    ("error.other", "{detail}"),
-    ("error.martial_art_not_found", "Martial art not found: {artId}"),
-    ("error.martial_art_not_found_learning", "Martial art not found for learning: {artId}"),
-    ("error.martial_art_not_found_training", "Martial art not found for training: {artId}"),
-    ("error.martial_art_not_found_research", "Martial art not found for research: {artId}"),
-    ("error.learning_level_exceeds_max", "{art} can only be learned up to level {max}."),
-    ("error.quest_reward_not_found", "Quest reward not found: {questId}"),
-    ("error.enable_art_type_mismatch", "{art} is {actual} and cannot fill the {expected} slot."),
-    ("error.meditate_amount_must_be_positive", "Meditation Qi amount must be positive."),
-    ("error.training_times_must_be_positive", "Training repeat count must be positive."),
-    ("error.dev_mode_required", "Test reset requires MUD_DEV_MODE=1 on the server."),
-    ("error.unable_to_move", "Cannot move {direction} from {room}."),
-    ("error.unable_to_interact", "Cannot {action} {target} right now."),
-    ("error.item_cannot_be_used", "Cannot use {item} right now."),
-    ("error.item_not_in_inventory", "Item not in bag: {itemId}"),
-    ("error.art_not_learned", "You have not learned {art} yet."),
-    ("error.art_already_max", "{art} is already at max level."),
-    ("error.foundation_art_cannot_train", "{art} cannot be trained directly."),
-    ("error.cannot_learn_art", "Cannot learn {art}; requires: {requirements}."),
-    ("error.not_enough_jing", "Not enough spirit: need {required}, current {current}."),
-    ("error.teacher_refuses", "{teacher}: {reason}"),
-    ("error.teacher_cannot_teach_art", "{teacher} does not teach this art."),
-    ("error.teacher_art_level_cap", "{teacher} can only teach {art} up to level {max}."),
-    ("error.player_busy", "Busy for another {seconds}s."),
-    ("error.player_injured", "Still injured; avoid fighting for {seconds}s."),
-    ("error.not_enough_hp", "Not enough HP to practise: need {required}, current {current}."),
-    ("error.not_enough_qi", "Not enough Qi: need {required}, current {current}."),
-    ("error.not_enough_potential", "Not enough potential: need {required}, current {current}."),
-    ("error.combat_exp_too_low", "Need {required} combat exp for level {level} (current {current})."),
-    ("error.research_too_early", "{art} must reach level {level} before researching."),
-    ("error.book_exhausted", "{item} has nothing more to teach you."),
-    ("error.book_too_advanced", "{item} is too deep; reach level {level} first."),
-    ("error.max_qi_at_cap", "Max Qi capped at {cap}."),
-    ("error.foundation_art_cannot_research", "{art} cannot be researched."),
-    ("error.foundation_art_cannot_enable", "Foundation arts cannot be enabled."),
-    ("error.item_cannot_be_studied", "{item} cannot be studied."),
-    ("error.item_cannot_be_equipped", "{item} cannot be equipped."),
-    ("error.slot_not_equipped", "No item equipped in that slot."),
-    ("error.merchant_not_carrying_item", "Merchant does not carry that item."),
-    ("error.not_enough_money", "Not enough money: need {required}, current {current}."),
-    ("error.unknown", "Error: {code}"),
-    ("system.art_enabled", "Enabled art changed."),
-    ("system.item_bought", "Bought {item} from {merchant} for {price} copper."),
-    ("system.job_completed", "Completed {job} (streak {streak})."),
-    ("system.combat_insight_gained", "Gained {stacks} stacks of combat insight."),
-    ("system.battle_reward_none", "Nothing more to learn from fighting {enemy}."),
-    ("system.potential_full", "Potential is full (cap {cap})."),
-    ("system.training_finished", "{action} finished ({completed}x)."),
-    ("system.training_halted", "{action} halted ({completed}x)."),
-    ("system.training_stopped", "{action} stopped ({completed}x)."),
-    ("system.welcome", "Welcome. Online: {users}"),
-    ("system.user_joined", "{user} joined."),
-    ("system.user_disconnected", "{user} left."),
-    ("system.unknown", "System: {code}"),
-    ("training.action.practice", "Practice"),
-    ("training.action.learn", "Lesson"),
-    ("training.action.study", "Study"),
-    ("training.action.research", "Research"),
-    ("training.action.meditate", "Meditation"),
-    ("action.practice", "Practice"),
-    ("action.practice_many", "x10"),
-    ("action.research", "Research"),
-    ("action.enable", "Enable"),
-    ("action.enabled", "Enabled"),
-    ("action.learn", "Learn"),
-    ("action.learn_many", "x10"),
-    ("action.study", "Study"),
-    ("action.meditate", "Meditate"),
-    ("action.halt", "Stop"),
-    ("action.buy", "Buy"),
-    ("action.equip", "Equip"),
-    ("action.unequip", "Unequip"),
-    ("action.talk", "Talk"),
-    ("action.attack", "Attack"),
-    ("action.spar", "Spar"),
-    ("action.use", "Use"),
-    ("action.send", "Send"),
-    ("action.clear", "Clear"),
-    ("action.close", "Close"),
-    ("action.refresh", "Refresh"),
-    ("art.rank.1", "Novice"),
-    ("art.rank.10", "Apprentice"),
-    ("art.rank.20", "Adept"),
-    ("art.rank.35", "Skilled"),
-    ("art.rank.50", "Expert"),
-    ("art.rank.70", "Master"),
-    ("art.rank.90", "Grandmaster"),
-    ("art.blocker.combat_exp", "Needs {required} combat exp for next level"),
-    ("art.blocker.foundation", "Caught up with foundation"),
-    ("art.blocker.max_level", "Maxed"),
-    ("art.level", "Lv.{level}/{max}"),
-    ("art.type.foundation", "Foundation"),
-    ("art.type.internal", "Internal"),
-    ("art.type.lightness", "Lightness"),
-    ("art.type.sword", "Sword"),
-    ("art.type.fist", "Fist"),
-    ("art.type.blade", "Saber"),
-    ("art.type.spear", "Spear"),
-    ("art.type.staff", "Staff"),
-    ("panel.character", "Character"),
-    ("panel.inventory", "Bag"),
-    ("panel.arts", "Arts"),
-    ("panel.quest", "Quests"),
-    ("panel.messages", "Log"),
-    ("panel.innate", "Innate"),
-    ("panel.effects", "Effects"),
-    ("nav.world", "World"),
-    ("nav.battle", "Battle"),
-    ("nav.log", "Log"),
-    ("nav.arts", "Arts"),
-    ("nav.character", "Hero"),
-    ("nav.quests", "Quests"),
-    ("resource.hp", "HP"),
-    ("resource.qi", "Qi"),
-    ("resource.jing", "Spirit"),
-    ("resource.ap", "AP"),
-    ("field.money", "Silver"),
-    ("field.potential", "Potential"),
-    ("field.combat_exp", "Combat Exp"),
-    ("field.appearance", "Looks"),
-    ("field.combat_insight", "Insight"),
-    ("attr.strength", "STR"),
-    ("attr.agility", "AGI"),
-    ("attr.vitality", "VIT"),
-    ("gender.male", "Male"),
-    ("gender.female", "Female"),
-    ("gender.unknown", "Unset"),
-    ("npc.teaches", "Teaches"),
-    ("npc.teach_cap", "up to Lv.{max}"),
-    ("npc.shop", "Merchant"),
-    ("inventory.equipped", "Equipped"),
-    ("quest.completed", "Done"),
-    ("quest.active", "Active"),
-    ("quest.reward", "Reward: {value}"),
-    ("ui.none", "None"),
-    ("ui.command_placeholder", "Say something...")
-]
+def dictCache: Cell (Option (Map String String, Map String String)) = cellNew(None)
 
-def zhCache: Cell (Option (StrMap String)) = cellNew(None)
-def enCache: Cell (Option (StrMap String)) = cellNew(None)
-
-def getZhMap(): StrMap String = match cellGet(zhCache) {
-    Some(m) -> m,
+def getDicts(): (Map String String, Map String String) = match cellGet(dictCache) {
+    Some(pair) -> pair,
     None -> {
-        let m = buildStrMap(zhEntries());
-        cellSet(zhCache, Some(m));
-        m
-    },
-}
-
-def getEnMap(): StrMap String = match cellGet(enCache) {
-    Some(m) -> m,
-    None -> {
-        let m = buildStrMap(enEntries());
-        cellSet(enCache, Some(m));
-        m
+        let zh: Map String String = mapNew();
+        let en: Map String String = mapNew();
+        let _ = listFold(dictEntries(), (), (_, e) -> match e {
+            (k, z, s) -> { mapInsert(zh, k, z); mapInsert(en, k, s) },
+        });
+        cellSet(dictCache, Some((zh, en)));
+        (zh, en)
     },
 }
 
 pub def tr(loc: Locale, key: String): String = {
-    let primary = if (isZh(loc)) getZhMap() else getEnMap();
-    match strMapGet(primary, key) {
+    let (zh, en) = getDicts();
+    match mapGet(if (isZh(loc)) zh else en, key) {
         Some(v) -> v,
-        None -> match strMapGet(getZhMap(), key) {
-            Some(zhV) -> zhV,
-            None -> key,
-        },
+        None -> match mapGet(zh, key) { Some(v) -> v, None -> key },
     }
 }
 
 pub def trParams(loc: Locale, key: String, kvs: List (String, String)): String =
-    std.list.listFold(
-        kvs,
-        tr(loc, key),
-        (acc, p) -> match p {
-            (k, v) -> strReplace(acc, "{" + k + "}", v),
-        }
-    )
+    listFold(kvs, tr(loc, key), (acc, p) -> match p { (k, v) -> strReplace(acc, "{" + k + "}", v) })
 
 pub def artRankTitle(loc: Locale, lvl: Int): String =
-    if (lvl >= 90) tr(loc, "art.rank.90")
-    else if (lvl >= 70) tr(loc, "art.rank.70")
-    else if (lvl >= 50) tr(loc, "art.rank.50")
-    else if (lvl >= 35) tr(loc, "art.rank.35")
-    else if (lvl >= 20) tr(loc, "art.rank.20")
-    else if (lvl >= 10) tr(loc, "art.rank.10")
-    else tr(loc, "art.rank.1")
+    tr(loc, if (lvl >= 90) "art.rank.90" else if (lvl >= 70) "art.rank.70"
+        else if (lvl >= 50) "art.rank.50" else if (lvl >= 35) "art.rank.35"
+        else if (lvl >= 20) "art.rank.20" else if (lvl >= 10) "art.rank.10" else "art.rank.1")
 
 pub def formatArtType(loc: Locale, raw: String): String = {
     let k = "art.type." + strToLowerAscii(raw);
@@ -417,68 +150,36 @@ pub def formatArtType(loc: Locale, raw: String): String = {
 }
 
 pub def formatSystemMsg(loc: Locale, code: String, params: OrdMap String String): String = {
-    let effCode =
-        if (code == "training_finished") {
-            match mapLookup(params, "reason") {
-                Some("halted") -> "training_stopped",
-                Some(_) -> "training_halted",
-                None -> "training_finished",
-            }
-        } else code;
+    let effCode = if (code == "training_finished") match mapLookup(params, "reason") {
+        Some("halted") -> "training_stopped",
+        Some(_) -> "training_halted",
+        None -> "training_finished",
+    } else code;
     let key = "system." + effCode;
-    let base = tr(loc, key);
-    if (base == key) trParams(loc, "system.unknown", [("code", code)])
-    else {
-        let kvs = std.list.listMap(mapToAscList(params), (p) -> match p {
-            (k, v) ->
-                if (k == "action") {
-                    let actKey = "training.action." + v;
-                    let actLbl = tr(loc, actKey);
-                    (k, if (actLbl == actKey) v else actLbl)
-                } else (k, v),
-        });
-        trParams(loc, key, kvs)
-    }
+    if (tr(loc, key) == key) trParams(loc, "system.unknown", [("code", code)])
+    else trParams(loc, key, listMap(mapToAscList(params), (p) -> match p {
+        (k, v) -> if (k == "action") {
+            let ak = "training.action." + v;
+            let al = tr(loc, ak);
+            (k, if (al == ak) v else al)
+        } else (k, v),
+    }))
 }
 
 def localizeDirectionParam(loc: Locale, raw: String): String =
-    if (isZh(loc)) {
-        match raw {
-            "North" -> "北",
-            "South" -> "南",
-            "East" -> "东",
-            "West" -> "西",
-            "NorthEast" -> "东北",
-            "NorthWest" -> "西北",
-            "SouthEast" -> "东南",
-            "SouthWest" -> "西南",
-            _ -> raw,
-        }
-    } else {
-        match raw {
-            "North" -> "north",
-            "South" -> "south",
-            "East" -> "east",
-            "West" -> "west",
-            "NorthEast" -> "northeast",
-            "NorthWest" -> "northwest",
-            "SouthEast" -> "southeast",
-            "SouthWest" -> "southwest",
-            _ -> raw,
-        }
+    if (isZh(loc)) match raw {
+        "North" -> "北", "South" -> "南", "East" -> "东", "West" -> "西",
+        "NorthEast" -> "东北", "NorthWest" -> "西北", "SouthEast" -> "东南", "SouthWest" -> "西南",
+        _ -> raw,
+    } else match raw {
+        "North" -> "north", "South" -> "south", "East" -> "east", "West" -> "west",
+        "NorthEast" -> "northeast", "NorthWest" -> "northwest", "SouthEast" -> "southeast", "SouthWest" -> "southwest",
+        _ -> raw,
     }
-
-def localizeActionParam(loc: Locale, raw: String): String = match raw {
-    "attack" -> tr(loc, "action.attack"),
-    "talk" -> tr(loc, "action.talk"),
-    "spar" -> tr(loc, "action.spar"),
-    _ -> raw,
-}
 
 pub def formatErrorMsg(loc: Locale, code: String, params: OrdMap String String): String = {
     let key = "error." + code;
-    let base = tr(loc, key);
-    if (base == key) {
+    if (tr(loc, key) == key) {
         match mapLookup(params, "message") {
             Some(m) if (strLen(m) > 0) -> m,
             _ -> match mapLookup(params, "detail") {
@@ -486,14 +187,16 @@ pub def formatErrorMsg(loc: Locale, code: String, params: OrdMap String String):
                 _ -> trParams(loc, "error.unknown", [("code", code)]),
             },
         }
-    } else {
-        let kvs = std.list.listMap(mapToAscList(params), (p) -> match p {
-            (k, v) ->
-                if (k == "direction") (k, localizeDirectionParam(loc, v))
-                else if (k == "action") (k, localizeActionParam(loc, v))
-                else if (k == "expected" || k == "actual") (k, formatArtType(loc, v))
-                else (k, v),
-        });
-        trParams(loc, key, kvs)
-    }
+    } else trParams(loc, key, listMap(mapToAscList(params), (p) -> match p {
+        (k, v) ->
+            if (k == "direction") (k, localizeDirectionParam(loc, v))
+            else if (k == "action") (k, match v {
+                "attack" -> tr(loc, "action.attack"),
+                "talk" -> tr(loc, "action.talk"),
+                "spar" -> tr(loc, "action.spar"),
+                _ -> v,
+            })
+            else if (k == "expected" || k == "actual") (k, formatArtType(loc, v))
+            else (k, v),
+    }))
 }

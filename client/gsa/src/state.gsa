@@ -3,17 +3,16 @@
 // and cohesive domain sub-records.
 
 use std.option.{Option, Some, None}
-use std.list.{listLen, listAppend, listMap, listRev}
+use std.list.{listLen, listAppend, listMap}
 use std.str.{intToStr, strStartsWith, strEndsWith, strJoin, strSplitChar}
 use std.codec.{Value, VNull, object, (:=)}
 use json.stringify
 use prelude.{
-    Functor, fmap, (<$>),
-    Applicative, pure, ap, (<*>),
-    Monad, (>>=), (*>>), whenM, forEachM,
+    Functor, fmap,
+    Applicative, pure, ap,
+    Monad, (>>=), (*>>), whenM,
     MonadState, get, put, modify,
     MonadWriter, tell,
-    Semigroup, (<+>), Monoid, empty, mconcat,
     exp, absFloat, minInt, maxInt, clampInt, minFloat, maxFloat, clampFloat, clamp01,
     floorInt, ceilInt, roundInt, floorDiv, floorMod, numVal, parseIntOr,
     optOr, optIsSome, optIsNone, listIsEmpty, listHead, listLast, listNthOr,
@@ -27,8 +26,8 @@ use protocol.{
     Direction, North, South, East, West, dirEq, parseDirection, directionGridDelta,
     PlayerAction, ActGo, ActTalk, ActAttack, ActPerform, ActPractice, ActLearn,
     ActStudy, ActResearch, ActMeditate, ActEnable, ActBuy, ActUse, ActSay, ActOther,
-    CreationBonus, emptyBonus, CreationOption, CreationConfig, CreationChoice, MkCreationChoice,
-    RoomChar, RoomExit, MapRoom, MapEdge, MapOverview, MkMapOverview,
+    CreationConfig, CreationChoice, MkCreationChoice,
+    RoomChar, RoomExit, MapEdge, MapOverview, MkMapOverview,
     EffectInfo, ActiveSkillInfo, CombatantInfo, MkCombatantInfo, BattleSnap, MkBattleSnap,
     CombatResult, ResHit, ResDodge, ResParry, ResEffect, combatResEq, parseCombatResult,
     CombatEvt, MkCombatEvt, SkillFailReason, FailNeedAp, FailNeedQi, FailCooldown, FailMissingStatus, FailUnavailable,
@@ -46,90 +45,22 @@ use pose.{
     LookStyle, LookMaiden, LookPonytail, lookEq,
     PoseLibrary
 }
-use catalog.{ActionDef, ActionCatalog, battleActionFor, isTravelMotion}
+use catalog.{ActionCatalog, battleActionFor, isTravelMotion}
 use battle.{
     BattleSide, SidePlayer, SideEnemy, sideEq, parseBattleSide, sideHome,
-    ActorVisual, ResolvedHit, MkResolvedHit, ResolvedTimeline, InkParticle, MkInkParticle,
+    ResolvedHit, MkResolvedHit, ResolvedTimeline, InkParticle, MkInkParticle,
     resolveCombatTimeline, resolveSettlementTimeline, sampleBattleScene, spawnHitParticles
 }
 
 // ============================================================================
-// Page Modes, Hitboxes, Scroll Zones & Outbound Host Commands
+// Page Modes & Outbound Host Commands
 // ============================================================================
 
-pub data AppPage {
-    PageGame,
-    PageBattleLab,
-    PagePoseSheet,
-}
-
-pub def pageEq(a: AppPage, b: AppPage): Bool = match (a, b) {
-    (PageGame, PageGame) -> true,
-    (PageBattleLab, PageBattleLab) -> true,
-    (PagePoseSheet, PagePoseSheet) -> true,
-    _ -> false,
-}
+pub data AppPage : Eq { PageGame, PageBattleLab, PagePoseSheet }
+pub def pageEq(a: AppPage, b: AppPage): Bool = a == b
 
 pub data LogLine {
     MkLogLine { llId: Int, llKind: String, llText: String },
-}
-
-pub data HitTarget {
-    HitExit(Direction),
-    HitNpc(String),
-    HitResetCam,
-    HitUi(String, String, String),
-    HitFocusInput(String),
-    HitLab(String, String, String, String, Float),
-    HitLabScrub(Float, Float),
-    HitSwallow,
-}
-
-pub def hitTargetEq(a: HitTarget, b: HitTarget): Bool = match (a, b) {
-    (HitExit(d1), HitExit(d2)) -> dirEq(d1, d2),
-    (HitNpc(x), HitNpc(y)) -> x == y,
-    (HitResetCam, HitResetCam) -> true,
-    (HitUi(k1, a1, b1), HitUi(k2, a2, b2)) -> k1 == k2 && a1 == a2 && b1 == b2,
-    (HitFocusInput(x), HitFocusInput(y)) -> x == y,
-    (HitLab(c1, x1, y1, z1, n1), HitLab(c2, x2, y2, z2, n2)) ->
-        c1 == c2 && x1 == x2 && y1 == y2 && z1 == z2 && n1 == n2,
-    (HitLabScrub(x1, w1), HitLabScrub(x2, w2)) -> x1 == x2 && w1 == w2,
-    (HitSwallow, HitSwallow) -> true,
-    _ -> false,
-}
-
-pub def optHitEq(a: Option HitTarget, b: Option HitTarget): Bool = match (a, b) {
-    (None, None) -> true,
-    (Some(x), Some(y)) -> hitTargetEq(x, y),
-    _ -> false,
-}
-
-pub data CanvasHitbox {
-    MkCanvasHitbox {
-        chX: Float,
-        chY: Float,
-        chW: Float,
-        chH: Float,
-        chTarget: HitTarget,
-        chCursor: String,
-    },
-}
-
-pub data ScrollTarget {
-    ScrollLog,
-    ScrollDrawer,
-    ScrollOnboard,
-    ScrollNpc,
-}
-
-pub data ScrollZone {
-    MkScrollZone {
-        szX: Float,
-        szY: Float,
-        szW: Float,
-        szH: Float,
-        szTarget: ScrollTarget,
-    },
 }
 
 pub data ClientCmd {
@@ -137,10 +68,8 @@ pub data ClientCmd {
     CmdConnectWs(String, String, Option CreationChoice),
     CmdCloseWs,
     CmdOpenConfigWs,
-    CmdSetCursor(String),
     CmdPlaySfx(String),
     CmdSaveLocal(String, String),
-    CmdFocusInput(String, String, Float, Float, Float, Float),
     CmdBlurInput,
 }
 
@@ -176,8 +105,6 @@ pub data ViewportState {
         vpHeight: Float,
         vpClockMs: Float,
         vpLastSyncTickMs: Float,
-        vpWasmStepMs: Float,
-        vpDrawCmdCount: Int,
     },
 }
 
@@ -296,29 +223,11 @@ pub data UiChrome {
         uiCharSubTab: String,
         uiMobileTab: String,
         uiSelectedNpc: Option String,
-        uiFocusedInput: Option String,
         uiSayDraft: String,
         uiDirty: Bool,
         uiLogChannel: String,
         uiLogExpanded: Bool,
         uiUnreadChat: Bool,
-    },
-}
-
-pub data ScrollHitState {
-    MkScrollHitState {
-        shLogScroll: Float,
-        shLogMaxScroll: Float,
-        shLogStickBottom: Bool,
-        shDrawerScroll: Float,
-        shDrawerMaxScroll: Float,
-        shOnboardScroll: Float,
-        shOnboardMaxScroll: Float,
-        shNpcScroll: Float,
-        shNpcMaxScroll: Float,
-        shHovered: Option HitTarget,
-        shHitboxes: List CanvasHitbox,
-        shScrollZones: List ScrollZone,
     },
 }
 
@@ -335,7 +244,6 @@ pub data ClientModel {
         cmFx: BattleFxState,
         cmLab: LabControls,
         cmUi: UiChrome,
-        cmScroll: ScrollHitState,
     },
 }
 
@@ -344,86 +252,70 @@ pub data ClientModel {
 pub def withVp(m: ClientModel, vp: ViewportState): ClientModel = MkClientModel {
     cmPoseLib: m.cmPoseLib, cmCatalog: m.cmCatalog, cmVp: vp, cmAuth: m.cmAuth,
     cmWorld: m.cmWorld, cmHero: m.cmHero, cmCam: m.cmCam, cmBattle: m.cmBattle,
-    cmFx: m.cmFx, cmLab: m.cmLab, cmUi: m.cmUi, cmScroll: m.cmScroll,
+    cmFx: m.cmFx, cmLab: m.cmLab, cmUi: m.cmUi,
 }
 
 pub def withAuth(m: ClientModel, au: AuthState): ClientModel = MkClientModel {
     cmPoseLib: m.cmPoseLib, cmCatalog: m.cmCatalog, cmVp: m.cmVp, cmAuth: au,
     cmWorld: m.cmWorld, cmHero: m.cmHero, cmCam: m.cmCam, cmBattle: m.cmBattle,
-    cmFx: m.cmFx, cmLab: m.cmLab, cmUi: m.cmUi, cmScroll: m.cmScroll,
+    cmFx: m.cmFx, cmLab: m.cmLab, cmUi: m.cmUi,
 }
 
 pub def withWorld(m: ClientModel, wv: WorldView): ClientModel = MkClientModel {
     cmPoseLib: m.cmPoseLib, cmCatalog: m.cmCatalog, cmVp: m.cmVp, cmAuth: m.cmAuth,
     cmWorld: wv, cmHero: m.cmHero, cmCam: m.cmCam, cmBattle: m.cmBattle,
-    cmFx: m.cmFx, cmLab: m.cmLab, cmUi: m.cmUi, cmScroll: m.cmScroll,
+    cmFx: m.cmFx, cmLab: m.cmLab, cmUi: m.cmUi,
 }
 
 pub def withHero(m: ClientModel, hs: HeroSheets): ClientModel = MkClientModel {
     cmPoseLib: m.cmPoseLib, cmCatalog: m.cmCatalog, cmVp: m.cmVp, cmAuth: m.cmAuth,
     cmWorld: m.cmWorld, cmHero: hs, cmCam: m.cmCam, cmBattle: m.cmBattle,
-    cmFx: m.cmFx, cmLab: m.cmLab, cmUi: m.cmUi, cmScroll: m.cmScroll,
+    cmFx: m.cmFx, cmLab: m.cmLab, cmUi: m.cmUi,
 }
 
 pub def withCam(m: ClientModel, cam: CameraState): ClientModel = MkClientModel {
     cmPoseLib: m.cmPoseLib, cmCatalog: m.cmCatalog, cmVp: m.cmVp, cmAuth: m.cmAuth,
     cmWorld: m.cmWorld, cmHero: m.cmHero, cmCam: cam, cmBattle: m.cmBattle,
-    cmFx: m.cmFx, cmLab: m.cmLab, cmUi: m.cmUi, cmScroll: m.cmScroll,
+    cmFx: m.cmFx, cmLab: m.cmLab, cmUi: m.cmUi,
 }
 
 pub def withBattle(m: ClientModel, bt: BattleStateView): ClientModel = MkClientModel {
     cmPoseLib: m.cmPoseLib, cmCatalog: m.cmCatalog, cmVp: m.cmVp, cmAuth: m.cmAuth,
     cmWorld: m.cmWorld, cmHero: m.cmHero, cmCam: m.cmCam, cmBattle: bt,
-    cmFx: m.cmFx, cmLab: m.cmLab, cmUi: m.cmUi, cmScroll: m.cmScroll,
+    cmFx: m.cmFx, cmLab: m.cmLab, cmUi: m.cmUi,
 }
 
 pub def withFx(m: ClientModel, fx: BattleFxState): ClientModel = MkClientModel {
     cmPoseLib: m.cmPoseLib, cmCatalog: m.cmCatalog, cmVp: m.cmVp, cmAuth: m.cmAuth,
     cmWorld: m.cmWorld, cmHero: m.cmHero, cmCam: m.cmCam, cmBattle: m.cmBattle,
-    cmFx: fx, cmLab: m.cmLab, cmUi: m.cmUi, cmScroll: m.cmScroll,
+    cmFx: fx, cmLab: m.cmLab, cmUi: m.cmUi,
 }
 
 pub def withLab(m: ClientModel, lb: LabControls): ClientModel = MkClientModel {
     cmPoseLib: m.cmPoseLib, cmCatalog: m.cmCatalog, cmVp: m.cmVp, cmAuth: m.cmAuth,
     cmWorld: m.cmWorld, cmHero: m.cmHero, cmCam: m.cmCam, cmBattle: m.cmBattle,
-    cmFx: m.cmFx, cmLab: lb, cmUi: m.cmUi, cmScroll: m.cmScroll,
+    cmFx: m.cmFx, cmLab: lb, cmUi: m.cmUi,
 }
 
 pub def withUi(m: ClientModel, ui: UiChrome): ClientModel = MkClientModel {
     cmPoseLib: m.cmPoseLib, cmCatalog: m.cmCatalog, cmVp: m.cmVp, cmAuth: m.cmAuth,
     cmWorld: m.cmWorld, cmHero: m.cmHero, cmCam: m.cmCam, cmBattle: m.cmBattle,
-    cmFx: m.cmFx, cmLab: m.cmLab, cmUi: ui, cmScroll: m.cmScroll,
+    cmFx: m.cmFx, cmLab: m.cmLab, cmUi: ui,
 }
 
-pub def withScroll(m: ClientModel, sh: ScrollHitState): ClientModel = MkClientModel {
-    cmPoseLib: m.cmPoseLib, cmCatalog: m.cmCatalog, cmVp: m.cmVp, cmAuth: m.cmAuth,
-    cmWorld: m.cmWorld, cmHero: m.cmHero, cmCam: m.cmCam, cmBattle: m.cmBattle,
-    cmFx: m.cmFx, cmLab: m.cmLab, cmUi: m.cmUi, cmScroll: sh,
-}
-
-pub def markDirty(m: ClientModel): ClientModel = {
+def setDirty(m: ClientModel, dirty: Bool): ClientModel = {
     let u = m.cmUi;
-    if (u.uiDirty) m
+    if (u.uiDirty == dirty) m
     else withUi(m, MkUiChrome {
         uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
         uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
-        uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
-        uiDirty: true,
-    uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
+        uiSelectedNpc: u.uiSelectedNpc, uiSayDraft: u.uiSayDraft, uiDirty: dirty,
+        uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
     })
 }
 
-pub def clearDirty(m: ClientModel): ClientModel = {
-    let u = m.cmUi;
-    if (!u.uiDirty) m
-    else withUi(m, MkUiChrome {
-        uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
-        uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
-        uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
-        uiDirty: false,
-    uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
-    })
-}
+pub def markDirty(m: ClientModel): ClientModel = setDirty(m, true)
+pub def clearDirty(m: ClientModel): ClientModel = setDirty(m, false)
 
 // ============================================================================
 // Pure `ClientM a` Effect Monad (`MonadState ClientModel` + `MonadWriter (List ClientCmd)`)
@@ -543,8 +435,6 @@ pub def initClientModel(
         vpHeight: maxFloat(220.0, h),
         vpClockMs: 0.0,
         vpLastSyncTickMs: 0.0,
-        vpWasmStepMs: 0.06,
-        vpDrawCmdCount: 0,
     },
     cmAuth: MkAuthState {
         auConnected: !pageEq(page, PageGame),
@@ -635,26 +525,11 @@ pub def initClientModel(
         uiCharSubTab: "status",
         uiMobileTab: "world",
         uiSelectedNpc: None,
-        uiFocusedInput: None,
         uiSayDraft: "",
         uiDirty: true,
         uiLogChannel: "all",
         uiLogExpanded: false,
         uiUnreadChat: false,
-    },
-    cmScroll: MkScrollHitState {
-        shLogScroll: 0.0,
-        shLogMaxScroll: 0.0,
-        shLogStickBottom: true,
-        shDrawerScroll: 0.0,
-        shDrawerMaxScroll: 0.0,
-        shOnboardScroll: 0.0,
-        shOnboardMaxScroll: 0.0,
-        shNpcScroll: 0.0,
-        shNpcMaxScroll: 0.0,
-        shHovered: None,
-        shHitboxes: Nil,
-        shScrollZones: Nil,
     },
 }
 
@@ -685,7 +560,6 @@ pub def pushLog(kind: String, txt: String, m: ClientModel): ClientModel =
             uiCharSubTab: u.uiCharSubTab,
             uiMobileTab: u.uiMobileTab,
             uiSelectedNpc: u.uiSelectedNpc,
-            uiFocusedInput: u.uiFocusedInput,
             uiSayDraft: u.uiSayDraft,
             uiDirty: true,
             uiLogChannel: u.uiLogChannel,
@@ -1100,6 +974,23 @@ def findPortalEdgePos(mo: MapOverview, destRoomName: String): Option (Int, Int) 
     }
 }
 
+def enqueueBattleM(inBattle: Bool, item: QueuedBattle): ClientM Void =
+    get() >>= (m0) -> {
+        let bt0 = m0.cmBattle;
+        let mQueued = withBattle(m0, MkBattleStateView {
+            btInBattle: inBattle, btSnap: bt0.btSnap,
+            btCooldownSyncedMs: bt0.btCooldownSyncedMs, btActionLockUntilMs: bt0.btActionLockUntilMs,
+            btPresentation: bt0.btPresentation, btPreEventSnap: bt0.btPreEventSnap,
+            btActiveTimeline: bt0.btActiveTimeline, btTimelineElapsedMs: bt0.btTimelineElapsedMs,
+            btAppliedHits: bt0.btAppliedHits, btNextTimelineId: bt0.btNextTimelineId,
+            btQueue: listAppend(bt0.btQueue, [item]),
+        });
+        put(mQueued) *>>
+        (if (mQueued.cmVp.vpDocHidden) drainImmediatelyM()
+         else if (optIsSome(mQueued.cmBattle.btActiveTimeline)) modify(markDirty)
+         else startNextBattleItemM())
+    }
+
 def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
     get() >>= (m0) ->
     match msg {
@@ -1216,9 +1107,9 @@ def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
                 MkUiChrome {
                     uiLogs: ui0.uiLogs, uiNextLogId: ui0.uiNextLogId, uiUnreadLogs: ui0.uiUnreadLogs,
                     uiDesktopDrawer: ui0.uiDesktopDrawer, uiCharSubTab: ui0.uiCharSubTab, uiMobileTab: ui0.uiMobileTab,
-                    uiSelectedNpc: None, uiFocusedInput: ui0.uiFocusedInput, uiSayDraft: ui0.uiSayDraft,
+                    uiSelectedNpc: None, uiSayDraft: ui0.uiSayDraft,
                     uiDirty: true,
-                uiLogChannel: ui0.uiLogChannel, uiLogExpanded: ui0.uiLogExpanded, uiUnreadChat: ui0.uiUnreadChat,
+                    uiLogChannel: ui0.uiLogChannel, uiLogExpanded: ui0.uiLogExpanded, uiUnreadChat: ui0.uiUnreadChat,
                 }
             ));
             let m1 = updateCameraTarget(mBase);
@@ -1286,9 +1177,9 @@ def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
                 MkUiChrome {
                     uiLogs: ui0.uiLogs, uiNextLogId: ui0.uiNextLogId, uiUnreadLogs: ui0.uiUnreadLogs,
                     uiDesktopDrawer: "", uiCharSubTab: ui0.uiCharSubTab, uiMobileTab: "world",
-                    uiSelectedNpc: None, uiFocusedInput: ui0.uiFocusedInput, uiSayDraft: ui0.uiSayDraft,
+                    uiSelectedNpc: None, uiSayDraft: ui0.uiSayDraft,
                     uiDirty: true,
-                uiLogChannel: ui0.uiLogChannel, uiLogExpanded: ui0.uiLogExpanded, uiUnreadChat: ui0.uiUnreadChat,
+                    uiLogChannel: ui0.uiLogChannel, uiLogExpanded: ui0.uiLogExpanded, uiUnreadChat: ui0.uiUnreadChat,
                 }
             ));
             put(m1)
@@ -1339,36 +1230,8 @@ def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
                 }
             )))
         },
-        SmCombatEvent(ev) -> {
-            let bt0 = m0.cmBattle;
-            let mQueued = withBattle(m0, MkBattleStateView {
-                btInBattle: true, btSnap: bt0.btSnap,
-                btCooldownSyncedMs: bt0.btCooldownSyncedMs, btActionLockUntilMs: bt0.btActionLockUntilMs,
-                btPresentation: bt0.btPresentation, btPreEventSnap: bt0.btPreEventSnap,
-                btActiveTimeline: bt0.btActiveTimeline, btTimelineElapsedMs: bt0.btTimelineElapsedMs,
-                btAppliedHits: bt0.btAppliedHits, btNextTimelineId: bt0.btNextTimelineId,
-                btQueue: listAppend(bt0.btQueue, [QCombat(ev, bt0.btPreEventSnap)]),
-            });
-            put(mQueued) *>>
-            (if (mQueued.cmVp.vpDocHidden) drainImmediatelyM()
-             else if (optIsSome(mQueued.cmBattle.btActiveTimeline)) modify(markDirty)
-             else startNextBattleItemM())
-        },
-        SmCombatSettlement(atk, dfd, win) -> {
-            let bt0 = m0.cmBattle;
-            let mQueued = withBattle(m0, MkBattleStateView {
-                btInBattle: bt0.btInBattle, btSnap: bt0.btSnap,
-                btCooldownSyncedMs: bt0.btCooldownSyncedMs, btActionLockUntilMs: bt0.btActionLockUntilMs,
-                btPresentation: bt0.btPresentation, btPreEventSnap: bt0.btPreEventSnap,
-                btActiveTimeline: bt0.btActiveTimeline, btTimelineElapsedMs: bt0.btTimelineElapsedMs,
-                btAppliedHits: bt0.btAppliedHits, btNextTimelineId: bt0.btNextTimelineId,
-                btQueue: listAppend(bt0.btQueue, [QSettlement(atk, dfd, win)]),
-            });
-            put(mQueued) *>>
-            (if (mQueued.cmVp.vpDocHidden) drainImmediatelyM()
-             else if (optIsSome(mQueued.cmBattle.btActiveTimeline)) modify(markDirty)
-             else startNextBattleItemM())
-        },
+        SmCombatEvent(ev) -> enqueueBattleM(true, QCombat(ev, m0.cmBattle.btPreEventSnap)),
+        SmCombatSettlement(atk, dfd, win) -> enqueueBattleM(m0.cmBattle.btInBattle, QSettlement(atk, dfd, win)),
         SmActiveSkillFailure(reason) -> {
             let loc = m0.cmVp.vpLocale;
             let txt = match reason {
@@ -1692,7 +1555,7 @@ pub def setDocumentHidden(hidden: Bool, m0: ClientModel): (ClientModel, List Cli
         vpPage: vp0.vpPage, vpLocale: vp0.vpLocale, vpReducedMotion: vp0.vpReducedMotion,
         vpDocHidden: hidden, vpSoundOn: vp0.vpSoundOn, vpLookStyle: vp0.vpLookStyle,
         vpWidth: vp0.vpWidth, vpHeight: vp0.vpHeight, vpClockMs: vp0.vpClockMs,
-        vpLastSyncTickMs: vp0.vpLastSyncTickMs, vpWasmStepMs: vp0.vpWasmStepMs, vpDrawCmdCount: vp0.vpDrawCmdCount,
+        vpLastSyncTickMs: vp0.vpLastSyncTickMs,
     }));
     if (hidden) runClientM(drainStoryQueueM() *>> drainImmediatelyM(), m1)
     else (m1, Nil)
@@ -1802,7 +1665,7 @@ pub def stepClientFrame(rawDtMs: Float, rawW: Float, rawH: Float, m0: ClientMode
             vpPage: vp0.vpPage, vpLocale: vp0.vpLocale, vpReducedMotion: vp0.vpReducedMotion,
             vpDocHidden: vp0.vpDocHidden, vpSoundOn: vp0.vpSoundOn, vpLookStyle: vp0.vpLookStyle,
             vpWidth: w, vpHeight: h, vpClockMs: nowMs,
-            vpLastSyncTickMs: vp0.vpLastSyncTickMs, vpWasmStepMs: vp0.vpWasmStepMs, vpDrawCmdCount: vp0.vpDrawCmdCount,
+            vpLastSyncTickMs: vp0.vpLastSyncTickMs,
         }), Nil)
     } else {
     let camAlpha = if (vp0.vpReducedMotion) 1.0 else 1.0 - exp(-14.0 * dtSec);
@@ -1811,7 +1674,7 @@ pub def stepClientFrame(rawDtMs: Float, rawW: Float, rawH: Float, m0: ClientMode
         vpPage: vp0.vpPage, vpLocale: vp0.vpLocale, vpReducedMotion: vp0.vpReducedMotion,
         vpDocHidden: vp0.vpDocHidden, vpSoundOn: vp0.vpSoundOn, vpLookStyle: vp0.vpLookStyle,
         vpWidth: w, vpHeight: h, vpClockMs: nowMs,
-        vpLastSyncTickMs: vp0.vpLastSyncTickMs, vpWasmStepMs: vp0.vpWasmStepMs, vpDrawCmdCount: vp0.vpDrawCmdCount,
+        vpLastSyncTickMs: vp0.vpLastSyncTickMs,
     });
 
     let effDtMs = if (mInit.cmLab.labPaused) 0.0 else dtMs * mInit.cmLab.labSpeed;
@@ -1920,7 +1783,7 @@ pub def stepClientFrame(rawDtMs: Float, rawW: Float, rawH: Float, m0: ClientMode
                     vpPage: vpA.vpPage, vpLocale: vpA.vpLocale, vpReducedMotion: vpA.vpReducedMotion,
                     vpDocHidden: vpA.vpDocHidden, vpSoundOn: vpA.vpSoundOn, vpLookStyle: vpA.vpLookStyle,
                     vpWidth: vpA.vpWidth, vpHeight: vpA.vpHeight, vpClockMs: vpA.vpClockMs,
-                    vpLastSyncTickMs: nextSyncTick, vpWasmStepMs: vpA.vpWasmStepMs, vpDrawCmdCount: vpA.vpDrawCmdCount,
+                    vpLastSyncTickMs: nextSyncTick,
                 }),
                 MkCameraState {
                     camX: cxOut, camY: cyOut,
@@ -2011,200 +1874,11 @@ pub def resetCameraPan(m: ClientModel): ClientModel = {
     }))
 }
 
-def findHit(x: Float, y: Float, hbs: List CanvasHitbox): Option CanvasHitbox =
-    listFind(listRev(hbs), (hb) ->
-        x >= hb.chX && x <= hb.chX + hb.chW && y >= hb.chY && y <= hb.chY + hb.chH
-    )
-
-def findScrollZone(x: Float, y: Float, szs: List ScrollZone): Option ScrollTarget =
-    match listFind(listRev(szs), (sz) ->
-        x >= sz.szX && x <= sz.szX + sz.szW && y >= sz.szY && y <= sz.szY + sz.szH
-    ) {
-        Some(sz) -> Some(sz.szTarget),
-        None -> None,
-    }
-
-pub def handlePointerMove(x: Float, y: Float, m: ClientModel): (ClientModel, List ClientCmd) = {
-    let mHit = findHit(x, y, m.cmScroll.shHitboxes);
-    let nextTarget = match mHit { Some(hb) -> Some(hb.chTarget), None -> None };
-    let cursor = match mHit { Some(hb) -> hb.chCursor, None -> "default" };
-    let sh = m.cmScroll;
-    let changed = !optHitEq(nextTarget, sh.shHovered);
-    let m1 = withScroll(m, MkScrollHitState {
-        shLogScroll: sh.shLogScroll, shLogMaxScroll: sh.shLogMaxScroll, shLogStickBottom: sh.shLogStickBottom,
-        shDrawerScroll: sh.shDrawerScroll, shDrawerMaxScroll: sh.shDrawerMaxScroll,
-        shOnboardScroll: sh.shOnboardScroll, shOnboardMaxScroll: sh.shOnboardMaxScroll,
-        shNpcScroll: sh.shNpcScroll, shNpcMaxScroll: sh.shNpcMaxScroll,
-        shHovered: nextTarget, shHitboxes: sh.shHitboxes, shScrollZones: sh.shScrollZones,
-    });
-    (m1, if (changed) [CmdSetCursor(cursor)] else Nil)
-}
-
-def setFocusedInput(m: ClientModel, fOpt: Option String): ClientModel = {
-    let u = m.cmUi;
-    withUi(m, MkUiChrome {
-        uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
-        uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
-        uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: fOpt, uiSayDraft: u.uiSayDraft,
-        uiDirty: u.uiDirty,
-    uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
-    })
-}
-
 def optStrEq(a: Option String, b: Option String): Bool = match (a, b) {
     (None, None) -> true,
     (Some(x), Some(y)) -> x == y,
     _ -> false,
 }
-
-def blurIfOther(m0: ClientModel, targetInput: Option String): (ClientModel, List ClientCmd) =
-    if (!optStrEq(m0.cmUi.uiFocusedInput, targetInput) && optIsSome(m0.cmUi.uiFocusedInput)) {
-        (setFocusedInput(m0, None), [CmdBlurInput])
-    } else (m0, Nil)
-
-pub def handlePointerClick(x: Float, y: Float, m0: ClientModel): (ClientModel, List ClientCmd) =
-    match findHit(x, y, m0.cmScroll.shHitboxes) {
-        None ->
-            if (optIsSome(m0.cmUi.uiFocusedInput)) (setFocusedInput(m0, None), [CmdBlurInput])
-            else (m0, Nil),
-        Some(hb) -> match hb.chTarget {
-            HitSwallow -> blurIfOther(m0, None),
-            HitFocusInput(inpId) -> {
-                let curVal = if (inpId == "login") m0.cmAuth.auUsername else m0.cmUi.uiSayDraft;
-                (
-                    setFocusedInput(m0, Some(inpId)),
-                    [CmdFocusInput(inpId, curVal, hb.chX, hb.chY, hb.chW, hb.chH)]
-                )
-            },
-            HitExit(dir) -> {
-                let (m1, bc) = blurIfOther(m0, None);
-                if (m1.cmAuth.auConnected && !m1.cmWorld.wvStoryActive) {
-                    (m1, listAppend(bc, [CmdSendWs(encodePlayerAction(ActGo(dir)))]))
-                } else (m1, bc)
-            },
-            HitNpc(cid) -> {
-                let (m1, bc) = blurIfOther(m0, None);
-                let nextSel = if (optStrEq(m1.cmUi.uiSelectedNpc, Some(cid))) None else Some(cid);
-                let u = m1.cmUi;
-                let sh = m1.cmScroll;
-                let m2 = withScroll(
-                    withUi(m1, MkUiChrome {
-                        uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
-                        uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
-                        uiSelectedNpc: nextSel, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
-                        uiDirty: true,
-                    uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
-                    }),
-                    MkScrollHitState {
-                        shLogScroll: sh.shLogScroll, shLogMaxScroll: sh.shLogMaxScroll, shLogStickBottom: sh.shLogStickBottom,
-                        shDrawerScroll: sh.shDrawerScroll, shDrawerMaxScroll: sh.shDrawerMaxScroll,
-                        shOnboardScroll: sh.shOnboardScroll, shOnboardMaxScroll: sh.shOnboardMaxScroll,
-                        shNpcScroll: 0.0, shNpcMaxScroll: sh.shNpcMaxScroll,
-                        shHovered: sh.shHovered, shHitboxes: sh.shHitboxes, shScrollZones: sh.shScrollZones,
-                    }
-                );
-                (m2, bc)
-            },
-            HitResetCam -> {
-                let (m1, bc) = blurIfOther(m0, None);
-                (resetCameraPan(m1), bc)
-            },
-            HitUi(k, a1, a2) -> {
-                let (m1, bc) = blurIfOther(m0, None);
-                let (m2, ucs) = handleUiAction(k, a1, a2, m1);
-                (m2, listAppend(bc, ucs))
-            },
-            HitLab(cmd, a1, a2, a3, num) -> {
-                let (m1, bc) = blurIfOther(m0, None);
-                let (m2, lcs) = handleLabCommand(cmd, a1, a2, a3, num, m1);
-                (m2, listAppend(bc, lcs))
-            },
-            HitLabScrub(x0, w0) -> {
-                let (m1, bc) = blurIfOther(m0, None);
-                let ratio = clamp01((x - x0) / maxFloat(1.0, w0));
-                let dur = match m1.cmBattle.btActiveTimeline { Some(tl) -> tl.tlDurationMs, None -> 0.0 };
-                let (m2, l1) = handleLabCommand("pause", "true", "", "", 0.0, m1);
-                let (m3, l2) = handleLabCommand("seek", "", "", "", ratio * dur, m2);
-                (m3, listAppend(bc, listAppend(l1, l2)))
-            },
-        },
-    }
-
-def applyScrollDelta(tgt: ScrollTarget, deltaY: Float, m: ClientModel): ClientModel = {
-    let sh = m.cmScroll;
-    match tgt {
-        ScrollLog -> {
-            let maxS = sh.shLogMaxScroll;
-            let cur = if (sh.shLogStickBottom) maxS else sh.shLogScroll;
-            let next = clampFloat(0.0, maxS, cur + deltaY);
-            let stick = maxS <= 1.0 || (maxS - next) <= 22.0;
-            withScroll(m, MkScrollHitState {
-                shLogScroll: next, shLogMaxScroll: maxS, shLogStickBottom: stick,
-                shDrawerScroll: sh.shDrawerScroll, shDrawerMaxScroll: sh.shDrawerMaxScroll,
-                shOnboardScroll: sh.shOnboardScroll, shOnboardMaxScroll: sh.shOnboardMaxScroll,
-                shNpcScroll: sh.shNpcScroll, shNpcMaxScroll: sh.shNpcMaxScroll,
-                shHovered: sh.shHovered, shHitboxes: sh.shHitboxes, shScrollZones: sh.shScrollZones,
-            })
-        },
-        ScrollDrawer -> {
-            let next = clampFloat(0.0, sh.shDrawerMaxScroll, sh.shDrawerScroll + deltaY);
-            withScroll(m, MkScrollHitState {
-                shLogScroll: sh.shLogScroll, shLogMaxScroll: sh.shLogMaxScroll, shLogStickBottom: sh.shLogStickBottom,
-                shDrawerScroll: next, shDrawerMaxScroll: sh.shDrawerMaxScroll,
-                shOnboardScroll: sh.shOnboardScroll, shOnboardMaxScroll: sh.shOnboardMaxScroll,
-                shNpcScroll: sh.shNpcScroll, shNpcMaxScroll: sh.shNpcMaxScroll,
-                shHovered: sh.shHovered, shHitboxes: sh.shHitboxes, shScrollZones: sh.shScrollZones,
-            })
-        },
-        ScrollOnboard -> {
-            let next = clampFloat(0.0, sh.shOnboardMaxScroll, sh.shOnboardScroll + deltaY);
-            withScroll(m, MkScrollHitState {
-                shLogScroll: sh.shLogScroll, shLogMaxScroll: sh.shLogMaxScroll, shLogStickBottom: sh.shLogStickBottom,
-                shDrawerScroll: sh.shDrawerScroll, shDrawerMaxScroll: sh.shDrawerMaxScroll,
-                shOnboardScroll: next, shOnboardMaxScroll: sh.shOnboardMaxScroll,
-                shNpcScroll: sh.shNpcScroll, shNpcMaxScroll: sh.shNpcMaxScroll,
-                shHovered: sh.shHovered, shHitboxes: sh.shHitboxes, shScrollZones: sh.shScrollZones,
-            })
-        },
-        ScrollNpc -> {
-            let next = clampFloat(0.0, sh.shNpcMaxScroll, sh.shNpcScroll + deltaY);
-            withScroll(m, MkScrollHitState {
-                shLogScroll: sh.shLogScroll, shLogMaxScroll: sh.shLogMaxScroll, shLogStickBottom: sh.shLogStickBottom,
-                shDrawerScroll: sh.shDrawerScroll, shDrawerMaxScroll: sh.shDrawerMaxScroll,
-                shOnboardScroll: sh.shOnboardScroll, shOnboardMaxScroll: sh.shOnboardMaxScroll,
-                shNpcScroll: next, shNpcMaxScroll: sh.shNpcMaxScroll,
-                shHovered: sh.shHovered, shHitboxes: sh.shHitboxes, shScrollZones: sh.shScrollZones,
-            })
-        },
-    }
-}
-
-pub def handleScrollAt(x: Float, y: Float, deltaY: Float, m: ClientModel): ClientModel =
-    match findScrollZone(x, y, m.cmScroll.shScrollZones) {
-        Some(tgt) -> applyScrollDelta(tgt, deltaY, m),
-        None -> zoomCameraBy(if (deltaY < 0.0) 1.09 else 0.92, m),
-    }
-
-pub def handleDragAt(x: Float, y: Float, dx: Float, dy: Float, m: ClientModel): ClientModel =
-    match findHit(x, y, m.cmScroll.shHitboxes) {
-        Some(hb) -> match hb.chTarget {
-            HitLabScrub(x0, w0) -> {
-                let ratio = clamp01((x - x0) / maxFloat(1.0, w0));
-                let dur = match m.cmBattle.btActiveTimeline { Some(tl) -> tl.tlDurationMs, None -> 0.0 };
-                let (m1, _) = handleLabCommand("pause", "true", "", "", 0.0, m);
-                let (m2, _) = handleLabCommand("seek", "", "", "", ratio * dur, m1);
-                m2
-            },
-            _ -> match findScrollZone(x, y, m.cmScroll.shScrollZones) {
-                Some(tgt) -> applyScrollDelta(tgt, -dy, m),
-                None -> panCameraBy(dx, dy, m),
-            },
-        },
-        None -> match findScrollZone(x, y, m.cmScroll.shScrollZones) {
-            Some(tgt) -> applyScrollDelta(tgt, -dy, m),
-            None -> panCameraBy(dx, dy, m),
-        },
-    }
 
 pub def handleTextInput(inpId: String, val: String, m: ClientModel): ClientModel =
     if (inpId == "login") {
@@ -2236,65 +1910,45 @@ pub def handleTextInput(inpId: String, val: String, m: ClientModel): ClientModel
         withUi(m, MkUiChrome {
             uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
             uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
-            uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: u.uiFocusedInput, uiSayDraft: val,
+            uiSelectedNpc: u.uiSelectedNpc, uiSayDraft: val,
             uiDirty: u.uiDirty,
-        uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
+            uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
         })
     } else m
 
 pub def handleTextSubmit(inpId: String, m0: ClientModel): (ClientModel, List ClientCmd) =
     if (inpId == "login" || inpId == "password") {
-        let m1 = setFocusedInput(m0, None);
-        if (m1.cmAuth.auLoginMode == "create") {
-            let (m2, cs) = handleUiAction("create_step", "1", "", m1);
-            (m2, Cons(CmdBlurInput, cs))
+        if (m0.cmAuth.auLoginMode == "create") {
+            let (m1, cs) = handleUiAction("create_step", "1", "", m0);
+            (m1, Cons(CmdBlurInput, cs))
         } else {
-            let passFlag = if (m1.cmAuth.auDevReset) "reset" else "auth";
-            let (m2, cs) = handleUiAction("login_submit", m1.cmAuth.auUsername, passFlag, m1);
-            (m2, Cons(CmdBlurInput, cs))
+            let passFlag = if (m0.cmAuth.auDevReset) "reset" else "auth";
+            let (m1, cs) = handleUiAction("login_submit", m0.cmAuth.auUsername, passFlag, m0);
+            (m1, Cons(CmdBlurInput, cs))
         }
     } else if (inpId == "say") {
         let txt = utf8Trim(m0.cmUi.uiSayDraft);
         let u = m0.cmUi;
-        let sh = m0.cmScroll;
-        let m1 = withScroll(
-            withUi(m0, MkUiChrome {
-                uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
-                uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
-                uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: None, uiSayDraft: "",
-                uiDirty: u.uiDirty,
+        let m1 = withUi(m0, MkUiChrome {
+            uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
+            uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
+            uiSelectedNpc: u.uiSelectedNpc, uiSayDraft: "",
+            uiDirty: u.uiDirty,
             uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
-            }),
-            MkScrollHitState {
-                shLogScroll: sh.shLogScroll, shLogMaxScroll: sh.shLogMaxScroll, shLogStickBottom: true,
-                shDrawerScroll: sh.shDrawerScroll, shDrawerMaxScroll: sh.shDrawerMaxScroll,
-                shOnboardScroll: sh.shOnboardScroll, shOnboardMaxScroll: sh.shOnboardMaxScroll,
-                shNpcScroll: sh.shNpcScroll, shNpcMaxScroll: sh.shNpcMaxScroll,
-                shHovered: sh.shHovered, shHitboxes: sh.shHitboxes, shScrollZones: sh.shScrollZones,
-            }
-        );
+        });
         if (strLen(txt) == 0) (m1, [CmdBlurInput])
         else (m1, [CmdBlurInput, CmdSendWs(encodePlayerAction(ActSay(txt)))])
     } else (m0, Nil)
 
-pub def handleFocusInputId(inpId: String, m: ClientModel): ClientModel =
-    setFocusedInput(m, if (strLen(inpId) == 0) None else Some(inpId))
-
-pub def handleBlurInput(m: ClientModel): ClientModel =
-    setFocusedInput(m, None)
-
 pub def handleKeyDown(key: String, m0: ClientModel): (ClientModel, List ClientCmd) =
-    if (optIsSome(m0.cmUi.uiFocusedInput)) {
-        if (key == "Escape") (setFocusedInput(m0, None), [CmdBlurInput])
-        else (m0, Nil)
-    } else if (key == "Escape") {
+    if (key == "Escape") {
         let u = m0.cmUi;
         (withUi(m0, MkUiChrome {
             uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
             uiDesktopDrawer: "", uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
-            uiSelectedNpc: None, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
+            uiSelectedNpc: None, uiSayDraft: u.uiSayDraft,
             uiDirty: true,
-        uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
+            uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
         }), Nil)
     } else if (m0.cmBattle.btInBattle) {
         match key {
@@ -2349,6 +2003,92 @@ pub def labActionOrder(m: ClientModel): List String =
         }
     )
 
+def cycleLabWeapon(isPlayer: Bool, m0: ClientModel): (ClientModel, List ClientCmd) = {
+    let ws = allWeaponVisuals();
+    let wn = maxInt(1, listLen(ws));
+    let lb = m0.cmLab;
+    let curIdx = if (isPlayer) lb.labPlayerWeaponIdx else lb.labEnemyWeaponIdx;
+    let nextIdx = floorMod(curIdx + 1, wn);
+    let wv = listNthOr(ws, nextIdx, if (isPlayer) WeaponUnarmed else WeaponJian);
+    let m1 = withLab(m0, MkLabControls {
+        labPaused: lb.labPaused, labSpeed: lb.labSpeed,
+        labActionIdx: lb.labActionIdx, labOutcomeIdx: lb.labOutcomeIdx, labSideIdx: lb.labSideIdx,
+        labPlayerWeaponIdx: if (isPlayer) nextIdx else lb.labPlayerWeaponIdx,
+        labEnemyWeaponIdx: if (isPlayer) lb.labEnemyWeaponIdx else nextIdx,
+    });
+    handleLabCommand("weapon", if (isPlayer) "player" else "enemy", weaponVisualText(wv), "", 0.0, m1)
+}
+
+def submitAuth(isCreate: Bool, a1: String, a2: String, m0: ClientModel): (ClientModel, List ClientCmd) = {
+    let u = utf8Trim(a1);
+    let isReset = a2 == "reset";
+    let isLegacy = !isCreate && a2 == "legacy";
+    let au = m0.cmAuth;
+    let pass = if (isReset) "__dev_reset" else if (isLegacy) "" else au.auPassword;
+    let modeStr = if (isReset || isLegacy) "" else if (isCreate) "register" else "login";
+    let errStep = if (isCreate) 0 else au.auCreateStep;
+    if (strLen(u) == 0) {
+        (markDirty(withAuth(m0, MkAuthState {
+            auConnected: au.auConnected, auConnecting: au.auConnecting,
+            auUsername: au.auUsername, auPassword: au.auPassword,
+            auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
+            auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
+            auLastError: Some(tr(m0.cmVp.vpLocale, "error.username_required")),
+            auLoginMode: au.auLoginMode, auCreateStep: errStep,
+            auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
+            auDevReset: au.auDevReset,
+        })), Nil)
+    } else if (!isReset && !isLegacy && strLen(pass) < 4) {
+        (markDirty(withAuth(m0, MkAuthState {
+            auConnected: au.auConnected, auConnecting: au.auConnecting,
+            auUsername: u, auPassword: au.auPassword,
+            auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
+            auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
+            auLastError: Some(tr(m0.cmVp.vpLocale, "error.password_too_short")),
+            auLoginMode: au.auLoginMode, auCreateStep: errStep,
+            auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
+            auDevReset: au.auDevReset,
+        })), Nil)
+    } else {
+        let wv = m0.cmWorld;
+        let m1 = markDirty(withWorld(
+            withAuth(m0, MkAuthState {
+                auConnected: au.auConnected, auConnecting: true,
+                auUsername: u, auPassword: au.auPassword,
+                auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
+                auAuthMode: modeStr, auSessionReplaced: false,
+                auLastError: None,
+                auLoginMode: au.auLoginMode, auCreateStep: au.auCreateStep,
+                auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
+                auDevReset: au.auDevReset,
+            }),
+            MkWorldView {
+                wvRoomName: wv.wvRoomName, wvRoomDesc: wv.wvRoomDesc,
+                wvRoomChars: wv.wvRoomChars, wvRoomExits: wv.wvRoomExits,
+                wvMapOverview: wv.wvMapOverview, wvMapCache: wv.wvMapCache,
+                wvRequestedInit: false, wvStoryActive: wv.wvStoryActive,
+                wvStoryQueue: wv.wvStoryQueue, wvStoryDelayRemMs: wv.wvStoryDelayRemMs,
+                wvTransitionBanner: wv.wvTransitionBanner,
+                wvPendingMapOverview: wv.wvPendingMapOverview,
+                wvMapSwitchRemMs: wv.wvMapSwitchRemMs,
+            }
+        ));
+        let mChoice = if (isCreate) Some(au.auCreateChoice) else None;
+        (m1, [CmdSaveLocal("tingfeng.lastUsername", u), CmdConnectWs(u, pass, mChoice)])
+    }
+}
+
+def clearNpcAndSend(act: PlayerAction, m0: ClientModel): (ClientModel, List ClientCmd) = {
+    let u = m0.cmUi;
+    let m1 = withUi(m0, MkUiChrome {
+        uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
+        uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
+        uiSelectedNpc: None, uiSayDraft: u.uiSayDraft, uiDirty: true,
+        uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
+    });
+    (m1, [CmdSendWs(encodePlayerAction(act))])
+}
+
 pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (ClientModel, List ClientCmd) =
     match kind {
         "reset_cam" -> (resetCameraPan(m0), Nil),
@@ -2359,9 +2099,8 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
             (withUi(m0, MkUiChrome {
                 uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
                 uiDesktopDrawer: "", uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
-                uiSelectedNpc: None, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
-                uiDirty: true,
-            uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
+                uiSelectedNpc: None, uiSayDraft: u.uiSayDraft, uiDirty: true,
+                uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
             }), Nil)
         },
         "toggle_dev_reset" -> {
@@ -2430,23 +2169,13 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                 MkUiChrome {
                     uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
                     uiDesktopDrawer: "", uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
-                    uiSelectedNpc: None, uiFocusedInput: None, uiSayDraft: "",
-                    uiDirty: true,
-                uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
+                    uiSelectedNpc: None, uiSayDraft: "", uiDirty: true,
+                    uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
                 }
             ));
             (m1, [CmdSendWs(encodeLogout()), CmdSaveLocal("tingfeng.sessionToken", ""), CmdCloseWs])
         },
-        "scroll_log_bottom" -> {
-            let sh = m0.cmScroll;
-            (withScroll(m0, MkScrollHitState {
-                shLogScroll: sh.shLogMaxScroll, shLogMaxScroll: sh.shLogMaxScroll, shLogStickBottom: true,
-                shDrawerScroll: sh.shDrawerScroll, shDrawerMaxScroll: sh.shDrawerMaxScroll,
-                shOnboardScroll: sh.shOnboardScroll, shOnboardMaxScroll: sh.shOnboardMaxScroll,
-                shNpcScroll: sh.shNpcScroll, shNpcMaxScroll: sh.shNpcMaxScroll,
-                shHovered: sh.shHovered, shHitboxes: sh.shHitboxes, shScrollZones: sh.shScrollZones,
-            }), Nil)
-        },
+        "scroll_log_bottom" -> (m0, Nil),
         "send_say_draft" -> handleTextSubmit("say", m0),
         "lab_cycle_action" -> {
             let acts = labActionOrder(m0);
@@ -2476,32 +2205,8 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                 labPlayerWeaponIdx: lb.labPlayerWeaponIdx, labEnemyWeaponIdx: lb.labEnemyWeaponIdx,
             }), Nil)
         },
-        "lab_cycle_p_weapon" -> {
-            let ws = allWeaponVisuals();
-            let wn = maxInt(1, listLen(ws));
-            let lb = m0.cmLab;
-            let nextIdx = floorMod(lb.labPlayerWeaponIdx + 1, wn);
-            let wv = listNthOr(ws, nextIdx, WeaponUnarmed);
-            let m1 = withLab(m0, MkLabControls {
-                labPaused: lb.labPaused, labSpeed: lb.labSpeed,
-                labActionIdx: lb.labActionIdx, labOutcomeIdx: lb.labOutcomeIdx, labSideIdx: lb.labSideIdx,
-                labPlayerWeaponIdx: nextIdx, labEnemyWeaponIdx: lb.labEnemyWeaponIdx,
-            });
-            handleLabCommand("weapon", "player", weaponVisualText(wv), "", 0.0, m1)
-        },
-        "lab_cycle_e_weapon" -> {
-            let ws = allWeaponVisuals();
-            let wn = maxInt(1, listLen(ws));
-            let lb = m0.cmLab;
-            let nextIdx = floorMod(lb.labEnemyWeaponIdx + 1, wn);
-            let wv = listNthOr(ws, nextIdx, WeaponJian);
-            let m1 = withLab(m0, MkLabControls {
-                labPaused: lb.labPaused, labSpeed: lb.labSpeed,
-                labActionIdx: lb.labActionIdx, labOutcomeIdx: lb.labOutcomeIdx, labSideIdx: lb.labSideIdx,
-                labPlayerWeaponIdx: lb.labPlayerWeaponIdx, labEnemyWeaponIdx: nextIdx,
-            });
-            handleLabCommand("weapon", "enemy", weaponVisualText(wv), "", 0.0, m1)
-        },
+        "lab_cycle_p_weapon" -> cycleLabWeapon(true, m0),
+        "lab_cycle_e_weapon" -> cycleLabWeapon(false, m0),
         "lab_play_selected" -> {
             let acts = labActionOrder(m0);
             let aid =
@@ -2520,7 +2225,7 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                 vpPage: vp.vpPage, vpLocale: vp.vpLocale, vpReducedMotion: vp.vpReducedMotion,
                 vpDocHidden: vp.vpDocHidden, vpSoundOn: vp.vpSoundOn, vpLookStyle: lk,
                 vpWidth: vp.vpWidth, vpHeight: vp.vpHeight, vpClockMs: vp.vpClockMs,
-                vpLastSyncTickMs: vp.vpLastSyncTickMs, vpWasmStepMs: vp.vpWasmStepMs, vpDrawCmdCount: vp.vpDrawCmdCount,
+                vpLastSyncTickMs: vp.vpLastSyncTickMs,
             })), Nil)
         },
         "request_creation_cfg" -> (m0, [CmdOpenConfigWs]),
@@ -2531,7 +2236,7 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                 vpPage: vp.vpPage, vpLocale: parseLocale(a1), vpReducedMotion: vp.vpReducedMotion,
                 vpDocHidden: vp.vpDocHidden, vpSoundOn: vp.vpSoundOn, vpLookStyle: vp.vpLookStyle,
                 vpWidth: vp.vpWidth, vpHeight: vp.vpHeight, vpClockMs: vp.vpClockMs,
-                vpLastSyncTickMs: vp.vpLastSyncTickMs, vpWasmStepMs: vp.vpWasmStepMs, vpDrawCmdCount: vp.vpDrawCmdCount,
+                vpLastSyncTickMs: vp.vpLastSyncTickMs,
             })), Nil)
         },
         "toggle_locale" -> {
@@ -2541,7 +2246,7 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                 vpPage: vp.vpPage, vpLocale: next, vpReducedMotion: vp.vpReducedMotion,
                 vpDocHidden: vp.vpDocHidden, vpSoundOn: vp.vpSoundOn, vpLookStyle: vp.vpLookStyle,
                 vpWidth: vp.vpWidth, vpHeight: vp.vpHeight, vpClockMs: vp.vpClockMs,
-                vpLastSyncTickMs: vp.vpLastSyncTickMs, vpWasmStepMs: vp.vpWasmStepMs, vpDrawCmdCount: vp.vpDrawCmdCount,
+                vpLastSyncTickMs: vp.vpLastSyncTickMs,
             })), Nil)
         },
         "toggle_sound" -> {
@@ -2550,7 +2255,7 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                 vpPage: vp.vpPage, vpLocale: vp.vpLocale, vpReducedMotion: vp.vpReducedMotion,
                 vpDocHidden: vp.vpDocHidden, vpSoundOn: !vp.vpSoundOn, vpLookStyle: vp.vpLookStyle,
                 vpWidth: vp.vpWidth, vpHeight: vp.vpHeight, vpClockMs: vp.vpClockMs,
-                vpLastSyncTickMs: vp.vpLastSyncTickMs, vpWasmStepMs: vp.vpWasmStepMs, vpDrawCmdCount: vp.vpDrawCmdCount,
+                vpLastSyncTickMs: vp.vpLastSyncTickMs,
             })), Nil)
         },
         "set_look" -> {
@@ -2560,7 +2265,7 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                 vpPage: vp.vpPage, vpLocale: vp.vpLocale, vpReducedMotion: vp.vpReducedMotion,
                 vpDocHidden: vp.vpDocHidden, vpSoundOn: vp.vpSoundOn, vpLookStyle: lk,
                 vpWidth: vp.vpWidth, vpHeight: vp.vpHeight, vpClockMs: vp.vpClockMs,
-                vpLastSyncTickMs: vp.vpLastSyncTickMs, vpWasmStepMs: vp.vpWasmStepMs, vpDrawCmdCount: vp.vpDrawCmdCount,
+                vpLastSyncTickMs: vp.vpLastSyncTickMs,
             })), Nil)
         },
         "login_mode" -> {
@@ -2596,7 +2301,7 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                 if (a1 == "male" || a1 == "female" || a1 == "unisex") a1
                 else if (au.auCreateStep >= 1 && (au.auCreateChoice.ccGender == "male" || au.auCreateChoice.ccGender == "female")) au.auCreateChoice.ccGender
                 else "any";
-            let seed = floorInt(m0.cmVp.vpClockMs * 17.0) + m0.cmVp.vpDrawCmdCount * 13 + au.auCreateStep * 31 + 97;
+            let seed = floorInt(m0.cmVp.vpClockMs * 17.0) + au.auCreateStep * 31 + 97;
             let picked = rollWuxiaName(style, seed, au.auUsername);
             let nextGender =
                 if (a1 == "male" || a1 == "female") a1
@@ -2654,257 +2359,72 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                 auDevReset: au.auDevReset,
             })), Nil)
         },
-        "login_submit" -> {
-            let u = utf8Trim(a1);
-            let isReset = a2 == "reset";
-            let isLegacy = a2 == "legacy";
-            let au = m0.cmAuth;
-            let pass = if (isReset) "__dev_reset" else if (isLegacy) "" else au.auPassword;
-            let modeStr = if (isReset || isLegacy) "" else "login";
-            if (strLen(u) == 0) {
-                (markDirty(withAuth(m0, MkAuthState {
-                    auConnected: au.auConnected, auConnecting: au.auConnecting,
-                    auUsername: au.auUsername, auPassword: au.auPassword,
-                    auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
-                    auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
-                    auLastError: Some(tr(m0.cmVp.vpLocale, "error.username_required")),
-                    auLoginMode: au.auLoginMode, auCreateStep: au.auCreateStep,
-                    auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
-                    auDevReset: au.auDevReset,
-                })), Nil)
-            } else if (!isReset && !isLegacy && strLen(pass) < 4) {
-                (markDirty(withAuth(m0, MkAuthState {
-                    auConnected: au.auConnected, auConnecting: au.auConnecting,
-                    auUsername: u, auPassword: au.auPassword,
-                    auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
-                    auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
-                    auLastError: Some(tr(m0.cmVp.vpLocale, "error.password_too_short")),
-                    auLoginMode: au.auLoginMode, auCreateStep: au.auCreateStep,
-                    auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
-                    auDevReset: au.auDevReset,
-                })), Nil)
-            } else {
-                let wv = m0.cmWorld;
-                let m1 = markDirty(withWorld(
-                    withAuth(m0, MkAuthState {
-                        auConnected: au.auConnected, auConnecting: true,
-                        auUsername: u, auPassword: au.auPassword,
-                        auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
-                        auAuthMode: modeStr, auSessionReplaced: false,
-                        auLastError: None,
-                        auLoginMode: au.auLoginMode, auCreateStep: au.auCreateStep,
-                        auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
-                        auDevReset: au.auDevReset,
-                    }),
-                    MkWorldView {
-                        wvRoomName: wv.wvRoomName, wvRoomDesc: wv.wvRoomDesc,
-                        wvRoomChars: wv.wvRoomChars, wvRoomExits: wv.wvRoomExits,
-                        wvMapOverview: wv.wvMapOverview, wvMapCache: wv.wvMapCache,
-                        wvRequestedInit: false, wvStoryActive: wv.wvStoryActive,
-                        wvStoryQueue: wv.wvStoryQueue, wvStoryDelayRemMs: wv.wvStoryDelayRemMs,
-                        wvTransitionBanner: wv.wvTransitionBanner,
-                        wvPendingMapOverview: wv.wvPendingMapOverview,
-                        wvMapSwitchRemMs: wv.wvMapSwitchRemMs,
-                    }
-                ));
-                (m1, [CmdSaveLocal("tingfeng.lastUsername", u), CmdConnectWs(u, pass, None)])
-            }
-        },
-        "create_submit" -> {
-            let u = utf8Trim(a1);
-            let isReset = a2 == "reset";
-            let au = m0.cmAuth;
-            let pass = if (isReset) "__dev_reset" else au.auPassword;
-            let modeStr = if (isReset) "" else "register";
-            if (strLen(u) == 0) {
-                (markDirty(withAuth(m0, MkAuthState {
-                    auConnected: au.auConnected, auConnecting: au.auConnecting,
-                    auUsername: au.auUsername, auPassword: au.auPassword,
-                    auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
-                    auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
-                    auLastError: Some(tr(m0.cmVp.vpLocale, "error.username_required")),
-                    auLoginMode: au.auLoginMode, auCreateStep: 0,
-                    auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
-                    auDevReset: au.auDevReset,
-                })), Nil)
-            } else if (!isReset && strLen(pass) < 4) {
-                (markDirty(withAuth(m0, MkAuthState {
-                    auConnected: au.auConnected, auConnecting: au.auConnecting,
-                    auUsername: u, auPassword: au.auPassword,
-                    auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
-                    auAuthMode: au.auAuthMode, auSessionReplaced: au.auSessionReplaced,
-                    auLastError: Some(tr(m0.cmVp.vpLocale, "error.password_too_short")),
-                    auLoginMode: au.auLoginMode, auCreateStep: 0,
-                    auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
-                    auDevReset: au.auDevReset,
-                })), Nil)
-            } else {
-                let wv = m0.cmWorld;
-                let m1 = markDirty(withWorld(
-                    withAuth(m0, MkAuthState {
-                        auConnected: au.auConnected, auConnecting: true,
-                        auUsername: u, auPassword: au.auPassword,
-                        auRememberMe: au.auRememberMe, auSessionToken: au.auSessionToken,
-                        auAuthMode: modeStr, auSessionReplaced: false,
-                        auLastError: None,
-                        auLoginMode: au.auLoginMode, auCreateStep: au.auCreateStep,
-                        auCreationCfg: au.auCreationCfg, auCreateChoice: au.auCreateChoice,
-                        auDevReset: au.auDevReset,
-                    }),
-                    MkWorldView {
-                        wvRoomName: wv.wvRoomName, wvRoomDesc: wv.wvRoomDesc,
-                        wvRoomChars: wv.wvRoomChars, wvRoomExits: wv.wvRoomExits,
-                        wvMapOverview: wv.wvMapOverview, wvMapCache: wv.wvMapCache,
-                        wvRequestedInit: false, wvStoryActive: wv.wvStoryActive,
-                        wvStoryQueue: wv.wvStoryQueue, wvStoryDelayRemMs: wv.wvStoryDelayRemMs,
-                        wvTransitionBanner: wv.wvTransitionBanner,
-                        wvPendingMapOverview: wv.wvPendingMapOverview,
-                        wvMapSwitchRemMs: wv.wvMapSwitchRemMs,
-                    }
-                ));
-                (m1, [CmdSaveLocal("tingfeng.lastUsername", u), CmdConnectWs(u, pass, Some(au.auCreateChoice))])
-            }
-        },
+        "login_submit" -> submitAuth(false, a1, a2, m0),
+        "create_submit" -> submitAuth(true, a1, a2, m0),
         "desktop_drawer" -> {
             let u = m0.cmUi;
-            let sh = m0.cmScroll;
             let next = if (u.uiDesktopDrawer == a1) "" else a1;
-            (withScroll(
-                withUi(m0, MkUiChrome {
-                    uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
-                    uiDesktopDrawer: next, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
-                    uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
-                    uiDirty: true,
+            (withUi(m0, MkUiChrome {
+                uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
+                uiDesktopDrawer: next, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
+                uiSelectedNpc: u.uiSelectedNpc, uiSayDraft: u.uiSayDraft, uiDirty: true,
                 uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
-                }),
-                MkScrollHitState {
-                    shLogScroll: sh.shLogScroll, shLogMaxScroll: sh.shLogMaxScroll, shLogStickBottom: sh.shLogStickBottom,
-                    shDrawerScroll: 0.0, shDrawerMaxScroll: sh.shDrawerMaxScroll,
-                    shOnboardScroll: sh.shOnboardScroll, shOnboardMaxScroll: sh.shOnboardMaxScroll,
-                    shNpcScroll: sh.shNpcScroll, shNpcMaxScroll: sh.shNpcMaxScroll,
-                    shHovered: sh.shHovered, shHitboxes: sh.shHitboxes, shScrollZones: sh.shScrollZones,
-                }
-            ), Nil)
+            }), Nil)
         },
         "char_subtab" -> {
             let u = m0.cmUi;
-            let sh = m0.cmScroll;
-            (withScroll(
-                withUi(m0, MkUiChrome {
-                    uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
-                    uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: a1, uiMobileTab: u.uiMobileTab,
-                    uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
-                    uiDirty: true,
+            (withUi(m0, MkUiChrome {
+                uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
+                uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: a1, uiMobileTab: u.uiMobileTab,
+                uiSelectedNpc: u.uiSelectedNpc, uiSayDraft: u.uiSayDraft, uiDirty: true,
                 uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
-                }),
-                MkScrollHitState {
-                    shLogScroll: sh.shLogScroll, shLogMaxScroll: sh.shLogMaxScroll, shLogStickBottom: sh.shLogStickBottom,
-                    shDrawerScroll: 0.0, shDrawerMaxScroll: sh.shDrawerMaxScroll,
-                    shOnboardScroll: sh.shOnboardScroll, shOnboardMaxScroll: sh.shOnboardMaxScroll,
-                    shNpcScroll: sh.shNpcScroll, shNpcMaxScroll: sh.shNpcMaxScroll,
-                    shHovered: sh.shHovered, shHitboxes: sh.shHitboxes, shScrollZones: sh.shScrollZones,
-                }
-            ), Nil)
+            }), Nil)
         },
         "mobile_tab" -> {
             let u = m0.cmUi;
-            let sh = m0.cmScroll;
             let unread = if (a1 == "log") 0 else u.uiUnreadLogs;
-            (withScroll(
-                withUi(m0, MkUiChrome {
-                    uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: unread,
-                    uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: a1,
-                    uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
-                    uiDirty: true,
+            (withUi(m0, MkUiChrome {
+                uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: unread,
+                uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: a1,
+                uiSelectedNpc: u.uiSelectedNpc, uiSayDraft: u.uiSayDraft, uiDirty: true,
                 uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
-                }),
-                MkScrollHitState {
-                    shLogScroll: sh.shLogScroll, shLogMaxScroll: sh.shLogMaxScroll, shLogStickBottom: sh.shLogStickBottom,
-                    shDrawerScroll: 0.0, shDrawerMaxScroll: sh.shDrawerMaxScroll,
-                    shOnboardScroll: sh.shOnboardScroll, shOnboardMaxScroll: sh.shOnboardMaxScroll,
-                    shNpcScroll: sh.shNpcScroll, shNpcMaxScroll: sh.shNpcMaxScroll,
-                    shHovered: sh.shHovered, shHitboxes: sh.shHitboxes, shScrollZones: sh.shScrollZones,
-                }
-            ), Nil)
+            }), Nil)
         },
         "log_channel" -> {
             let u = m0.cmUi;
-            let sh = m0.cmScroll;
             let nextUnreadChat = if (a1 == "chat" || a1 == "all") false else u.uiUnreadChat;
-            (withScroll(
-                withUi(m0, MkUiChrome {
-                    uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
-                    uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
-                    uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
-                    uiDirty: true,
-                    uiLogChannel: a1, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: nextUnreadChat,
-                }),
-                MkScrollHitState {
-                    shLogScroll: sh.shLogScroll, shLogMaxScroll: sh.shLogMaxScroll, shLogStickBottom: true,
-                    shDrawerScroll: sh.shDrawerScroll, shDrawerMaxScroll: sh.shDrawerMaxScroll,
-                    shOnboardScroll: sh.shOnboardScroll, shOnboardMaxScroll: sh.shOnboardMaxScroll,
-                    shNpcScroll: sh.shNpcScroll, shNpcMaxScroll: sh.shNpcMaxScroll,
-                    shHovered: sh.shHovered, shHitboxes: sh.shHitboxes, shScrollZones: sh.shScrollZones,
-                }
-            ), Nil)
+            (withUi(m0, MkUiChrome {
+                uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
+                uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
+                uiSelectedNpc: u.uiSelectedNpc, uiSayDraft: u.uiSayDraft, uiDirty: true,
+                uiLogChannel: a1, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: nextUnreadChat,
+            }), Nil)
         },
         "toggle_log_expand" -> {
             let u = m0.cmUi;
             (withUi(m0, MkUiChrome {
                 uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
                 uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
-                uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
-                uiDirty: true,
+                uiSelectedNpc: u.uiSelectedNpc, uiSayDraft: u.uiSayDraft, uiDirty: true,
                 uiLogChannel: u.uiLogChannel, uiLogExpanded: !u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
             }), Nil)
         },
         "select_npc" -> {
             let u = m0.cmUi;
-            let sh = m0.cmScroll;
             let next = if (strLen(a1) == 0 || optStrEq(u.uiSelectedNpc, Some(a1))) None else Some(a1);
-            (withScroll(
-                withUi(m0, MkUiChrome {
-                    uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
-                    uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
-                    uiSelectedNpc: next, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
-                    uiDirty: true,
+            (withUi(m0, MkUiChrome {
+                uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
+                uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
+                uiSelectedNpc: next, uiSayDraft: u.uiSayDraft, uiDirty: true,
                 uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
-                }),
-                MkScrollHitState {
-                    shLogScroll: sh.shLogScroll, shLogMaxScroll: sh.shLogMaxScroll, shLogStickBottom: sh.shLogStickBottom,
-                    shDrawerScroll: sh.shDrawerScroll, shDrawerMaxScroll: sh.shDrawerMaxScroll,
-                    shOnboardScroll: sh.shOnboardScroll, shOnboardMaxScroll: sh.shOnboardMaxScroll,
-                    shNpcScroll: 0.0, shNpcMaxScroll: sh.shNpcMaxScroll,
-                    shHovered: sh.shHovered, shHitboxes: sh.shHitboxes, shScrollZones: sh.shScrollZones,
-                }
-            ), Nil)
+            }), Nil)
         },
         "go" -> match parseDirection(a1) {
             Some(d) -> (m0, [CmdSendWs(encodePlayerAction(ActGo(d)))]),
             None -> (m0, Nil),
         },
-        "talk" -> {
-            let u = m0.cmUi;
-            let m1 = withUi(m0, MkUiChrome {
-                uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
-                uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
-                uiSelectedNpc: None, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
-                uiDirty: true,
-            uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
-            });
-            (m1, [CmdSendWs(encodePlayerAction(ActTalk(a1)))])
-        },
-        "attack" -> {
-            let u = m0.cmUi;
-            let m1 = withUi(m0, MkUiChrome {
-                uiLogs: u.uiLogs, uiNextLogId: u.uiNextLogId, uiUnreadLogs: u.uiUnreadLogs,
-                uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
-                uiSelectedNpc: None, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
-                uiDirty: true,
-            uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: u.uiUnreadChat,
-            });
-            (m1, [CmdSendWs(encodePlayerAction(ActAttack(a1)))])
-        },
+        "talk" -> clearNpcAndSend(ActTalk(a1), m0),
+        "attack" -> clearNpcAndSend(ActAttack(a1), m0),
         "learn" -> {
             let n = parseIntOr(a2, 1);
             match strSplitChar(a1, ':') {
@@ -2956,8 +2476,7 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
             (withUi(m0, MkUiChrome {
                 uiLogs: Nil, uiNextLogId: u.uiNextLogId, uiUnreadLogs: 0,
                 uiDesktopDrawer: u.uiDesktopDrawer, uiCharSubTab: u.uiCharSubTab, uiMobileTab: u.uiMobileTab,
-                uiSelectedNpc: u.uiSelectedNpc, uiFocusedInput: u.uiFocusedInput, uiSayDraft: u.uiSayDraft,
-                uiDirty: true,
+                uiSelectedNpc: u.uiSelectedNpc, uiSayDraft: u.uiSayDraft, uiDirty: true,
                 uiLogChannel: u.uiLogChannel, uiLogExpanded: u.uiLogExpanded, uiUnreadChat: false,
             }), Nil)
         },
@@ -2967,7 +2486,7 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                 vpPage: vp.vpPage, vpLocale: vp.vpLocale, vpReducedMotion: a1 == "1",
                 vpDocHidden: vp.vpDocHidden, vpSoundOn: vp.vpSoundOn, vpLookStyle: vp.vpLookStyle,
                 vpWidth: vp.vpWidth, vpHeight: vp.vpHeight, vpClockMs: vp.vpClockMs,
-                vpLastSyncTickMs: vp.vpLastSyncTickMs, vpWasmStepMs: vp.vpWasmStepMs, vpDrawCmdCount: vp.vpDrawCmdCount,
+                vpLastSyncTickMs: vp.vpLastSyncTickMs,
             })), Nil)
         },
         _ -> (m0, Nil),
@@ -2977,12 +2496,6 @@ def labCombatant(name: String, style: String, weaponVisual: String, gender: Stri
     cbId: name, cbName: name, cbGender: gender, cbStyle: style, cbWeaponVisual: weaponVisual,
     cbHp: 180, cbMaxHp: 180, cbQi: 100, cbMaxQi: 100,
     cbAp: 100, cbApProgress: 100.0, cbAgility: 18, cbEffects: Nil,
-}
-
-def withCombatantStyle(cb: CombatantInfo, st: String): CombatantInfo = MkCombatantInfo {
-    cbId: cb.cbId, cbName: cb.cbName, cbGender: cb.cbGender, cbStyle: st, cbWeaponVisual: cb.cbWeaponVisual,
-    cbHp: cb.cbHp, cbMaxHp: cb.cbMaxHp, cbQi: cb.cbQi, cbMaxQi: cb.cbMaxQi,
-    cbAp: cb.cbAp, cbApProgress: cb.cbApProgress, cbAgility: cb.cbAgility, cbEffects: cb.cbEffects,
 }
 
 def withCombatantWeapon(cb: CombatantInfo, wv: WeaponVisual): CombatantInfo = MkCombatantInfo {
@@ -3093,8 +2606,7 @@ pub def handleLabCommand(
             MkUiChrome {
                 uiLogs: Nil, uiNextLogId: ui.uiNextLogId, uiUnreadLogs: ui.uiUnreadLogs,
                 uiDesktopDrawer: ui.uiDesktopDrawer, uiCharSubTab: ui.uiCharSubTab, uiMobileTab: ui.uiMobileTab,
-                uiSelectedNpc: ui.uiSelectedNpc, uiFocusedInput: ui.uiFocusedInput, uiSayDraft: ui.uiSayDraft,
-                uiDirty: true,
+                uiSelectedNpc: ui.uiSelectedNpc, uiSayDraft: ui.uiSayDraft, uiDirty: true,
                 uiLogChannel: ui.uiLogChannel, uiLogExpanded: ui.uiLogExpanded, uiUnreadChat: ui.uiUnreadChat,
             }
         );
@@ -3286,7 +2798,6 @@ pub def evalSkillState(m: ClientModel): List SkillEval = match m.cmBattle.btSnap
             Some(pr) -> pr.prPlayerQi,
             None -> bs.bsPlayer.cbQi,
         };
-        let apCur = maxInt(bs.bsPlayer.cbAp, floorInt(m.cmFx.fxPlayerApAnim));
         listMap(bs.bsActiveSkills, (sk) -> {
             let cdRem = maxFloat(0.0, optOr(mapLookup(cds, sk.asId), 0.0) - cdAgeSec);
             let nReqs = listLen(sk.asReqStatus);

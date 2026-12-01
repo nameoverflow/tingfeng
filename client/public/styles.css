@@ -50,16 +50,3 @@ canvas.stage-canvas {
   pointer-events: none;
   z-index: 5;
 }
-
-.silhouette-stage {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 3;
-}
-.silhouette-stage [data-side] {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  transform: matrix(1, 0, 0, 1, 0, 0);
-}

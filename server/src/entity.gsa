@@ -90,11 +90,20 @@ pub def decodeOrdSet(elemDec): forall a. (Ord a) => Decoder a -> Decoder (OrdSet
 pub def encodeOrdSet(s): forall a. (Encode a) => OrdSet a -> Value =
     encode(setToAscList(s))
 
+pub def decodeEnum(label: String, parse: String -> Option a): Decoder a =
+    Decoder((v) -> match run(str, v) {
+        Err(e) -> Err(e),
+        Ok(s) -> match parse(s) {
+            Some(x) -> Ok(x),
+            None -> Err(makeErr("$", "Invalid " + label + ": " + s)),
+        },
+    })
+
 // ============================================================================
 // Equipment Slots & Weapon Kinds
 // ============================================================================
 
-pub data EquipSlot {
+pub data EquipSlot : Eq {
     WeaponSlot,
     ArmorSlot,
 }
@@ -103,9 +112,6 @@ def equipSlotRank(s: EquipSlot): Int = match s {
     WeaponSlot -> 0,
     ArmorSlot -> 1,
 }
-
-pub def equipSlotEq(a: EquipSlot, b: EquipSlot): Bool =
-    equipSlotRank(a) == equipSlotRank(b)
 
 instance Ord EquipSlot {
     def compare(a, b) = compare(equipSlotRank(a), equipSlotRank(b))
@@ -123,34 +129,18 @@ pub def equipSlotFromText(raw: String): Option EquipSlot = {
     else None
 }
 
-pub def decodeEquipSlot(): Decoder EquipSlot =
-    std.codec.andThen(
-        (s) -> match equipSlotFromText(s) {
-            Some(slot) -> succeed(slot),
-            None -> fail("Invalid EquipSlot: " + s),
-        },
-        str
-    )
+pub def decodeEquipSlot(): Decoder EquipSlot = decodeEnum("EquipSlot", equipSlotFromText)
 
 instance Encode EquipSlot {
     def encode(s) = encode(equipSlotToText(s))
 }
 
-pub data WeaponKind {
+pub data WeaponKind : Eq {
     SwordWeapon,
     FistWeapon,
     BladeWeapon,
     SpearWeapon,
     StaffWeapon,
-}
-
-pub def weaponKindEq(a: WeaponKind, b: WeaponKind): Bool = match (a, b) {
-    (SwordWeapon, SwordWeapon) -> true,
-    (FistWeapon, FistWeapon) -> true,
-    (BladeWeapon, BladeWeapon) -> true,
-    (SpearWeapon, SpearWeapon) -> true,
-    (StaffWeapon, StaffWeapon) -> true,
-    _ -> false,
 }
 
 pub def weaponKindToText(w: WeaponKind): String = match w {
@@ -171,14 +161,7 @@ pub def weaponKindFromText(raw: String): Option WeaponKind = {
     else None
 }
 
-pub def decodeWeaponKind(): Decoder WeaponKind =
-    std.codec.andThen(
-        (s) -> match weaponKindFromText(s) {
-            Some(k) -> succeed(k),
-            None -> fail("Invalid WeaponKind: " + s),
-        },
-        str
-    )
+pub def decodeWeaponKind(): Decoder WeaponKind = decodeEnum("WeaponKind", weaponKindFromText)
 
 instance Encode WeaponKind {
     def encode(w) = encode(weaponKindToText(w))
@@ -452,24 +435,16 @@ instance Configurable Item {
 // Status Effects & Combat Action Timings
 // ============================================================================
 
-pub data EffectType {
+pub data EffectType : Eq {
     DoT,
     HoT,
     Buff,
     DeBuff,
 }
 
-pub def effectTypeEq(a: EffectType, b: EffectType): Bool = match (a, b) {
-    (DoT, DoT) -> true,
-    (HoT, HoT) -> true,
-    (Buff, Buff) -> true,
-    (DeBuff, DeBuff) -> true,
-    _ -> false,
-}
-
 pub def listContainsEffectType(xs: List EffectType, target: EffectType): Bool = match xs {
     Nil -> false,
-    Cons(h, t) -> if (effectTypeEq(h, target)) true else listContainsEffectType(t, target),
+    Cons(h, t) -> if (h == target) true else listContainsEffectType(t, target),
 }
 
 pub def effectTypeToText(et: EffectType): String = match et {
@@ -480,14 +455,12 @@ pub def effectTypeToText(et: EffectType): String = match et {
 }
 
 pub def decodeEffectType(): Decoder EffectType =
-    std.codec.andThen(
-        (s) ->
-            if (s == "dot") succeed(DoT)
-            else if (s == "hot") succeed(HoT)
-            else if (s == "buff") succeed(Buff)
-            else if (s == "debuff") succeed(DeBuff)
-            else fail("Invalid EffectType: " + s),
-        str
+    decodeEnum("EffectType", (s) ->
+        if (s == "dot") Some(DoT)
+        else if (s == "hot") Some(HoT)
+        else if (s == "buff") Some(Buff)
+        else if (s == "debuff") Some(DeBuff)
+        else None
     )
 
 pub data Effect {
@@ -557,21 +530,20 @@ instance Configurable CombatActionTiming {
 // Animations, Martial Arts, Moves & Active Skills
 // ============================================================================
 
-pub data ActiveSkillTarget {
+pub data ActiveSkillTarget : Eq {
     SingleTarget,
     AllTarget,
     SelfTarget,
 }
 
 pub def decodeActiveSkillTarget(): Decoder ActiveSkillTarget =
-    std.codec.andThen(
-        (s) ->
-            if (s == "Single" || s == "single") succeed(SingleTarget)
-            else if (s == "All" || s == "all") succeed(AllTarget)
-            else if (s == "Self" || s == "self") succeed(SelfTarget)
-            else fail("Invalid ActiveSkillTarget: " + s),
-        str
-    )
+    decodeEnum("ActiveSkillTarget", (raw) -> {
+        let s = strToLowerAscii(raw);
+        if (s == "single") Some(SingleTarget)
+        else if (s == "all") Some(AllTarget)
+        else if (s == "self") Some(SelfTarget)
+        else None
+    })
 
 pub data AnimationRef {
     MkAnimationRef {
@@ -724,7 +696,7 @@ pub def decodeAttackMove(): Decoder AttackMove =
         |> req("damage", int)
         |> req("animation", decodeAnimationRef())
 
-pub data ArtType {
+pub data ArtType : Eq {
     Foundation,
     Internal,
     Lightness,
@@ -745,9 +717,6 @@ def artTypeRank(t: ArtType): Int = match t {
     Spear -> 6,
     Staff -> 7,
 }
-
-pub def artTypeEq(a: ArtType, b: ArtType): Bool =
-    artTypeRank(a) == artTypeRank(b)
 
 instance Ord ArtType {
     def compare(a, b) = compare(artTypeRank(a), artTypeRank(b))
@@ -780,14 +749,7 @@ pub def parseArtTypeKey(s: String): Result ArtType String = match artTypeFromTex
     None -> Err("Invalid ArtType: " + s),
 }
 
-pub def decodeArtType(): Decoder ArtType =
-    std.codec.andThen(
-        (s) -> match artTypeFromText(s) {
-            Some(t) -> succeed(t),
-            None -> fail("Invalid ArtType in MartialArt: " + s),
-        },
-        str
-    )
+pub def decodeArtType(): Decoder ArtType = decodeEnum("ArtType in MartialArt", artTypeFromText)
 
 instance Encode ArtType {
     def encode(t) = encode(artTypeToText(t))
@@ -805,17 +767,10 @@ pub def decodeArtRequirement(): Decoder ArtRequirement =
         |> req("art", str)
         |> req("level", int)
 
-pub data ArtTier {
+pub data ArtTier : Eq {
     EntryTier,
     RegionalTier,
     LineageTier,
-}
-
-pub def artTierEq(a: ArtTier, b: ArtTier): Bool = match (a, b) {
-    (EntryTier, EntryTier) -> true,
-    (RegionalTier, RegionalTier) -> true,
-    (LineageTier, LineageTier) -> true,
-    _ -> false,
 }
 
 pub def artTierToText(t: ArtTier): String = match t {
@@ -825,13 +780,11 @@ pub def artTierToText(t: ArtTier): String = match t {
 }
 
 pub def decodeArtTier(): Decoder ArtTier =
-    std.codec.andThen(
-        (s) ->
-            if (s == "entry") succeed(EntryTier)
-            else if (s == "regional") succeed(RegionalTier)
-            else if (s == "lineage") succeed(LineageTier)
-            else fail("Invalid ArtTier: " + s),
-        str
+    decodeEnum("ArtTier", (s) ->
+        if (s == "entry") Some(EntryTier)
+        else if (s == "regional") Some(RegionalTier)
+        else if (s == "lineage") Some(LineageTier)
+        else None
     )
 
 pub data MartialArt {
@@ -918,7 +871,7 @@ instance Encode ArtEntity {
 // Characters, Attributes, Profile & Player
 // ============================================================================
 
-pub data CharAction {
+pub data CharAction : Eq {
     Attacking,
     Dialogue,
     Sparring,
@@ -930,49 +883,29 @@ def charActionRank(a: CharAction): Int = match a {
     Sparring -> 2,
 }
 
-pub def charActionEq(a: CharAction, b: CharAction): Bool =
-    charActionRank(a) == charActionRank(b)
-
 instance Ord CharAction {
     def compare(a, b) = compare(charActionRank(a), charActionRank(b))
 }
 
 pub def decodeCharAction(): Decoder CharAction =
-    std.codec.andThen(
-        (s) ->
-            if (s == "attacking") succeed(Attacking)
-            else if (s == "sparring") succeed(Sparring)
-            else if (s == "dialogue") succeed(Dialogue)
-            else fail("Invalid CharAction: " + s),
-        str
+    decodeEnum("CharAction", (s) ->
+        if (s == "attacking") Some(Attacking)
+        else if (s == "sparring") Some(Sparring)
+        else if (s == "dialogue") Some(Dialogue)
+        else None
     )
 
-pub data CharStatus {
+pub data CharStatus : Eq {
     CharAlive,
     CharDead,
     CharBattle,
     CharBusy,
 }
 
-pub def charStatusEq(a: CharStatus, b: CharStatus): Bool = match (a, b) {
-    (CharAlive, CharAlive) -> true,
-    (CharDead, CharDead) -> true,
-    (CharBattle, CharBattle) -> true,
-    (CharBusy, CharBusy) -> true,
-    _ -> false,
-}
-
-pub data Gender {
+pub data Gender : Eq {
     Male,
     Female,
     UnknownGender,
-}
-
-pub def genderEq(a: Gender, b: Gender): Bool = match (a, b) {
-    (Male, Male) -> true,
-    (Female, Female) -> true,
-    (UnknownGender, UnknownGender) -> true,
-    _ -> false,
 }
 
 pub def genderToText(g: Gender): String = match g {
@@ -982,33 +915,25 @@ pub def genderToText(g: Gender): String = match g {
 }
 
 pub def decodeGender(): Decoder Gender =
-    std.codec.andThen(
-        (raw) -> {
-            let s = strToLowerAscii(raw);
-            if (s == "male") succeed(Male)
-            else if (s == "female") succeed(Female)
-            else if (s == "unknown") succeed(UnknownGender)
-            else fail("Invalid Gender: " + raw)
-        },
-        str
-    )
+    decodeEnum("Gender", (raw) -> {
+        let s = strToLowerAscii(raw);
+        if (s == "male") Some(Male)
+        else if (s == "female") Some(Female)
+        else if (s == "unknown") Some(UnknownGender)
+        else None
+    })
 
 instance Encode Gender {
     def encode(g) = encode(genderToText(g))
 }
 
-pub data InnateAttrs {
+pub data InnateAttrs : Eq {
     MkInnateAttrs {
         innateStrength: Int,
         innateAgility: Int,
         innateVitality: Int,
     },
 }
-
-pub def innateAttrsEq(a: InnateAttrs, b: InnateAttrs): Bool =
-    a.innateStrength == b.innateStrength
-    && a.innateAgility == b.innateAgility
-    && a.innateVitality == b.innateVitality
 
 pub def clampAppearanceScore(score: Int): Int = clampInt(0, 10, score)
 pub def clampInnateScore(score: Int): Int = clampInt(1, 60, score)
@@ -1291,30 +1216,20 @@ instance Configurable Character {
     def configDecoder() = decodeCharacter()
 }
 
-pub data PlayerStatus {
+pub data PlayerStatus : Eq {
     PlayerNormal,
     PlayerInBattle,
     PlayerDead,
     PlayerBanned,
 }
 
-pub def playerStatusEq(a: PlayerStatus, b: PlayerStatus): Bool = match (a, b) {
-    (PlayerNormal, PlayerNormal) -> true,
-    (PlayerInBattle, PlayerInBattle) -> true,
-    (PlayerDead, PlayerDead) -> true,
-    (PlayerBanned, PlayerBanned) -> true,
-    _ -> false,
-}
-
 pub def decodePlayerStatus(): Decoder PlayerStatus =
-    std.codec.andThen(
-        (s) ->
-            if (s == "normal") succeed(PlayerNormal)
-            else if (s == "inbattle") succeed(PlayerInBattle)
-            else if (s == "dead") succeed(PlayerDead)
-            else if (s == "banned") succeed(PlayerBanned)
-            else fail("Invalid PlayerStatus: " + s),
-        str
+    decodeEnum("PlayerStatus", (s) ->
+        if (s == "normal") Some(PlayerNormal)
+        else if (s == "inbattle") Some(PlayerInBattle)
+        else if (s == "dead") Some(PlayerDead)
+        else if (s == "banned") Some(PlayerBanned)
+        else None
     )
 
 pub data Player {
@@ -1798,7 +1713,7 @@ pub def deriveStats(player: Player): DerivedStats =
 // Directions, Rooms & Maps
 // ============================================================================
 
-pub data Direction {
+pub data Direction : Eq {
     North,
     South,
     East,
@@ -1819,9 +1734,6 @@ def directionRank(d: Direction): Int = match d {
     SouthEast -> 6,
     SouthWest -> 7,
 }
-
-pub def directionEq(a: Direction, b: Direction): Bool =
-    directionRank(a) == directionRank(b)
 
 instance Ord Direction {
     def compare(a, b) = compare(directionRank(a), directionRank(b))
@@ -1857,14 +1769,7 @@ pub def parseDirectionKey(raw: String): Result Direction String = match directio
     None -> Err("Invalid direction: " + raw),
 }
 
-pub def decodeDirection(): Decoder Direction =
-    std.codec.andThen(
-        (raw) -> match directionFromText(raw) {
-            Some(d) -> succeed(d),
-            None -> fail("Invalid direction: " + raw),
-        },
-        str
-    )
+pub def decodeDirection(): Decoder Direction = decodeEnum("direction", directionFromText)
 
 instance Encode Direction {
     def encode(d) = encode(directionToText(d))

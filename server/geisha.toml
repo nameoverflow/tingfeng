@@ -5,4 +5,5 @@ entry = "src/mod.gsa"
 
 [deps]
 net = { git = "github.com/geisha-lang/net.gsa", version = "0.1.0" }
-sqlite = { git = "github.com/geisha-lang/sqlite.gsa", version = "0.1.0" }
+sqlite = { git = "github.com/geisha-lang/sqlite.gsa", rev = "a1f4f0d9694dcd5c2220dd124b754f610743a1e3" }
+json = { git = "github.com/geisha-lang/json.gsa", version = "0.1.0" }

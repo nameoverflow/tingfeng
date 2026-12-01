@@ -6,7 +6,7 @@ use std.result.{Result, Ok, Err}
 use std.list.{listLen, listAppend, listMap, listFilter, listAll, listAny}
 use std.str.{intToStr, i64ToStr}
 use std.codec.{(|>), at, str}
-use std.json.decodeString
+use json.decodeString
 use std.rand.fromIntSeed
 use std.sync.{atomicNew, atomicStore}
 use std.task.{spawn, sleepMs}
@@ -32,15 +32,15 @@ use entity.{
     EquipSlot, WeaponSlot, ArmorSlot,
     ActiveEffect, MkActiveEffect,
     AnimationRef, MkAnimationRef, AttackMove, MkAttackMove,
-    ArtType, Foundation, Internal, Sword, Fist, Staff, artTypeEq,
+    ArtType, Foundation, Internal, Sword, Fist, Staff,
     ArtRequirement, MkArtRequirement, MartialArt, MkMartialArt,
     ArtEntity, MkArtEntity,
-    CharAction, Attacking, CharStatus, CharAlive, CharDead, CharBattle, charStatusEq,
-    Gender, Male, Female, UnknownGender, genderEq,
-    InnateAttrs, MkInnateAttrs, innateAttrsEq,
+    CharAction, Attacking, CharStatus, CharAlive, CharDead, CharBattle,
+    Gender, Male, Female, UnknownGender,
+    InnateAttrs, MkInnateAttrs,
     TeachRequirement, MkTeachRequirement,
     Character, MkCharacter,
-    PlayerStatus, PlayerNormal, playerStatusEq,
+    PlayerStatus, PlayerNormal,
     Player, MkPlayer,
     emptyDerivedStatSources, characterDerivedStatSources, deriveCharacterStats, deriveStats,
     Direction, North, South, East, West,
@@ -72,8 +72,8 @@ use message.{
     PlayerAction, Go, Talk, Practice, Study, Research, Meditate, Equip, Buy, Use,
     decodePlayerActionJson,
     NetEvent, Login, decodeNetEventJson,
-    CombatEventKind, CombatEventActiveSkill, combatEventKindEq,
-    CombatResult, CombatHit, combatResultEq,
+    CombatEventKind, CombatEventActiveSkill,
+    CombatResult, CombatHit,
     ActiveSkillFailureReason, ActiveSkillNeedQi,
     ActionResp,
     MoveMsg, ViewMsg, MapOverviewMsg, AttackMsg, CombatEventMsg, CombatSettlementMsg,
@@ -454,10 +454,10 @@ def testFoundationCreationAndStats(tr: TestRunner, baseGs: GameState): Void = {
     assertThat(tr, !mapMember(p.playerCharacter.charEnabled, Foundation), "foundation should not be enabled");
     assertThat(tr, p.playerPotential == 20, "default potential != 20");
     assertThat(tr, p.playerCombatExp == 0, "default combatExp != 0");
-    assertThat(tr, genderEq(p.playerCharacter.charGender, UnknownGender), "default gender != UnknownGender");
+    assertThat(tr, p.playerCharacter.charGender == UnknownGender, "default gender != UnknownGender");
     assertThat(tr, p.playerCharacter.charAppearance == 5, "default appearance != 5");
     assertThat(tr, p.playerCharacter.charJing == 120, "default jing != 120");
-    assertThat(tr, innateAttrsEq(p.playerCharacter.charInnate, MkInnateAttrs { innateStrength: 18, innateAgility: 18, innateVitality: 18 }), "default innate != 18/18/18");
+    assertThat(tr, p.playerCharacter.charInnate == MkInnateAttrs { innateStrength: 18, innateAgility: 18, innateVitality: 18 }, "default innate != 18/18/18");
 
     // Character creation choice bonuses + origin flag
     let choice = MkCharacterCreationChoice {
@@ -469,10 +469,10 @@ def testFoundationCreationAndStats(tr: TestRunner, baseGs: GameState): Void = {
     let (_, gsCreated) = runOk(tr, "creation", baseGs, createDefaultPlayerWithCreation("tester", "resources/scripts/default_player.yaml", Some(choice)));
     let pc = requirePlayer(tr, gsCreated);
     let dpc = deriveStats(pc);
-    assertThat(tr, innateAttrsEq(pc.playerCharacter.charInnate, MkInnateAttrs { innateStrength: 21, innateAgility: 22, innateVitality: 20 }), "creation innate mismatch");
+    assertThat(tr, pc.playerCharacter.charInnate == MkInnateAttrs { innateStrength: 21, innateAgility: 22, innateVitality: 20 }, "creation innate mismatch");
     assertThat(tr, pc.playerCharacter.charMaxQi == 124, "creation maxQi != 124");
     assertThat(tr, pc.playerCharacter.charAppearance == 7, "creation appearance != 7");
-    assertThat(tr, genderEq(pc.playerCharacter.charGender, Male), "creation gender != Male");
+    assertThat(tr, pc.playerCharacter.charGender == Male, "creation gender != Male");
     assertThat(tr, pc.playerCharacter.charMaxHP == dpc.dsMaxHp, "creation maxHP != derived");
     assertThat(tr, pc.playerCharacter.charQi == dpc.dsMaxQi, "creation qi != derived");
     assertThat(tr, strContains(pc.playerCharacter.charDesc, "武学世家"), "creation desc missing origin");
@@ -486,12 +486,12 @@ def testFoundationCreationAndStats(tr: TestRunner, baseGs: GameState): Void = {
     };
     match decodeNetEventJson("{\"tag\":\"Login\",\"username\":\"tester\",\"password\":\"\",\"creation\":{\"gender\":\"female\",\"origin\":\"scholar_house\",\"childhood1\":\"night_reading\",\"childhood2\":\"breath_lessons\"}}") {
         Ok(Login { creation: Some(ch) }) ->
-            assertThat(tr, genderEq(ch.creationGender, Female) && ch.creationOrigin == "scholar_house", "Login gendered creation mismatch"),
+            assertThat(tr, ch.creationGender == Female && ch.creationOrigin == "scholar_house", "Login gendered creation mismatch"),
         _ -> assertThat(tr, false, "Login with gendered creation failed to decode"),
     };
     match decodeNetEventJson("{\"tag\":\"Login\",\"username\":\"tester\",\"password\":\"\",\"creation\":{\"origin\":\"scholar_house\",\"childhood1\":\"night_reading\",\"childhood2\":\"breath_lessons\"}}") {
         Ok(Login { creation: Some(ch) }) ->
-            assertThat(tr, genderEq(ch.creationGender, UnknownGender), "legacy Login creation gender mismatch"),
+            assertThat(tr, ch.creationGender == UnknownGender, "legacy Login creation gender mismatch"),
         _ -> assertThat(tr, false, "legacy Login creation failed to decode"),
     };
 
@@ -634,7 +634,7 @@ def testCombatLocksSettlementAndRespawn(tr: TestRunner, baseGs: GameState): Void
     let (_, withRival0) = runOk(tr, "create rival", gs0, createDefaultPlayer("rival", "resources/scripts/default_player.yaml"));
     let withRival = withCombatNpcInStarterRoom(withRival0);
     let (_, locked) = runOk(tr, "tester locks npc", withRival, playerAttack("tester", testCombatNpcId()));
-    assertThat(tr, charStatusEq(getNpc(tr, locked, testCombatNpcId()).charStatus, CharBattle), "NPC not CharBattle");
+    assertThat(tr, getNpc(tr, locked, testCombatNpcId()).charStatus == CharBattle, "NPC not CharBattle");
     match runGameWithRng(locked, fromIntSeed(42), playerAttack("rival", testCombatNpcId())) {
         Err(UnableToInteract(_, Attacking)) -> (),
         _ -> assertThat(tr, false, "concurrent attack on locked NPC did not fail"),
@@ -642,22 +642,22 @@ def testCombatLocksSettlementAndRespawn(tr: TestRunner, baseGs: GameState): Void
 
     let defeatedTester = updateTesterBattle("tester", setF(playerSideL() ~>> bsCharL() ~>> charHpL(), 0), locked);
     let (_, released) = runOk(tr, "tester defeated", defeatedTester, updateBattle(0.0, "tester"));
-    assertThat(tr, charStatusEq(getNpc(tr, released, testCombatNpcId()).charStatus, CharAlive), "NPC lock not released on defeat");
+    assertThat(tr, getNpc(tr, released, testCombatNpcId()).charStatus == CharAlive, "NPC lock not released on defeat");
     assertThat(tr, !mapMember(released.battles, "tester"), "defeated battle not removed");
     assertThat(tr, !mapMember(released.respawn, testCombatNpcId()), "defeat must not schedule NPC respawn");
     let pAfterDefeat = requirePlayer(tr, released);
-    assertThat(tr, playerStatusEq(pAfterDefeat.playerStatus, PlayerNormal) && pAfterDefeat.playerCharacter.charHP == 1, "defeat should leave player Normal at 1 HP");
+    assertThat(tr, pAfterDefeat.playerStatus == PlayerNormal && pAfterDefeat.playerCharacter.charHP == 1, "defeat should leave player Normal at 1 HP");
 
     let (_, rivalBattle) = runOk(tr, "rival attacks", released, playerAttack("rival", testCombatNpcId()));
     let killedEnemy = updateTesterBattle("rival", setF(enemySideL() ~>> bsCharL() ~>> charHpL(), 0), rivalBattle);
     let (_, deadState) = runOk(tr, "rival kills npc", killedEnemy, updateBattle(0.0, "rival"));
-    assertThat(tr, charStatusEq(getNpc(tr, deadState, testCombatNpcId()).charStatus, CharDead), "killed NPC not CharDead");
+    assertThat(tr, getNpc(tr, deadState, testCombatNpcId()).charStatus == CharDead, "killed NPC not CharDead");
     assertThat(tr, setMember(deadState.dirtyPlayers, "rival"), "battle settlement must mark winner dirty");
 
     let (_, respawned) = runOk(tr, "respawn tick", deadState, tickRespawns(5.0));
     let npcResp = getNpc(tr, respawned, testCombatNpcId());
     let npcStats = deriveCharacterStats(npcResp, 0, emptyDerivedStatSources());
-    assertThat(tr, charStatusEq(npcResp.charStatus, CharAlive) && npcResp.charHP == npcStats.dsMaxHp && npcResp.charQi == npcStats.dsMaxQi, "NPC did not respawn at full vitals")
+    assertThat(tr, npcResp.charStatus == CharAlive && npcResp.charHP == npcStats.dsMaxHp && npcResp.charQi == npcStats.dsMaxQi, "NPC did not respawn at full vitals")
 }
 
 def testCombatSkillsTicksAndEffects(tr: TestRunner, baseGs: GameState): Void = {
@@ -683,7 +683,7 @@ def testCombatSkillsTicksAndEffects(tr: TestRunner, baseGs: GameState): Void = {
     assertThat(tr, bSk.battleEnemyState.battleChar.charHP == 77, "active skill enemy HP != 77");
     let gotSkEv = listAny(skResps, (pr) -> match pr {
         (_, CombatEventMsg(ev)) ->
-            combatEventKindEq(ev.combatEventKind, CombatEventActiveSkill)
+            ev.combatEventKind == CombatEventActiveSkill
             && match ev.combatEventDamage { Some(37) -> true, _ -> false }
             && strLen(ev.combatEventVisual.combatVisualActionId) > 0,
         _ -> false,
@@ -753,7 +753,7 @@ def testCombatSkillsTicksAndEffects(tr: TestRunner, baseGs: GameState): Void = {
             while (match cellGet(cur) { Nil -> false, _ -> true }) {
                 match cellGet(cur) {
                     Cons(h, rest) -> {
-                        if (combatResultEq(h.combatHitResult, CombatHit)) {
+                        if (h.combatHitResult == CombatHit) {
                             cellSet(hitSum, cellGet(hitSum) + optOr(h.combatHitDamage, 0))
                         } else ();
                         cellSet(cur, rest)
@@ -1026,7 +1026,7 @@ def testWeiyuanAndStoryIsolation(tr: TestRunner, baseGs: GameState): Void = {
 
     let (bStartResps, inStoryBattle) = runOk(tr, "talk temple_black_clad", warned, playerTalk("tester", "temple_black_clad"));
     assertThat(tr, setMember(inStoryBattle.isolatedBattles, "tester"), "story battle not marked isolated");
-    assertThat(tr, charStatusEq(getNpc(tr, inStoryBattle, "temple_black_clad").charStatus, CharAlive), "story battle locked global NPC");
+    assertThat(tr, getNpc(tr, inStoryBattle, "temple_black_clad").charStatus == CharAlive, "story battle locked global NPC");
     let atkIdx = requireRespIndex(tr, "AttackMsg", bStartResps, (r) -> match r { AttackMsg(_, _) -> true, _ -> false });
     let snapIdx = requireRespIndex(tr, "BattleStateMsg", bStartResps, (r) -> match r { BattleStateMsg(_) -> true, _ -> false });
     assertThat(tr, atkIdx < snapIdx, "AttackMsg should precede BattleStateMsg");
@@ -1149,12 +1149,12 @@ def testKaifengRegionalAndEconomy(tr: TestRunner, baseGs: GameState): Void = {
     let eqD = deriveStats(pEq);
     assertThat(tr, eqD.dsDamageBonus > baseD.dsDamageBonus && eqD.dsMaxHp == baseD.dsMaxHp + 25, "equipped sword/armor stats mismatch");
     let swordAtks = unlockedPreparedAttacks(sh4.world.martialArts, pEq.playerCharacter);
-    assertThat(tr, listLen(swordAtks) > 0 && listAll(swordAtks, (pa) -> artTypeEq(pa.preparedAttackMartialArt.artType, Sword)), "sword weapon should filter to Sword moves only");
+    assertThat(tr, listLen(swordAtks) > 0 && listAll(swordAtks, (pa) -> pa.preparedAttackMartialArt.artType == Sword), "sword weapon should filter to Sword moves only");
 
     let (_, sh5) = runOk(tr, "buy bracers", sh4, processNormalAction("tester", Buy(Some("kaifeng_blacksmith"), "iron_fist_bracers")));
     let (_, sh6) = runOk(tr, "use bracers", sh5, processNormalAction("tester", Use("iron_fist_bracers")));
     let fistAtks = unlockedPreparedAttacks(sh6.world.martialArts, requirePlayer(tr, sh6).playerCharacter);
-    assertThat(tr, listLen(fistAtks) > 0 && listAll(fistAtks, (pa) -> artTypeEq(pa.preparedAttackMartialArt.artType, Fist)), "fist weapon should filter to Fist moves only");
+    assertThat(tr, listLen(fistAtks) > 0 && listAll(fistAtks, (pa) -> pa.preparedAttackMartialArt.artType == Fist), "fist weapon should filter to Fist moves only");
 
     // Medicine heals HP (+45) and reduces injury (-60s)
     let gsMed0 = sh6

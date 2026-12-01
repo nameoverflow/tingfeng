@@ -20,7 +20,7 @@ use entity.{
     Effect,
     CombatActionTiming,
     AnimationRef, ActiveSkill, AttackMove,
-    ArtType, Foundation, ArtTier, EntryTier, ArtRequirement, MartialArt, artTypeEq, artTierEq,
+    ArtType, Foundation, ArtTier, EntryTier, ArtRequirement, MartialArt,
     Character,
     Direction, directionToText, RoomRef, Room, GameMap
 }
@@ -186,7 +186,7 @@ def validateMartialArt(wrld: World, ma: MartialArt): List String = {
         None -> Nil,
         Some(fid) -> match mapLookup(wrld.martialArts, fid) {
             None -> ["martial art " + aid + " references missing foundation " + fid],
-            Some(fArt) -> checkWhen(!artTypeEq(fArt.artType, Foundation), "martial art " + aid + " foundation " + fid + " is not type foundation"),
+            Some(fArt) -> checkWhen(fArt.artType != Foundation, "martial art " + aid + " foundation " + fid + " is not type foundation"),
         },
     };
     let reqErrs = foldMapList(ma.artRequires, (r) ->
@@ -209,7 +209,7 @@ def validateMartialArt(wrld: World, ma: MartialArt): List String = {
 
     checkWhen(ma.artMaxLevel <= 0, "martial art " + aid + " has non-positive max_level")
     <+> checkWhen(
-        !artTierEq(ma.artTier, EntryTier) && listAll(ma.artRequires, (r) -> r.artRequirementLevel <= 1),
+        ma.artTier != EntryTier && listAll(ma.artRequires, (r) -> r.artRequirementLevel <= 1),
         "martial art " + aid + " is above entry tier but requires no foundation beyond level 1"
     )
     <+> checkWhen(
@@ -222,11 +222,8 @@ def validateMartialArt(wrld: World, ma: MartialArt): List String = {
     <+> skillErrs
 }
 
-def requireQuest(wrld: World, qid: String, eid: String, label: String, ref: String): List String =
-    checkWhen(!mapMember(wrld.quests, ref), "quest " + qid + " event " + eid + " " + label + " references missing quest " + ref)
-
-def requireChar(wrld: World, qid: String, eid: String, label: String, cid: String): List String =
-    checkWhen(!mapMember(wrld.chars, cid), "quest " + qid + " event " + eid + " " + label + " references missing character " + cid)
+def requireIn(m: OrdMap String a, kind: String, qid: String, eid: String, label: String, ref: String): List String =
+    checkWhen(!mapMember(m, ref), "quest " + qid + " event " + eid + " " + label + " references missing " + kind + " " + ref)
 
 def requireRoom(wrld: World, qid: String, eid: String, label: String, mid: String, pos: (Int, Int)): List String =
     checkWhen(
@@ -234,34 +231,25 @@ def requireRoom(wrld: World, qid: String, eid: String, label: String, mid: Strin
         "quest " + qid + " event " + eid + " " + label + " references missing room " + mid + " " + formatPos(pos)
     )
 
-def requireItem(wrld: World, qid: String, eid: String, label: String, iid: String): List String =
-    checkWhen(!mapMember(wrld.items, iid), "quest " + qid + " event " + eid + " " + label + " references missing item " + iid)
-
-def requireArt(wrld: World, qid: String, eid: String, label: String, aid: String): List String =
-    checkWhen(!mapMember(wrld.martialArts, aid), "quest " + qid + " event " + eid + " " + label + " references missing martial art " + aid)
-
 def validateQuestTrigger(wrld: World, qid: String, eid: String, tr: StoryTrigger): List String = match tr {
-    TriggerTalk(cid) -> requireChar(wrld, qid, eid, "talk trigger", cid),
-    TriggerKill(cid) -> requireChar(wrld, qid, eid, "kill trigger", cid),
-    TriggerEnterRoom(mid, pos) -> match lookupWorldRoom(wrld, mid, pos) {
-        Some(_) -> Nil,
-        None -> ["quest " + qid + " event " + eid + " references missing room " + mid + " " + formatPos(pos)],
-    },
+    TriggerTalk(cid) -> requireIn(wrld.chars, "character", qid, eid, "talk trigger", cid),
+    TriggerKill(cid) -> requireIn(wrld.chars, "character", qid, eid, "kill trigger", cid),
+    TriggerEnterRoom(mid, pos) -> requireRoom(wrld, qid, eid, "enter_room trigger", mid, pos),
 }
 
 def validateQuestCondition(wrld: World, qid: String, eid: String, cond: StoryCondition): List String = match cond {
-    QuestNotStarted(ref) -> requireQuest(wrld, qid, eid, "condition", ref),
-    QuestStageIs(ref, _) -> requireQuest(wrld, qid, eid, "condition", ref),
-    QuestCompleted(ref) -> requireQuest(wrld, qid, eid, "condition", ref),
+    QuestNotStarted(ref) -> requireIn(wrld.quests, "quest", qid, eid, "condition", ref),
+    QuestStageIs(ref, _) -> requireIn(wrld.quests, "quest", qid, eid, "condition", ref),
+    QuestCompleted(ref) -> requireIn(wrld.quests, "quest", qid, eid, "condition", ref),
     FlagSet(_) -> Nil,
     FlagUnset(_) -> Nil,
-    NpcDead(cid) -> requireChar(wrld, qid, eid, "condition", cid),
-    NpcAlive(cid) -> requireChar(wrld, qid, eid, "condition", cid),
-    HasItem(iid) -> requireItem(wrld, qid, eid, "condition", iid),
-    LacksItem(iid) -> requireItem(wrld, qid, eid, "condition", iid),
-    InMap(mid) -> checkWhen(!mapMember(wrld.maps, mid), "quest " + qid + " event " + eid + " condition references missing map " + mid),
+    NpcDead(cid) -> requireIn(wrld.chars, "character", qid, eid, "condition", cid),
+    NpcAlive(cid) -> requireIn(wrld.chars, "character", qid, eid, "condition", cid),
+    HasItem(iid) -> requireIn(wrld.items, "item", qid, eid, "condition", iid),
+    LacksItem(iid) -> requireIn(wrld.items, "item", qid, eid, "condition", iid),
+    InMap(mid) -> requireIn(wrld.maps, "map", qid, eid, "condition", mid),
     ArtLevelAtLeast(aid, lv) ->
-        requireArt(wrld, qid, eid, "art_level_at_least condition", aid)
+        requireIn(wrld.martialArts, "martial art", qid, eid, "art_level_at_least condition", aid)
         <+> checkWhen(lv <= 0, "quest " + qid + " event " + eid + " art_level_at_least has non-positive level"),
 }
 
@@ -269,27 +257,27 @@ def validateQuestAction(wrld: World, qid: String, eid: String, act: StoryAction)
     StoryMessage(_, _) -> Nil,
     StoryDelay(ms) -> checkWhen(ms < 0, "quest " + qid + " event " + eid + " has negative delay"),
     StoryTransition(_, ms) -> checkWhen(ms < 0, "quest " + qid + " event " + eid + " has negative transition duration"),
-    SetQuestStage(ref, _) -> requireQuest(wrld, qid, eid, "set_stage action", ref),
-    CompleteQuest(ref) -> requireQuest(wrld, qid, eid, "complete_quest action", ref),
-    CompleteRepeatableJob(ref) -> requireQuest(wrld, qid, eid, "complete_job action", ref),
+    SetQuestStage(ref, _) -> requireIn(wrld.quests, "quest", qid, eid, "set_stage action", ref),
+    CompleteQuest(ref) -> requireIn(wrld.quests, "quest", qid, eid, "complete_quest action", ref),
+    CompleteRepeatableJob(ref) -> requireIn(wrld.quests, "quest", qid, eid, "complete_job action", ref),
     SetFlag(_) -> Nil,
     ClearFlag(_) -> Nil,
-    HideNpc(cid) -> requireChar(wrld, qid, eid, "hide_npc action", cid),
-    ShowNpc(cid) -> requireChar(wrld, qid, eid, "show_npc action", cid),
+    HideNpc(cid) -> requireIn(wrld.chars, "character", qid, eid, "hide_npc action", cid),
+    ShowNpc(cid) -> requireIn(wrld.chars, "character", qid, eid, "show_npc action", cid),
     GiveItem(iid, amt) ->
-        requireItem(wrld, qid, eid, "give_item action", iid)
+        requireIn(wrld.items, "item", qid, eid, "give_item action", iid)
         <+> checkWhen(amt <= 0, "quest " + qid + " event " + eid + " gives non-positive item amount for " + iid),
     TakeItem(iid, amt) ->
-        requireItem(wrld, qid, eid, "take_item action", iid)
+        requireIn(wrld.items, "item", qid, eid, "take_item action", iid)
         <+> checkWhen(amt <= 0, "quest " + qid + " event " + eid + " takes non-positive item amount for " + iid),
     GiveMoney(amt) -> checkWhen(amt < 0, "quest " + qid + " event " + eid + " gives negative money"),
     LearnArt(aid, lvl) ->
-        requireArt(wrld, qid, eid, "learn_art action", aid)
+        requireIn(wrld.martialArts, "martial art", qid, eid, "learn_art action", aid)
         <+> checkWhen(lvl <= 0, "quest " + qid + " event " + eid + " learns non-positive art level for " + aid)
         <+> validateLearnArtLevel(wrld, "quest " + qid + " event " + eid + " learn_art action", aid, lvl),
     HalveArtLevel(aid) ->
-        requireArt(wrld, qid, eid, "halve_art_level action", aid),
-    StartBattle(cid) -> requireChar(wrld, qid, eid, "start_battle action", cid),
+        requireIn(wrld.martialArts, "martial art", qid, eid, "halve_art_level action", aid),
+    StartBattle(cid) -> requireIn(wrld.chars, "character", qid, eid, "start_battle action", cid),
     MovePlayer(mid, pos) -> requireRoom(wrld, qid, eid, "move_player action", mid, pos),
 }
 
@@ -301,7 +289,7 @@ def validateQuestRefs(wrld: World, q: Quest): List String = {
         <+> foldMapList(ev.questEventActions, (a) -> validateQuestAction(wrld, qid, ev.questEventId, a))
     )
     <+> foldMapList(q.questReward.questRewardItems, (ri) ->
-        requireItem(wrld, qid, "reward", "quest reward", ri.questRewardItemId)
+        requireIn(wrld.items, "item", qid, "reward", "quest reward", ri.questRewardItemId)
         <+> checkWhen(ri.questRewardItemAmount <= 0, "quest " + qid + " reward has non-positive item amount for " + ri.questRewardItemId)
     )
     <+> foldMapList(q.questObjectives, (obj) ->
