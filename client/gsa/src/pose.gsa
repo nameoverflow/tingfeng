@@ -838,49 +838,84 @@ def catmull(q0: Float, q1: Float, q2: Float, q3: Float, t: Float): Float = {
     0.5 * (2.0 * q1 + (q2 - q0) * t + (2.0 * q0 - 5.0 * q1 + 4.0 * q2 - q3) * t2 + (3.0 * q1 - q0 - 3.0 * q2 + q3) * t3)
 }
 
+def listToFloatPairArray(xs: List (Float, Float), n: Int): MutArray (Float, Float) = {
+    let arr = arrayNew(maxInt(1, n), (0.0, 0.0));
+    let cur = cellNew(xs);
+    let i = cellNew(0);
+    while (cellGet(i) < n) {
+        match cellGet(cur) {
+            Cons(v, rest) -> {
+                arraySet(arr, cellGet(i), v);
+                cellSet(i, cellGet(i) + 1);
+                cellSet(cur, rest)
+            },
+            Nil -> cellSet(i, n),
+        }
+    };
+    arr
+}
+
+def listToFloatArray(xs: List Float, n: Int): MutArray Float = {
+    let arr = arrayNew(maxInt(1, n), 1.0);
+    let cur = cellNew(xs);
+    let i = cellNew(0);
+    while (cellGet(i) < n) {
+        match cellGet(cur) {
+            Cons(v, rest) -> {
+                arraySet(arr, cellGet(i), v);
+                cellSet(i, cellGet(i) + 1);
+                cellSet(cur, rest)
+            },
+            Nil -> cellSet(i, n),
+        }
+    };
+    arr
+}
+
 def ribbonPts(pts: List (Float, Float), leftW: List Float, rightW: List Float): List (Float, Float) = {
     let n = listLen(pts);
     if (n < 2) pts
     else {
         let nl = listLen(leftW);
         let nr = listLen(rightW);
-        let atPt = (i: Int) -> listNthOr(pts, clampInt(0, n - 1, i), (0.0, 0.0));
-        let atL = (i: Int) -> listNthOr(leftW, clampInt(0, nl - 1, i), 1.0);
-        let atR = (i: Int) -> listNthOr(rightW, clampInt(0, nr - 1, i), 1.0);
-        let segs = listConcatMap(intRange(0, n - 2), (i) -> {
+        let ptArr = listToFloatPairArray(pts, n);
+        let lwArr = listToFloatArray(leftW, nl);
+        let rwArr = listToFloatArray(rightW, nr);
+        let atPt = (i: Int) -> arrayGet(ptArr, clampInt(0, n - 1, i));
+        let atL = (i: Int) -> if (nl <= 0) 1.0 else arrayGet(lwArr, clampInt(0, nl - 1, i));
+        let atR = (i: Int) -> if (nr <= 0) 1.0 else arrayGet(rwArr, clampInt(0, nr - 1, i));
+        let m = (n - 1) * 8 + 1;
+        let sampArr = arrayNew(m, ((0.0, 0.0), 1.0, 1.0));
+        let si = cellNew(0);
+        let segI = cellNew(0);
+        while (cellGet(segI) <= n - 2) {
+            let i = cellGet(segI);
             let (x0, y0) = atPt(i - 1);
             let (x1, y1) = atPt(i);
             let (x2, y2) = atPt(i + 1);
             let (x3, y3) = atPt(i + 2);
             let l0 = atL(i);
             let l1 = atL(i + 1);
+            let dl = l1 - l0;
             let r0 = atR(i);
             let r1 = atR(i + 1);
-            listMap([0, 1, 2, 3, 4, 5, 6, 7], (k) -> {
-                let t = intToFloat(k) / 8.0;
+            let dr = r1 - r0;
+            let k = cellNew(0);
+            while (cellGet(k) < 8) {
+                let kk = cellGet(k);
+                let t = intToFloat(kk) / 8.0;
                 let e = smoothStep(t);
-                (
+                arraySet(sampArr, cellGet(si), (
                     (catmull(x0, x1, x2, x3, t), catmull(y0, y1, y2, y3, t)),
-                    l0 + (l1 - l0) * e,
-                    r0 + (r1 - r0) * e
-                )
-            })
-        });
-        let samples = listAppend(segs, [(atPt(n - 1), atL(n - 1), atR(n - 1))]);
-        let m = listLen(samples);
-        let sampArr = arrayNew(m, ((0.0, 0.0), 1.0, 1.0));
-        let cur = cellNew(samples);
-        let si = cellNew(0);
-        while (match cellGet(cur) { Nil -> false, _ -> true }) {
-            match cellGet(cur) {
-                Cons(s, rest) -> {
-                    arraySet(sampArr, cellGet(si), s);
-                    cellSet(si, cellGet(si) + 1);
-                    cellSet(cur, rest)
-                },
-                Nil -> (),
-            }
+                    l0 + dl * e,
+                    r0 + dr * e
+                ));
+                cellSet(si, cellGet(si) + 1);
+                cellSet(k, kk + 1)
+            };
+            cellSet(segI, i + 1)
         };
+        arraySet(sampArr, m - 1, (atPt(n - 1), atL(n - 1), atR(n - 1)));
         let centerAt = (j: Int) -> {
             let (cp, _, _) = arrayGet(sampArr, clampInt(0, m - 1, j));
             cp

@@ -19,7 +19,7 @@ use crema.ui.{
     Element, CanvasHit, canvasHit, fillSpace, canvasStage
 }
 use prelude.{atan2, degToRad, fmodPos, optOr, optIsSome, listFind, utf8CharCount}
-use ordmap.{mapLookup, mapFromList}
+use ordmap.{OrdMap, mapEmpty, mapInsert, mapLookup, mapLookupOr, mapFromList}
 use i18n.tr
 use protocol.{
     Direction, dirEq, directionText, directionLabel, directionGridDelta,
@@ -99,26 +99,92 @@ pub def drawAtmosphere(dl: DrawList, vp: Rect, m: ClientModel): Void = {
 // 2. Ink-Silhouette Martial Artist Renderer on Binary `DrawList`
 // ============================================================================
 
-def polyToVec2List(pts: List (Float, Float)): List Vec2 =
-    listMap(pts, (xy) -> match xy { (px, py) -> vec2(px, py) })
-
-def emitShapeStroke(dl: DrawList, s: ShapePrim, strokeCol: Color): Void = match s {
-    SCircle(cx, cy, r, _, _) -> drawCircle(dl, cx, cy, r, 0, strokeCol, 3.8),
-    SPoly(pts, _, _) -> drawPolygon(dl, polyToVec2List(pts), 0, strokeCol, 3.8),
+data PreparedShape {
+    PrepCircle(Float, Float, Float, Option String, Float),
+    PrepPoly(List Vec2, Option String, Float),
 }
 
-def emitShapeFill(dl: DrawList, s: ShapePrim, defaultFill: Color, flash: Float, partAlpha: Float): Void = {
-    let hitCol = hexColor("#a32c22");
+def polyToVec2List(pts: List (Float, Float)): List Vec2 = {
+    let rev = cellNew(Nil);
+    let cur = cellNew(pts);
+    while (match cellGet(cur) { Nil -> false, _ -> true }) {
+        match cellGet(cur) {
+            Cons((px, py), rest) -> {
+                cellSet(rev, Cons(vec2(px, py), cellGet(rev)));
+                cellSet(cur, rest)
+            },
+            Nil -> (),
+        }
+    };
+    listRev(cellGet(rev))
+}
+
+def prepareShape(s: ShapePrim): PreparedShape = match s {
+    SCircle(cx, cy, r, mFill, op) -> PrepCircle(cx, cy, r, mFill, op),
+    SPoly(pts, mFill, op) -> PrepPoly(polyToVec2List(pts), mFill, op),
+}
+
+def shapeOverlapsCircle(s: ShapePrim, cx: Float, cy: Float, r: Float): Bool = {
+    let lim = r + 1.5;
     match s {
-        SCircle(cx, cy, r, mFill, op) -> {
-            let base = if (flash > 0.2) hitCol else match mFill { Some(h) -> hexColor(h), None -> defaultFill };
-            drawCircle(dl, cx, cy, r, withAlpha(base, op * partAlpha), 0, 0.0)
+        SCircle(sx, sy, sr, _, _) -> {
+            let dx = sx - cx;
+            let dy = sy - cy;
+            let reach = sr + lim;
+            dx * dx + dy * dy <= reach * reach
         },
-        SPoly(pts, mFill, op) -> {
-            let base = if (flash > 0.2) hitCol else match mFill { Some(h) -> hexColor(h), None -> defaultFill };
-            drawPolygon(dl, polyToVec2List(pts), withAlpha(base, op * partAlpha), 0, 0.0)
+        SPoly(pts, _, _) -> match pts {
+            Nil -> false,
+            Cons((x0, y0), rest0) -> {
+                let minX = cellNew(x0);
+                let maxX = cellNew(x0);
+                let minY = cellNew(y0);
+                let maxY = cellNew(y0);
+                let cur = cellNew(rest0);
+                while (match cellGet(cur) { Nil -> false, _ -> true }) {
+                    match cellGet(cur) {
+                        Cons((px, py), rest) -> {
+                            if (px < cellGet(minX)) cellSet(minX, px) else ();
+                            if (px > cellGet(maxX)) cellSet(maxX, px) else ();
+                            if (py < cellGet(minY)) cellSet(minY, py) else ();
+                            if (py > cellGet(maxY)) cellSet(maxY, py) else ();
+                            cellSet(cur, rest)
+                        },
+                        Nil -> (),
+                    }
+                };
+                cellGet(maxX) >= cx - lim && cellGet(minX) <= cx + lim
+                    && cellGet(maxY) >= cy - lim && cellGet(minY) <= cy + lim
+            },
         },
     }
+}
+
+def emitPrepStroke(dl: DrawList, s: PreparedShape, strokeCol: Color): Void = match s {
+    PrepCircle(cx, cy, r, _, _) -> drawCircle(dl, cx, cy, r, 0, strokeCol, 3.8),
+    PrepPoly(vpts, _, _) -> drawPolygon(dl, vpts, 0, strokeCol, 3.8),
+}
+
+def emitPrepFill(dl: DrawList, s: PreparedShape, defaultFill: Color, hitCol: Color, flash: Float, partAlpha: Float): Void = match s {
+    PrepCircle(cx, cy, r, mFill, op) -> {
+        let base = if (flash > 0.2) hitCol else match mFill { Some(h) -> hexColor(h), None -> defaultFill };
+        drawCircle(dl, cx, cy, r, withAlpha(base, op * partAlpha), 0, 0.0)
+    },
+    PrepPoly(vpts, mFill, op) -> {
+        let base = if (flash > 0.2) hitCol else match mFill { Some(h) -> hexColor(h), None -> defaultFill };
+        drawPolygon(dl, vpts, withAlpha(base, op * partAlpha), 0, 0.0)
+    },
+}
+
+def emitShapeFillDirect(dl: DrawList, s: ShapePrim, defaultFill: Color, hitCol: Color, flash: Float, partAlpha: Float): Void = match s {
+    SCircle(cx, cy, r, mFill, op) -> {
+        let base = if (flash > 0.2) hitCol else match mFill { Some(h) -> hexColor(h), None -> defaultFill };
+        drawCircle(dl, cx, cy, r, withAlpha(base, op * partAlpha), 0, 0.0)
+    },
+    SPoly(pts, mFill, op) -> {
+        let base = if (flash > 0.2) hitCol else match mFill { Some(h) -> hexColor(h), None -> defaultFill };
+        drawPolygon(dl, polyToVec2List(pts), withAlpha(base, op * partAlpha), 0, 0.0)
+    },
 }
 
 def forEach(xs: List a, render: a -> Void): Void = match xs {
@@ -138,6 +204,7 @@ pub def drawInkActor(
     let parts = buildActorParts(pose, weapon, prof, look, hairBend, clockMs);
     pushTransform(dl, wx, wy, scaleSign, absFloat(scaleSign), rotDeg);
     let outCol = withAlpha(outlineCol, alpha);
+    let hitCol = hexColor("#a32c22");
     forEach(parts, (part) -> {
         if (part.apKey == "front-arm") {
             match weaponTasselAnchor(pose, weapon) {
@@ -166,12 +233,25 @@ pub def drawInkActor(
                 None -> (),
             }
         } else ();
-        forEach(part.apShapes, (sh) -> emitShapeStroke(dl, sh, outCol));
-        forEach(part.apShapes, (sh) -> emitShapeFill(dl, sh, fillCol, flash, alpha));
+        let prepped = listMap(part.apShapes, prepareShape);
+        forEach(prepped, (sh) -> emitPrepStroke(dl, sh, outCol));
+        forEach(prepped, (sh) -> emitPrepFill(dl, sh, fillCol, hitCol, flash, alpha));
         forEach(part.apJoins, (join) -> {
             let (x, y) = join.jpAt;
-            pushCircleClip(dl, x, y, join.jpRadius);
-            forEach(join.jpShapes, (sh) -> emitShapeFill(dl, sh, fillCol, flash, alpha));
+            let jr = join.jpRadius;
+            pushCircleClip(dl, x, y, jr);
+            let jCur = cellNew(join.jpShapes);
+            while (match cellGet(jCur) { Nil -> false, _ -> true }) {
+                match cellGet(jCur) {
+                    Cons(sh, jRest) -> {
+                        if (shapeOverlapsCircle(sh, x, y, jr)) {
+                            emitShapeFillDirect(dl, sh, fillCol, hitCol, flash, alpha)
+                        } else ();
+                        cellSet(jCur, jRest)
+                    },
+                    Nil -> (),
+                }
+            };
             popClip(dl)
         })
     });
@@ -452,14 +532,28 @@ pub def renderMapStage(
 
             // PASS 1: Roads & cross-map portal dashed lines
             let isSameEdge = (e: MapEdge) -> strLen(e.meToMapId) == 0 || e.meToMapId == mo.moMapId;
+            let sameTargetsRev: Cell (OrdMap (Int, Int) (List (Int, Int))) = cellNew(mapEmpty());
+            let idxCur = cellNew(mo.moEdges);
+            while (match cellGet(idxCur) { Nil -> false, _ -> true }) {
+                match cellGet(idxCur) {
+                    Cons(e, rest) -> {
+                        if (isSameEdge(e)) {
+                            let curM = cellGet(sameTargetsRev);
+                            let prev = mapLookupOr(curM, e.meFrom, Nil);
+                            cellSet(sameTargetsRev, mapInsert(curM, e.meFrom, Cons(e.meTo, prev)))
+                        } else ();
+                        cellSet(idxCur, rest)
+                    },
+                    Nil -> (),
+                }
+            };
+            let sameTargets = cellGet(sameTargetsRev);
             let ecur = cellNew(mo.moEdges);
             while (match cellGet(ecur) { Nil -> false, _ -> true }) {
                 match cellGet(ecur) {
                     Cons(e, rest) -> {
                         if (isSameEdge(e)) {
-                            let hasReverse = optIsSome(listFind(mo.moEdges, (r) ->
-                                isSameEdge(r) && posEq(r.meFrom, e.meTo) && posEq(r.meTo, e.meFrom)
-                            ));
+                            let hasReverse = optIsSome(listFind(mapLookupOr(sameTargets, e.meTo, Nil), (p) -> posEq(p, e.meFrom)));
                             if (posLess(e.meFrom, e.meTo) || !hasReverse) {
                                 let (x1, y1) = worldPosFromGrid(e.meFrom);
                                 let (x2, y2) = worldPosFromGrid(e.meTo);
@@ -853,13 +947,19 @@ pub def renderBattleStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: ClientMo
         else (hexColor("#1b2521"), hexColor("#2f221b"), hexColor("#f6f0e2"));
     // Sample attachments from the action clock so seeking to a frame also
     // reconstructs the direction of travel leading into it.
+    let eHasHair = profileEq(eProf, ProfileFemale);
+    let pHasHair = profileEq(pProf, ProfileFemale);
+    let eHasTassel = optIsSome(weaponTasselAnchor(ePose, eFig.fsVisual.avWeapon));
+    let pHasTassel = optIsSome(weaponTasselAnchor(pPose, pFig.fsVisual.avWeapon));
+    let needNearMid = !reduced && optIsSome(mTl) && (eHasHair || pHasHair || eHasTassel || pHasTassel);
+    let needFar = !reduced && optIsSome(mTl) && (eHasHair || pHasHair);
     let historyAt = (lag: Float) -> {
         let t = maxFloat(0.0, elapsed - lag);
         (t, if (reduced || !optIsSome(mTl)) scene else sampleBattleScene(mTl, t, idleP, idleE, false))
     };
-    let near = historyAt(52.0);
-    let mid = historyAt(115.0);
-    let far = historyAt(200.0);
+    let near = if (needNearMid) historyAt(52.0) else (elapsed, scene);
+    let mid = if (needNearMid) historyAt(115.0) else (elapsed, scene);
+    let far = if (needFar) historyAt(200.0) else (elapsed, scene);
     let attachmentAngles = (side: BattleSide, pose: SvgPose, fig: battle.FigureSample, prof: VisualProfile) -> {
         let hair = profileEq(prof, ProfileFemale);
         let hasTassel = optIsSome(weaponTasselAnchor(pose, fig.fsVisual.avWeapon));

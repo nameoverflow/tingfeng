@@ -31,6 +31,9 @@ let latestLabStateObj = {
 // ============================================================================
 
 let paperPattern = null;
+let xuanCacheCanvas = null;
+let xuanCacheW = 0;
+let xuanCacheH = 0;
 function ensurePaperPattern(ctx) {
   if (paperPattern !== null) return paperPattern;
   const tile = document.createElement("canvas");
@@ -62,10 +65,27 @@ function ensurePaperPattern(ctx) {
 }
 
 function drawXuanPaperOverlay(ctx, w, h) {
-  const pat = ensurePaperPattern(ctx);
-  if (pat) {
-    ctx.fillStyle = pat;
-    ctx.fillRect(0, 0, w, h);
+  const cw = Math.max(1, Math.round(w));
+  const ch = Math.max(1, Math.round(h));
+  if (!xuanCacheCanvas || xuanCacheW !== cw || xuanCacheH !== ch) {
+    const c = xuanCacheCanvas || document.createElement("canvas");
+    c.width = cw;
+    c.height = ch;
+    const octx = c.getContext("2d");
+    if (octx) {
+      octx.clearRect(0, 0, cw, ch);
+      const pat = ensurePaperPattern(octx);
+      if (pat) {
+        octx.fillStyle = pat;
+        octx.fillRect(0, 0, cw, ch);
+      }
+      xuanCacheCanvas = c;
+      xuanCacheW = cw;
+      xuanCacheH = ch;
+    }
+  }
+  if (xuanCacheCanvas) {
+    ctx.drawImage(xuanCacheCanvas, 0, 0, w, h);
   }
   const vig = ctx.createRadialGradient(
     w * 0.5, h * 0.45, Math.min(w, h) * 0.25,

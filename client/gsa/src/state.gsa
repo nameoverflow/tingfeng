@@ -1739,6 +1739,14 @@ def stepBattleTimelineM(stepMs: Float): ClientM Void =
         },
     }
 
+def snapHasActiveCooldown(mSnap: Option BattleSnap, nowMs: Float, syncedMs: Float): Bool = match mSnap {
+    None -> false,
+    Some(bs) -> {
+        let ageSec = maxFloat(0.0, (nowMs - syncedMs) / 1000.0);
+        optIsSome(listFind(mapElems(bs.bsCooldowns), (rem) -> rem - ageSec > 0.0))
+    },
+}
+
 pub def stepClientFrame(rawDtMs: Float, rawW: Float, rawH: Float, m0: ClientModel): (ClientModel, List ClientCmd) = {
     let dtSec = clampFloat(0.001, 0.25, rawDtMs / 1000.0);
     let dtMs = dtSec * 1000.0;
@@ -1747,6 +1755,42 @@ pub def stepClientFrame(rawDtMs: Float, rawW: Float, rawH: Float, m0: ClientMode
     let vp0 = m0.cmVp;
     let nowMs = vp0.vpClockMs + dtMs;
 
+    let pRatio0 = match (m0.cmBattle.btPresentation, m0.cmBattle.btSnap) {
+        (Some(pr), Some(bs)) -> intToFloat(pr.prPlayerHp) / intToFloat(maxInt(1, bs.bsPlayer.cbMaxHp)),
+        _ -> intToFloat(m0.cmHero.hsStats.psHp) / intToFloat(maxInt(1, m0.cmHero.hsStats.psMaxHp)),
+    };
+    let eRatio0 = match (m0.cmBattle.btPresentation, m0.cmBattle.btSnap) {
+        (Some(pr), Some(bs)) -> intToFloat(pr.prEnemyHp) / intToFloat(maxInt(1, bs.bsEnemy.cbMaxHp)),
+        _ -> 1.0,
+    };
+    let idleFast =
+        vp0.vpWidth == w && vp0.vpHeight == h
+            && !m0.cmWorld.wvStoryActive
+            && listIsEmpty(m0.cmWorld.wvStoryQueue)
+            && optIsNone(m0.cmWorld.wvTransitionBanner)
+            && !m0.cmBattle.btInBattle
+            && listIsEmpty(m0.cmBattle.btQueue)
+            && optIsNone(m0.cmBattle.btActiveTimeline)
+            && m0.cmFx.fxPlayerHpTrail == pRatio0
+            && m0.cmFx.fxEnemyHpTrail == eRatio0
+            && m0.cmFx.fxPlayerHitFlashMs <= 0.0
+            && m0.cmFx.fxEnemyHitFlashMs <= 0.0
+            && listIsEmpty(m0.cmFx.fxParticles)
+            && !(m0.cmFx.fxShockPower > 0.05 && m0.cmFx.fxShockAge < 0.44)
+            && absFloat(m0.cmCam.targetCamX - m0.cmCam.camX) <= 0.05
+            && absFloat(m0.cmCam.targetCamY - m0.cmCam.camY) <= 0.05
+            && m0.cmWorld.wvMapSwitchRemMs <= 0.0
+            && optIsNone(m0.cmWorld.wvPendingMapOverview)
+            && optIsNone(m0.cmHero.hsStats.psBusy)
+            && m0.cmHero.hsStats.psInjuredSeconds <= 0;
+    if (idleFast) {
+        (withVp(m0, MkViewportState {
+            vpPage: vp0.vpPage, vpLocale: vp0.vpLocale, vpReducedMotion: vp0.vpReducedMotion,
+            vpDocHidden: vp0.vpDocHidden, vpSoundOn: vp0.vpSoundOn, vpLookStyle: vp0.vpLookStyle,
+            vpWidth: w, vpHeight: h, vpClockMs: nowMs,
+            vpLastSyncTickMs: vp0.vpLastSyncTickMs, vpWasmStepMs: vp0.vpWasmStepMs, vpDrawCmdCount: vp0.vpDrawCmdCount,
+        }), Nil)
+    } else {
     let camAlpha = if (vp0.vpReducedMotion) 1.0 else 1.0 - exp(-14.0 * dtSec);
 
     let mInit = withVp(m0, MkViewportState {
@@ -1819,14 +1863,23 @@ pub def stepClientFrame(rawDtMs: Float, rawW: Float, rawH: Float, m0: ClientMode
         (p) -> p.ipLife < p.ipMaxLife
     );
 
-    let hasLiveTimers =
-        mAfterTl.cmBattle.btInBattle
-            || optIsSome(mAfterTl.cmHero.hsStats.psBusy)
-            || mAfterTl.cmHero.hsStats.psInjuredSeconds > 0;
+    let busyActive = match mAfterTl.cmHero.hsStats.psBusy {
+        Some(bi) -> bi.biSeconds * 1000.0 - (nowMs - mAfterTl.cmHero.hsBusySyncedAtMs) > -100.0,
+        None -> false,
+    };
+    let injuredActive =
+        mAfterTl.cmHero.hsStats.psInjuredSeconds > 0
+            && intToFloat(mAfterTl.cmHero.hsStats.psInjuredSeconds) * 1000.0 - (nowMs - mAfterTl.cmHero.hsStatsSyncedAtMs) > -100.0;
+    let battleTimerActive =
+        mAfterTl.cmBattle.btInBattle && !mAfterTl.cmLab.labPaused
+            && (nowMs < mAfterTl.cmBattle.btActionLockUntilMs
+                || snapHasActiveCooldown(mAfterTl.cmBattle.btSnap, nowMs, mAfterTl.cmBattle.btCooldownSyncedMs));
+    let hasLiveTimers = battleTimerActive || busyActive || injuredActive;
     let syncIntervalMs =
-        if (optIsSome(mAfterTl.cmHero.hsStats.psBusy)) 16.0
-        else if (mAfterTl.cmBattle.btInBattle) 80.0
-        else 180.0;
+        if (busyActive) {
+            if (strLen(mAfterTl.cmUi.uiDesktopDrawer) > 0) 90.0 else 250.0
+        } else if (battleTimerActive) 100.0
+        else 300.0;
     let vpA = mAfterTl.cmVp;
     let tickSyncDue = hasLiveTimers && (nowMs - vpA.vpLastSyncTickMs >= syncIntervalMs);
     let nextSyncTick = if (tickSyncDue) nowMs else vpA.vpLastSyncTickMs;
@@ -1896,6 +1949,7 @@ pub def stepClientFrame(rawDtMs: Float, rawW: Float, rawH: Float, m0: ClientMode
             || tickSyncDue || camMoving || wvA.wvMapSwitchRemMs > 0.0 || mapSwitchedNow;
     let finalM = if (frameAnim) markDirty(mOut) else mOut;
     (finalM, cmds)
+    }
 }
 
 // ============================================================================
