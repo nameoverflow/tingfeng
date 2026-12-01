@@ -691,7 +691,9 @@ pub def sampleSvgPose(
     reduced: Bool,
     clockMs: Float
 ): SvgPose = {
-    let idleP = if (reduced) svgPose(lib, "idle", style) else idleBreathPose(lib, style, clockMs);
+    // Offset the enemy's idle cycle so the two fighters do not change guard together.
+    let idleClock = if (sideEq(side, SideEnemy)) clockMs + 5200.0 else clockMs;
+    let idleP = if (reduced) svgPose(lib, "idle", style) else idleBreathPose(lib, style, idleClock);
     match mTl {
         None -> idleP,
         Some(tl) ->
