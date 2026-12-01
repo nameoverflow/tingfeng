@@ -22,7 +22,7 @@ use pose.{
     WeaponVisual, weaponRigStyle, weaponTipLength,
     VisualProfile,
     SvgPose, MkSvgPose, PoseLibrary,
-    svgSwordLength, svgPose, blendPose, shiftPose, reachWith
+    svgSwordLength, svgPose, blendPose, idleBreathPose, shiftPose, reachWith
 }
 use catalog.{
     PinPoint, PinHand, PinFoot, PinBlade,
@@ -688,9 +688,12 @@ pub def sampleSvgPose(
     style: CombatStyle,
     weapon: WeaponVisual,
     frameId: String,
-    reduced: Bool
+    reduced: Bool,
+    clockMs: Float
 ): SvgPose = {
-    let idleP = svgPose(lib, "idle", style);
+    // Offset the enemy's idle cycle so the two fighters do not change guard together.
+    let idleClock = if (sideEq(side, SideEnemy)) clockMs + 5200.0 else clockMs;
+    let idleP = if (reduced) svgPose(lib, "idle", style) else idleBreathPose(lib, style, idleClock);
     match mTl {
         None -> idleP,
         Some(tl) ->

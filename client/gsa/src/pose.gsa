@@ -673,6 +673,41 @@ pub def svgPose(lib: PoseLibrary, pid: String, rig: CombatStyle): SvgPose =
 pub def blendPose(lib: PoseLibrary, fromId: String, toId: String, amt: Float, rig: CombatStyle): SvgPose =
     poseFromParams(lib.plBones, blendParams(lookupParams(lib, rig, fromId), lookupParams(lib, rig, toId), amt))
 
+// The idle stance kept alive. Every few seconds the fighter changes guard
+// between `idle` and `idle_high` (rigs without their own `idle_high` inherit
+// `idle`, so they stay put). Over that, a breath of about three seconds lifts
+// the hips and chest and opens the arms, and a slower weight shift lets the
+// hips sway and the weapon tip drift. Feet stay planted, so the knees take it.
+pub def idleBreathPose(lib: PoseLibrary, rig: CombatStyle, clockMs: Float): SvgPose = {
+    let hold = 6500.0;
+    let shift = 900.0;
+    let t = fmodPos(clockMs, 2.0 * (hold + shift));
+    let high =
+        if (t < hold) 0.0
+        else if (t < hold + shift) smoothStep((t - hold) / shift)
+        else if (t < 2.0 * hold + shift) 1.0
+        else 1.0 - smoothStep((t - 2.0 * hold - shift) / shift);
+    let p = blendParams(lookupParams(lib, rig, "idle"), lookupParams(lib, rig, "idle_high"), high);
+    let breath = sin(clockMs / 3000.0 * 6.2831853);
+    let drift = sin(clockMs / 5300.0 * 6.2831853 + 1.3);
+    let (hx, hy) = p.ppHip;
+    let (au, af) = p.ppArm;
+    let (bu, bf) = p.ppBackArm;
+    poseFromParams(lib.plBones, MkPoseParams {
+        ppHip: (hx + drift * 1.2, hy - breath * 1.6),
+        ppTorso: p.ppTorso - breath * 1.8,
+        ppHead: p.ppHead - breath * 0.8,
+        ppArm: (au + breath * 1.5, af - breath * 1.5 + drift * 2.0),
+        ppBackArm: (bu - breath * 1.5, bf - breath * 2.5),
+        ppFoot: p.ppFoot,
+        ppBackFoot: p.ppBackFoot,
+        ppKnees: p.ppKnees,
+        ppBlade: p.ppBlade + drift * 3.0 - breath * 1.2,
+        ppTassel: p.ppTassel,
+        ppHands: p.ppHands,
+    })
+}
+
 pub def shiftPose(p: SvgPose, dx: Float, dy: Float): SvgPose = {
     let mv = (pt: (Float, Float)) -> match pt { (x, y) -> (x + dx, y + dy) };
     MkSvgPose {
@@ -1007,6 +1042,20 @@ def handShapes(elbow: (Float, Float), wrist: (Float, Float), shape: HandShape, k
     Cons(sCircle(wrist, 3.7 * k), hand)
 }
 
+// Every hand, empty or gripping, is a plain round mass at this scale; fist,
+// palm and finger outlines only add noise to the silhouette.
+def roundHandShapes(elbow: (Float, Float), wrist: (Float, Float), k: Float): List ShapePrim = {
+    let dir = ptUnit(ptSub(elbow, wrist));
+    [sCircle(wrist, 3.7 * k), sCircle(ptAdd(wrist, dir, -3.0 * k), 5.0 * k)]
+}
+
+// The gripping hand closes round the hilt: centre the ball on the grip so it
+// sits behind the guard instead of overlapping it.
+def gripHandShapes(elbow: (Float, Float), wrist: (Float, Float), k: Float): List ShapePrim = {
+    let dir = ptUnit(ptSub(elbow, wrist));
+    [sCircle(ptAdd(wrist, dir, 2.0 * k), 3.7 * k), sCircle(ptAdd(wrist, dir, 0.6 * k), 4.8 * k)]
+}
+
 def footShapes(knee: (Float, Float), ankle: (Float, Float), planted: Bool, k: Float): List ShapePrim = {
     let (fx, fy) = if (planted) (1.0, 0.0) else ptUnit(ptRot(ptUnit(ptSub(ankle, knee)), -18.0));
     let ux = fy;
@@ -1025,17 +1074,22 @@ def headShape(center: (Float, Float), up: (Float, Float), r: Float): ShapePrim =
         ((cx, cy), (ux, uy)) -> {
             let fx = uy;
             let fy = -ux;
+            // x < 0 is the face side. A slightly tall egg: full crown and
+            // back of the skull, a flatter face, and the jaw tapering to a
+            // small chin, so the head is not read as a ball.
             let rawPts = [
-                (0.08, 1.0),
-                (-0.62, 0.84),
-                (-0.98, 0.3),
-                (-0.92, -0.32),
-                (-0.52, -0.78),
-                (0.12, -0.98),
-                (0.58, -0.8),
-                (0.84, -0.36),
-                (0.9, 0.2),
-                (0.66, 0.74)
+                (0.1, 1.05),
+                (-0.5, 0.9),
+                (-0.82, 0.5),
+                (-0.88, 0.0),
+                (-0.82, -0.42),
+                (-0.6, -0.8),
+                (-0.2, -0.92),
+                (0.3, -0.74),
+                (0.7, -0.45),
+                (0.92, 0.05),
+                (0.82, 0.6),
+                (0.5, 0.95)
             ];
             let pts = listMap(rawPts, (p) -> match p {
                 (x, y) -> (cx + fx * x * r + ux * y * r, cy + fy * x * r + uy * y * r),
@@ -1044,11 +1098,17 @@ def headShape(center: (Float, Float), up: (Float, Float), r: Float): ShapePrim =
         },
     }
 
-def femaleHeadShape(center: (Float, Float), up: (Float, Float)): ShapePrim = {
+// The outline is drawn for the default 15-unit head; `s` scales it with the
+// skeleton's head radius.
+def femaleHeadShape(center: (Float, Float), up: (Float, Float), s: Float): ShapePrim = {
     let (cx, cy) = center;
     let (ux, uy) = up;
     sPoly(listMap(female_head.outline(), (pt) -> match pt {
-        (x, y) -> (cx - uy * x - ux * y, cy + ux * x - uy * y),
+        (x0, y0) -> {
+            let x = x0 * s;
+            let y = y0 * s;
+            (cx - uy * x - ux * y, cy + ux * x - uy * y)
+        },
     }))
 }
 
@@ -1116,16 +1176,16 @@ def heldWeaponShapes(p: SvgPose, w: WeaponVisual): List ShapePrim = {
             let l = weaponTipLength(w);
             [
                 sPoly(rp([(-9.0, -2.0), (5.0, -2.0), (5.0, 2.0), (-9.0, 2.0)])),
-                sPoly(rp([(4.0, -7.0), (7.0, -7.0), (7.0, 7.0), (4.0, 7.0)])),
-                SPoly(rp([(7.0, -2.0), (l - 8.0, -2.0), (l, 0.0), (l - 8.0, 2.0), (7.0, 2.0)]), Some("#4a575b"), 1.0)
+                sPoly(rp([(6.5, -7.0), (9.5, -7.0), (9.5, 7.0), (6.5, 7.0)])),
+                SPoly(rp([(9.5, -2.0), (l - 8.0, -2.0), (l, 0.0), (l - 8.0, 2.0), (9.5, 2.0)]), Some("#4a575b"), 1.0)
             ]
         },
         WeaponNarrowSword -> {
             let l = weaponTipLength(w);
             [
                 sPoly(rp([(-8.5, -1.6), (5.0, -1.6), (5.0, 1.6), (-8.5, 1.6)])),
-                SPoly(rp([(3.8, -5.6), (6.5, -4.6), (6.5, 4.6), (3.8, 5.6)]), Some("#6a777b"), 1.0),
-                SPoly(rp([(6.5, -1.35), (l - 10.0, -1.1), (l, 0.0), (l - 10.0, 1.1), (6.5, 1.35)]), Some("#829094"), 1.0)
+                SPoly(rp([(6.3, -5.6), (9.0, -4.6), (9.0, 4.6), (6.3, 5.6)]), Some("#6a777b"), 1.0),
+                SPoly(rp([(9.0, -1.35), (l - 10.0, -1.1), (l, 0.0), (l - 10.0, 1.1), (9.0, 1.35)]), Some("#829094"), 1.0)
             ]
         },
         WeaponSaber -> {
@@ -1134,9 +1194,9 @@ def heldWeaponShapes(p: SvgPose, w: WeaponVisual): List ShapePrim = {
             [
                 SCircle(rcx, rcy, 3.6, Some("#4a575b"), 1.0),
                 sPoly(rp([(-9.0, -2.3), (5.0, -2.3), (5.0, 2.3), (-9.0, 2.3)])),
-                sPoly(rp([(4.2, -6.4), (7.4, -6.4), (7.4, 6.4), (4.2, 6.4)])),
+                sPoly(rp([(6.7, -6.4), (9.9, -6.4), (9.9, 6.4), (6.7, 6.4)])),
                 SPoly(rp([
-                    (7.0, -2.2),
+                    (9.5, -2.2),
                     (32.0, -2.8),
                     (56.0, -4.2),
                     (l, -3.5),
@@ -1144,7 +1204,7 @@ def heldWeaponShapes(p: SvgPose, w: WeaponVisual): List ShapePrim = {
                     (l - 12.0, 6.8),
                     (40.0, 5.2),
                     (20.0, 3.4),
-                    (7.0, 2.4)
+                    (9.5, 2.4)
                 ]), Some("#4d5a5f"), 1.0)
             ]
         },
@@ -1181,7 +1241,8 @@ pub def buildActorParts(
     profile: VisualProfile,
     look: LookStyle,
     hairBend: (Float, Float),
-    hairPhase: Float
+    hairPhase: Float,
+    weaponFar: Bool
 ): List ActorPart = {
     let (upperDeg, tipDeg) = hairBend;
     // When a fighter leans into a strike, the back catches the returning
@@ -1215,11 +1276,11 @@ pub def buildActorParts(
     let bx = uy;
     let by = -ux;
     let headBack = (bx, by);
-    let headC = if (isFemale) ptAdd(p.spHead, headUp, 3.2) else p.spHead;
+    let headScale = b.bHeadRadius / 15.0;
+    let headC = if (isFemale) ptAdd(p.spHead, headUp, 3.2 * headScale) else p.spHead;
     let (hcx, hcy) = headC;
     let root = ptAdd(ptAdd(headC, headUp, headR * 0.5), headBack, headR * 0.62);
     let (rx, ry) = root;
-    let (handF, handB) = p.spHands;
 
     let backLegShapes = projectFarLimb(listAppend(
         organicLimb(p.spHip, p.spBackKnee, thighProf(), k),
@@ -1228,16 +1289,16 @@ pub def buildActorParts(
             footShapes(p.spBackKnee, p.spBackFoot, p.spBackFootPlanted, k)
         )
     ), -7.0);
-    let backArmShapes = projectFarLimb(listAppend(
+    let freeArmRaw = listAppend(
         organicLimb(p.spShoulder, p.spBackElbow, upperArmProf(), k),
         listAppend(
             organicLimb(p.spBackElbow, p.spBackHand, forearmProf(), k),
             listAppend(
                 forearmArmorShapes(p.spBackElbow, p.spBackHand, weapon, k),
-                handShapes(p.spBackElbow, p.spBackHand, handB, k)
+                roundHandShapes(p.spBackElbow, p.spBackHand, k)
             )
         )
-    ), -4.0);
+    );
 
     let chestR = if (maiden) 11.4 else 13.5;
     let waistR = if (maiden) 8.6 else 10.6;
@@ -1246,7 +1307,7 @@ pub def buildActorParts(
         sPoly(ribbonPts([chest, waist, p.spHip], [chestR, waistR, pelvisR], [chestR, waistR, pelvisR])),
         sCircle(chest, chestR),
         sCircle(p.spHip, pelvisR)
-    ], if (isFemale) [femaleHeadShape(headC, headUp)] else [
+    ], if (isFemale) [femaleHeadShape(headC, headUp, headScale)] else [
         sPoly(taperPts(p.spNeck, headC, 8.0 * k, 8.0 * k)),
         headShape(headC, headUp, headR)
     ]);
@@ -1261,7 +1322,8 @@ pub def buildActorParts(
 
     let weaponShapes = heldWeaponShapes(p, weapon);
     let frontArmor = forearmArmorShapes(p.spElbow, p.spHand, weapon, k);
-    let frontArmShapes = listAppend(
+    let gripping = weaponUsesGrip(weapon);
+    let weaponArmRaw = listAppend(
         organicLimb(p.spShoulder, p.spElbow, upperArmProf(), k),
         listAppend(
             organicLimb(p.spElbow, p.spHand, forearmProf(), k),
@@ -1269,11 +1331,19 @@ pub def buildActorParts(
                 frontArmor,
                 listAppend(
                     weaponShapes,
-                    handShapes(p.spElbow, p.spHand, if (weaponUsesGrip(weapon)) HandFist else handF, k)
+                    if (gripping) gripHandShapes(p.spElbow, p.spHand, k)
+                    else roundHandShapes(p.spElbow, p.spHand, k)
                 )
             )
         )
     );
+    // Seen from the side a fighter shows the camera one flank. Facing right,
+    // the near hand is the right hand, so the player holds the weapon there.
+    // Mirroring the enemy would put it in the enemy's left hand; callers pass
+    // `weaponFar` for the mirrored side so both fighters are right-handed.
+    let swapArms = weaponFar && gripping;
+    let backArmShapes = projectFarLimb(if (swapArms) weaponArmRaw else freeArmRaw, -4.0);
+    let frontArmShapes = if (swapArms) freeArmRaw else weaponArmRaw;
 
     let (mHairPart, extraBodyJoins) =
         if (!isFemale) {
@@ -1297,8 +1367,8 @@ pub def buildActorParts(
                 sPoly(ribbonPts([hPt(1.0, 4.0, 28.0, 0.0), hPt(3.0, 26.0, 28.0, sway1 * 0.8), hPt(1.0, 50.0, 28.0, sway2 * 0.9), hPt(-2.0, 68.0, 28.0, sway2 * 1.1)], [2.2, 2.0, 1.4, 0.3], [2.2, 2.0, 1.4, 0.3])),
                 sPoly(ribbonPts([looseRoot, hPt(6.0, 10.0, 22.0, 0.0), hPt(9.0, 32.0, 22.0, sway1), hPt(5.0, 61.0, 22.0, sway2)], [4.2, 4.6, 3.4, 0.4], [4.2, 4.6, 3.4, 0.4])),
                 sPoly(taperPts(ptAdd(bun, pinDir, -9.0), ptAdd(bun, pinDir, 15.0), 1.5, 0.6)),
-                sCircle(bun, 6.8),
-                sCircle(bunTop, 4.6)
+                sCircle(bun, 6.8 * headScale),
+                sCircle(bunTop, 4.6 * headScale)
             ];
             let hb = listAppend(hShapes, bodyShapes);
             (
@@ -1347,7 +1417,7 @@ pub def buildActorParts(
         }],
     };
     let frontArmPart = MkActorPart {
-        apKey: "front-arm",
+        apKey: if (swapArms) "free-arm-near" else "front-arm",
         apShapes: frontArmShapes,
         apJoins: [MkJoinPatch {
             jpAt: p.spShoulder,
@@ -1355,9 +1425,10 @@ pub def buildActorParts(
             jpShapes: listAppend(backArmShapes, listAppend(bodyShapes, frontArmShapes)),
         }],
     };
+    let backArmPart = MkActorPart { apKey: if (swapArms) "weapon-arm-far" else "back-arm", apShapes: backArmShapes, apJoins: Nil };
     let coreParts = [
         MkActorPart { apKey: "back-leg", apShapes: backLegShapes, apJoins: Nil },
-        MkActorPart { apKey: "back-arm", apShapes: backArmShapes, apJoins: Nil },
+        backArmPart,
         bodyPart,
         frontLegPart,
         frontArmPart

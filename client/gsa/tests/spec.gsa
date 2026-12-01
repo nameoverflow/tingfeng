@@ -180,7 +180,7 @@ pub def runBattleSpec(rootDir: String): Result Void String = {
                             let key = listNthOr(pinned, idx, MkPoseKey {
                                 pkAtMs: 0.0, pkPose: "idle", pkPin: None, pkReach: None, pkContactY: None,
                             });
-                            let pose = sampleSvgPose(poseLib, Some(tl), SidePlayer, hit.rhAtMs, weaponRigStyle(actorWpn), actorWpn, "idle", false);
+                            let pose = sampleSvgPose(poseLib, Some(tl), SidePlayer, hit.rhAtMs, weaponRigStyle(actorWpn), actorWpn, "idle", false, 0.0);
                             let pin = reachPointAt(tl, hit.rhAtMs);
                             let (lx, ly) = if (pinEq(pin, PinFoot)) pose.spFoot else pose.spHand;
                             let bladeLen = if (pinEq(pin, PinBlade)) weaponTipLength(actorWpn) else 0.0;

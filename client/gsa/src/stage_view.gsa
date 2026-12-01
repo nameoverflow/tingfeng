@@ -31,7 +31,7 @@ use pose.{
     WeaponVisual, WeaponJian, parseWeaponVisual, weaponRigStyle, weaponTipOf, weaponTasselAnchor, weaponTasselKind,
     VisualProfile, ProfileMale, ProfileFemale, parseVisualProfile, profileEq,
     LookStyle, SvgPose, ShapePrim, SCircle, SPoly,
-    allPoseIds, svgPose, blendPose, swordTipOf, swordPommelOf, buildActorParts
+    allPoseIds, svgPose, idleBreathPose, swordTipOf, swordPommelOf, buildActorParts
 }
 use catalog.{MkFrameHold, PinFoot, PinHand, PinBlade, pinEq, idleActionIdForStyle}
 use battle.{
@@ -211,14 +211,18 @@ pub def drawInkActor(
     pose: SvgPose, weapon: WeaponVisual, prof: VisualProfile, look: LookStyle,
     hairBend: (Float, Float), tasselAngles: (Float, Float), clockMs: Float
 ): Void = {
-    let parts = buildActorParts(pose, weapon, prof, look, hairBend, clockMs);
+    let parts = buildActorParts(pose, weapon, prof, look, hairBend, clockMs, scaleSign < 0.0);
     pushTransform(dl, wx, wy, scaleSign, absFloat(scaleSign), rotDeg);
     let outCol = withAlpha(outlineCol, alpha);
     let hitCol = hexColor("#a32c22");
     forEach(parts, (part) -> {
-        if (part.apKey == "front-arm") {
+        let weaponFar = part.apKey == "weapon-arm-far";
+        if (part.apKey == "front-arm" || weaponFar) {
             match weaponTasselAnchor(pose, weapon) {
-                Some((hx, hy)) -> {
+                Some((ax, ay)) -> {
+                    // Follow the far-limb projection when the weapon arm is behind.
+                    let hx = if (weaponFar) 4.0 + ax * 0.96 else ax;
+                    let hy = if (weaponFar) -4.0 + ay * 0.96 else ay;
                     let kind = weaponTasselKind(weapon);
                     let (cordAngle, silkAngle) = tasselAngles;
                     let localTilt = if (scaleSign < 0.0) -rotDeg else rotDeg;
@@ -277,10 +281,11 @@ pub def renderOnboardingStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: Clie
     let w = stageRect.rw;
     let h = stageRect.rh;
     let isWide = w > 900.0;
-    let breath = if (m.cmVp.vpReducedMotion) 0.1 else sin(m.cmVp.vpClockMs / 540.0) * 0.14 + 0.14;
     let cc = m.cmAuth.auCreateChoice;
     let prof = if (m.cmAuth.auLoginMode == "create") parseVisualProfile(cc.ccGender) else ProfileFemale;
-    let pose = blendPose(m.cmPoseLib, "idle", "guard", breath, StyleSword);
+    let pose =
+        if (m.cmVp.vpReducedMotion) svgPose(m.cmPoseLib, "idle", StyleSword)
+        else idleBreathPose(m.cmPoseLib, StyleSword, m.cmVp.vpClockMs);
     let ax = stageRect.rx + (if (isWide) w * 0.68 else w * 0.50);
     let ay = stageRect.ry + (if (isWide) h * 0.74 else h * 0.90);
     let sc = if (isWide) 1.46 else 0.72;
@@ -945,8 +950,8 @@ pub def renderBattleStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: ClientMo
 
     let pFig = scene.scPlayer;
     let eFig = scene.scEnemy;
-    let pPose = sampleSvgPose(m.cmPoseLib, mTl, SidePlayer, elapsed, pFig.fsVisual.avStyle, pFig.fsVisual.avWeapon, pFig.fsFrameId, reduced);
-    let ePose = sampleSvgPose(m.cmPoseLib, mTl, SideEnemy, elapsed, eFig.fsVisual.avStyle, eFig.fsVisual.avWeapon, eFig.fsFrameId, reduced);
+    let pPose = sampleSvgPose(m.cmPoseLib, mTl, SidePlayer, elapsed, pFig.fsVisual.avStyle, pFig.fsVisual.avWeapon, pFig.fsFrameId, reduced, m.cmVp.vpClockMs);
+    let ePose = sampleSvgPose(m.cmPoseLib, mTl, SideEnemy, elapsed, eFig.fsVisual.avStyle, eFig.fsVisual.avWeapon, eFig.fsFrameId, reduced, m.cmVp.vpClockMs);
 
     let pWorldX = sideHome(SidePlayer) + pFig.fsX;
     let eWorldX = sideHome(SideEnemy) + eFig.fsX;
@@ -1026,7 +1031,7 @@ pub def renderBattleStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: ClientMo
             let priorAnchors = (sample: (Float, battle.SceneSample)) -> match sample {
                 (t, sc) -> {
                     let f = if (sideEq(side, SidePlayer)) sc.scPlayer else sc.scEnemy;
-                    let p = sampleSvgPose(m.cmPoseLib, mTl, side, t, f.fsVisual.avStyle, f.fsVisual.avWeapon, f.fsFrameId, false);
+                    let p = sampleSvgPose(m.cmPoseLib, mTl, side, t, f.fsVisual.avStyle, f.fsVisual.avWeapon, f.fsFrameId, false, m.cmVp.vpClockMs - (elapsed - t));
                     anchors(p, f)
                 },
             };
