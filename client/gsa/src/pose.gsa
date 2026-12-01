@@ -1049,6 +1049,13 @@ def roundHandShapes(elbow: (Float, Float), wrist: (Float, Float), k: Float): Lis
     [sCircle(wrist, 3.7 * k), sCircle(ptAdd(wrist, dir, -3.0 * k), 5.0 * k)]
 }
 
+// The gripping hand closes round the hilt: centre the ball on the grip so it
+// sits behind the guard instead of overlapping it.
+def gripHandShapes(elbow: (Float, Float), wrist: (Float, Float), k: Float): List ShapePrim = {
+    let dir = ptUnit(ptSub(elbow, wrist));
+    [sCircle(ptAdd(wrist, dir, 2.0 * k), 3.7 * k), sCircle(ptAdd(wrist, dir, 0.6 * k), 4.8 * k)]
+}
+
 def footShapes(knee: (Float, Float), ankle: (Float, Float), planted: Bool, k: Float): List ShapePrim = {
     let (fx, fy) = if (planted) (1.0, 0.0) else ptUnit(ptRot(ptUnit(ptSub(ankle, knee)), -18.0));
     let ux = fy;
@@ -1169,16 +1176,16 @@ def heldWeaponShapes(p: SvgPose, w: WeaponVisual): List ShapePrim = {
             let l = weaponTipLength(w);
             [
                 sPoly(rp([(-9.0, -2.0), (5.0, -2.0), (5.0, 2.0), (-9.0, 2.0)])),
-                sPoly(rp([(4.0, -7.0), (7.0, -7.0), (7.0, 7.0), (4.0, 7.0)])),
-                SPoly(rp([(7.0, -2.0), (l - 8.0, -2.0), (l, 0.0), (l - 8.0, 2.0), (7.0, 2.0)]), Some("#4a575b"), 1.0)
+                sPoly(rp([(6.5, -7.0), (9.5, -7.0), (9.5, 7.0), (6.5, 7.0)])),
+                SPoly(rp([(9.5, -2.0), (l - 8.0, -2.0), (l, 0.0), (l - 8.0, 2.0), (9.5, 2.0)]), Some("#4a575b"), 1.0)
             ]
         },
         WeaponNarrowSword -> {
             let l = weaponTipLength(w);
             [
                 sPoly(rp([(-8.5, -1.6), (5.0, -1.6), (5.0, 1.6), (-8.5, 1.6)])),
-                SPoly(rp([(3.8, -5.6), (6.5, -4.6), (6.5, 4.6), (3.8, 5.6)]), Some("#6a777b"), 1.0),
-                SPoly(rp([(6.5, -1.35), (l - 10.0, -1.1), (l, 0.0), (l - 10.0, 1.1), (6.5, 1.35)]), Some("#829094"), 1.0)
+                SPoly(rp([(6.3, -5.6), (9.0, -4.6), (9.0, 4.6), (6.3, 5.6)]), Some("#6a777b"), 1.0),
+                SPoly(rp([(9.0, -1.35), (l - 10.0, -1.1), (l, 0.0), (l - 10.0, 1.1), (9.0, 1.35)]), Some("#829094"), 1.0)
             ]
         },
         WeaponSaber -> {
@@ -1187,9 +1194,9 @@ def heldWeaponShapes(p: SvgPose, w: WeaponVisual): List ShapePrim = {
             [
                 SCircle(rcx, rcy, 3.6, Some("#4a575b"), 1.0),
                 sPoly(rp([(-9.0, -2.3), (5.0, -2.3), (5.0, 2.3), (-9.0, 2.3)])),
-                sPoly(rp([(4.2, -6.4), (7.4, -6.4), (7.4, 6.4), (4.2, 6.4)])),
+                sPoly(rp([(6.7, -6.4), (9.9, -6.4), (9.9, 6.4), (6.7, 6.4)])),
                 SPoly(rp([
-                    (7.0, -2.2),
+                    (9.5, -2.2),
                     (32.0, -2.8),
                     (56.0, -4.2),
                     (l, -3.5),
@@ -1197,7 +1204,7 @@ def heldWeaponShapes(p: SvgPose, w: WeaponVisual): List ShapePrim = {
                     (l - 12.0, 6.8),
                     (40.0, 5.2),
                     (20.0, 3.4),
-                    (7.0, 2.4)
+                    (9.5, 2.4)
                 ]), Some("#4d5a5f"), 1.0)
             ]
         },
@@ -1324,7 +1331,8 @@ pub def buildActorParts(
                 frontArmor,
                 listAppend(
                     weaponShapes,
-                    roundHandShapes(p.spElbow, p.spHand, k)
+                    if (gripping) gripHandShapes(p.spElbow, p.spHand, k)
+                    else roundHandShapes(p.spElbow, p.spHand, k)
                 )
             )
         )
