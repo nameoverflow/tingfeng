@@ -908,6 +908,7 @@ pub def decodeCharacter(): Decoder Character =
             let qi = defInt(afs, "qi", 0)?;
             let mqi = defInt(afs, "max_qi", 0)?;
             let jing = defInt(afs, "jing", defaultJing())?;
+            let _ = defFloat(afs, "qi_regen", 0.0)?;
             let ls = optInt(afs, "str")?;
             let la = optInt(afs, "agi")?;
             let lv = optInt(afs, "vit")?;

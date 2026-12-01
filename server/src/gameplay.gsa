@@ -90,8 +90,10 @@ use state.{
     GameState, GameCtx,
     GameException, UnableToInteract, UnableToMove, ExceptionInCombat, gameExceptionToSummary,
     emit, emitAll, pickRandom, errStructured,
-    getsPlayer, updatePlayer, getsBattle, getsWorldMap, getsWorldRoom, getsWorldChar, getsWorldItem,
-    getPlayerRuntime, putPlayerRuntime, markPlayerDirty
+    getsPlayer, updatePlayer, sortedPlayerIds,
+    getsBattle, putBattle, removeBattle, sortedBattleIds,
+    getsWorldMap, getsWorldRoom, getsWorldChar, getsWorldItem,
+    getPlayerRuntime, putPlayerRuntime, markPlayerDirty, withPlayerRollback
 }
 
 pub data PreparedActiveSkill {
@@ -861,7 +863,7 @@ pub def startStoryBattle(ctx: GameCtx, pid: String, target: String, initialDelay
     let lockSec = intToFloat(maxInt(0, initialDelayMs)) / 1000.0;
     let battle = battleWithActionLock(newBattle(player, npc), lockSec);
     setInsert(ctx.gs.isolatedBattles, pid);
-    mapInsert(ctx.gs.battles, pid, battle);
+    putBattle(ctx.gs, pid, battle);
     updatePlayer(ctx.gs, pid, (p) -> playerWithStatus(p, PlayerInBattle));
     emit(ctx, pid, AttackMsg(player.playerCharacter.charProfile.charName, npc.charProfile.charName));
     sendBattleSnapshot(ctx, pid, battle)
@@ -988,15 +990,16 @@ def executeAllStoryActions(ctx: GameCtx, pid: String, elapsedMs: Int, actions: L
     },
 }
 
-pub def executeStoryActions(ctx: GameCtx, pid: String, actions: List StoryAction): Result Void GameException = {
-    emit(ctx, pid, StorySequenceMsg(true));
-    let rewards = executeAllStoryActions(ctx, pid, 0, actions)?;
-    if (listLen(rewards) > 0) emit(ctx, pid, RewardMsg(rewards));
-    sendPlayerInventory(ctx, pid)?;
-    playerQuestLog(ctx, pid)?;
-    emit(ctx, pid, StorySequenceMsg(false));
-    Ok(())
-}
+pub def executeStoryActions(ctx: GameCtx, pid: String, actions: List StoryAction): Result Void GameException =
+    withPlayerRollback(ctx, pid, () -> {
+        emit(ctx, pid, StorySequenceMsg(true));
+        let rewards = executeAllStoryActions(ctx, pid, 0, actions)?;
+        if (listLen(rewards) > 0) emit(ctx, pid, RewardMsg(rewards));
+        sendPlayerInventory(ctx, pid)?;
+        playerQuestLog(ctx, pid)?;
+        emit(ctx, pid, StorySequenceMsg(false));
+        Ok(())
+    })
 
 def allConditionsMet(ctx: GameCtx, pid: String, conds: List StoryCondition): Result Bool GameException = match conds {
     Nil -> Ok(true),
@@ -1064,7 +1067,7 @@ pub def playerAttack(ctx: GameCtx, pid: String, target: String): Result Void Gam
         } else {
             let battle = newBattle(player, npc);
             mapUpdateVal(ctx.gs.world.chars, target, (c) -> charWithStatus(c, CharBattle));
-            mapInsert(ctx.gs.battles, pid, battle);
+            putBattle(ctx.gs, pid, battle);
             updatePlayer(ctx.gs, pid, (p) -> playerWithStatus(p, PlayerInBattle));
             emit(ctx, pid, AttackMsg(player.playerCharacter.charProfile.charName, npc.charProfile.charName));
             sendBattleSnapshot(ctx, pid, battle)
@@ -1586,9 +1589,12 @@ pub def haltTraining(ctx: GameCtx, pid: String): Result Void GameException =
     }
 
 pub def tickTraining(ctx: GameCtx, dt: Float): Result Void GameException = {
-    let busyList = listFilterMap(mapEntriesSortedStr(ctx.gs.playerRuntime), (p) -> match p {
-        (pid, rt) -> optMap(rt.runtimeBusy, (t) -> (pid, t)),
-    });
+    let busyList = listFilterMap(sortedPlayerIds(ctx.gs), (pid) ->
+        match mapGet(ctx.gs.playerRuntime, pid) {
+            Some(rt) -> optMap(rt.runtimeBusy, (t) -> (pid, t)),
+            None -> None,
+        }
+    );
     forEachRes(busyList, (pair) -> match pair {
         (pid, task) -> {
             let isNormal = match mapGet(ctx.gs.players, pid) { Some(pl) -> pl.playerStatus == PlayerNormal, None -> false };
@@ -1605,8 +1611,7 @@ pub def tickTraining(ctx: GameCtx, dt: Float): Result Void GameException = {
             } else if (task.busyRemaining <= 0) {
                 finishTraining(ctx, pid, task, None)
             } else {
-                let outMark = vecLen(ctx.out);
-                match runTrainingStep(ctx, pid, task.busyAction) {
+                match withPlayerRollback(ctx, pid, () -> runTrainingStep(ctx, pid, task.busyAction)) {
                     Ok(_) -> {
                         let rt2 = getPlayerRuntime(ctx.gs, pid);
                         putPlayerRuntime(ctx.gs, pid, runtimeWithBusy(rt2, Some(BusyTask {
@@ -1616,7 +1621,6 @@ pub def tickTraining(ctx: GameCtx, dt: Float): Result Void GameException = {
                         sendPlayerStats(ctx, pid)
                     },
                     Err(err) -> {
-                        vecTruncate(ctx.out, outMark);
                         let sum = gameExceptionToSummary(err);
                         emit(ctx, pid, ErrorMsg(sum));
                         finishTraining(ctx, pid, task, Some(sum.errorSummaryCode))
@@ -1718,7 +1722,7 @@ pub def battleSettlement(ctx: GameCtx, won: Bool, battle: Battle): Result Void G
     let eChar = battle.battleEnemyState.battleChar;
     let pid = battle.battleOwner;
     let isolated = mapContains(ctx.gs.isolatedBattles, pid);
-    let _ = mapRemove(ctx.gs.battles, pid);
+    removeBattle(ctx.gs, pid);
     setRemove(ctx.gs.isolatedBattles, pid);
     updatePlayer(ctx.gs, pid, (pl) -> {
         let v = pl.playerCharacter.charVitals;
@@ -1765,7 +1769,7 @@ pub def playerPerformActiveSkill(ctx: GameCtx, pid: String, targetSkillId: Strin
                             pendingActiveSkillMartialArt: prep.preparedActiveSkillArt,
                             pendingActiveSkillSkill: sk,
                         }));
-                        mapInsert(ctx.gs.battles, pid, queued);
+                        putBattle(ctx.gs, pid, queued);
                         sendBattleSnapshot(ctx, pid, queued)
                     } else {
                         let (b2, rng2, msgs) = (match runUseActiveSkill(
@@ -1783,7 +1787,7 @@ pub def playerPerformActiveSkill(ctx: GameCtx, pid: String, targetSkillId: Strin
                             battleSettlement(ctx, enemyDefeated, b2)
                         } else {
                             if (!mapContains(ctx.gs.isolatedBattles, pid)) writeBattleEnemyToWorld(ctx.gs, CharBattle, b2);
-                            mapInsert(ctx.gs.battles, pid, b2);
+                            putBattle(ctx.gs, pid, b2);
                             sendBattleSnapshot(ctx, pid, b2)
                         }
                     },
@@ -1817,7 +1821,7 @@ pub def updateBattleWith(
         battleSettlement(ctx, b2.battleState.battleChar.charVitals.charHP > 0, b2)
     } else {
         if (!mapContains(ctx.gs.isolatedBattles, pid)) writeBattleEnemyToWorld(ctx.gs, CharBattle, b2);
-        mapInsert(ctx.gs.battles, bid, b2);
+        putBattle(ctx.gs, bid, b2);
         Ok(())
     }
 }
@@ -1830,8 +1834,15 @@ pub def tickBattlesWith(
     policy: BattleSyncPolicy,
     combatTick: (World, Battle, Rng, Float) -> Result (Bool, Battle, Rng, List PlayerResp) CombatException,
     dt: Float
-): Result Void GameException =
-    forEachRes(mapKeysSortedStr(ctx.gs.battles), (bid) -> updateBattleWith(ctx, policy, combatTick, dt, bid))
+): Result Void GameException = {
+    listForEach(sortedBattleIds(ctx.gs), (bid) ->
+        match withPlayerRollback(ctx, bid, () -> updateBattleWith(ctx, policy, combatTick, dt, bid)) {
+            Ok(_) -> (),
+            Err(err) -> emit(ctx, bid, ErrorMsg(gameExceptionToSummary(err))),
+        }
+    );
+    Ok(())
+}
 
 pub def tickBattleMaintenance(ctx: GameCtx, dt: Float): Result Void GameException =
     tickBattlesWith(ctx, SyncOnVisibleResponse, runBattleMaintenanceTick, dt)
@@ -1861,12 +1872,13 @@ pub def tickRespawns(ctx: GameCtx, dt: Float): Result Void GameException = {
         },
     });
     if (mapLen(revivedSet) > 0) {
-        forEachRes(mapEntriesSortedStr(ctx.gs.players), (pp) -> match pp {
-            (pid, pl) -> {
+        forEachRes(sortedPlayerIds(ctx.gs), (pid) -> match mapGet(ctx.gs.players, pid) {
+            Some(pl) -> {
                 let (mid, pos) = pl.playerPosition;
                 let rChars = match lookupWorldRoom(ctx.gs.world, mid, pos) { Some(r) -> r.roomChar, None -> Nil };
                 if (listAny(rChars, (cid) -> mapContains(revivedSet, cid))) playerView(ctx, pid) else Ok(())
             },
+            None -> Ok(()),
         })
     } else Ok(())
 }
@@ -1882,7 +1894,7 @@ def recoverResource(dt: Float, rate: Float, current: Int, maxVal: Int, carry: Fl
     }
 
 pub def tickPlayerRecovery(ctx: GameCtx, dt: Float): Result Void GameException =
-    forEachRes(mapKeysSortedStr(ctx.gs.players), (pid) -> {
+    forEachRes(sortedPlayerIds(ctx.gs), (pid) -> {
         let player = getsPlayer(ctx.gs, pid)?;
         let st = player.playerStatus;
         let outOfCombat = st == PlayerNormal;
@@ -1945,43 +1957,45 @@ def processCommonQueryCmd(ctx: GameCtx, pid: String, cmd: String): Result Void G
     else if (cmd == "map") playerMapOverview(ctx, pid)
     else Ok(())
 
-pub def processNormalAction(ctx: GameCtx, pid: String, action: PlayerAction): Result Void GameException = match action {
-    Go(dir) -> { haltTraining(ctx, pid)?; playerMove(ctx, pid, dir) },
-    Attack(target) -> { haltTraining(ctx, pid)?; playerAttack(ctx, pid, target) },
-    Talk(target) -> { haltTraining(ctx, pid)?; playerTalk(ctx, pid, target) },
-    Use(iid) -> { haltTraining(ctx, pid)?; playerUseItem(ctx, pid, iid) },
-    Equip(iid) -> { haltTraining(ctx, pid)?; playerEquipItem(ctx, pid, iid) },
-    Unequip(slot) -> { haltTraining(ctx, pid)?; playerUnequipSlot(ctx, pid, slot) },
-    Buy(maybeMerch, iid) -> { haltTraining(ctx, pid)?; playerBuyItem(ctx, pid, maybeMerch, iid) },
-    Train(aid) -> startTraining(ctx, pid, TrainPractice(aid), 1),
-    Practice(aid, n) -> startTraining(ctx, pid, TrainPractice(aid), n),
-    Learn(tid, aid, n) -> startTraining(ctx, pid, TrainLearn(tid, aid), n),
-    Study(iid, n) -> startTraining(ctx, pid, TrainStudy(iid), n),
-    Research(aid, n) -> startTraining(ctx, pid, TrainResearch(aid), n),
-    Meditate(amt, n) -> startTraining(ctx, pid, TrainMeditate(amt), n),
-    EnableArt(ty, aid) -> playerEnableArt(ctx, pid, ty, aid),
-    PrepareArt(ty, aid) -> playerEnableArt(ctx, pid, ty, aid),
-    Say(msg) -> {
-        let player = getsPlayer(ctx.gs, pid)?;
-        let (mid, pos) = player.playerPosition;
-        let room = getsWorldRoom(ctx.gs, mid, pos)?;
-        listForEach(setToSortedStrList(room.roomPlayer), (otherPid) ->
-            emit(ctx, otherPid, SayMsg(player.playerCharacter.charProfile.charName, msg))
-        );
-        Ok(())
-    },
-    Other(cmd) ->
-        if (cmd == "halt") haltTraining(ctx, pid)
-        else if (cmd == "view") playerView(ctx, pid)
-        else processCommonQueryCmd(ctx, pid, cmd),
-    _ -> Ok(()),
-}
+pub def processNormalAction(ctx: GameCtx, pid: String, action: PlayerAction): Result Void GameException =
+    withPlayerRollback(ctx, pid, () -> match action {
+        Go(dir) -> { haltTraining(ctx, pid)?; playerMove(ctx, pid, dir) },
+        Attack(target) -> { haltTraining(ctx, pid)?; playerAttack(ctx, pid, target) },
+        Talk(target) -> { haltTraining(ctx, pid)?; playerTalk(ctx, pid, target) },
+        Use(iid) -> { haltTraining(ctx, pid)?; playerUseItem(ctx, pid, iid) },
+        Equip(iid) -> { haltTraining(ctx, pid)?; playerEquipItem(ctx, pid, iid) },
+        Unequip(slot) -> { haltTraining(ctx, pid)?; playerUnequipSlot(ctx, pid, slot) },
+        Buy(maybeMerch, iid) -> { haltTraining(ctx, pid)?; playerBuyItem(ctx, pid, maybeMerch, iid) },
+        Train(aid) -> startTraining(ctx, pid, TrainPractice(aid), 1),
+        Practice(aid, n) -> startTraining(ctx, pid, TrainPractice(aid), n),
+        Learn(tid, aid, n) -> startTraining(ctx, pid, TrainLearn(tid, aid), n),
+        Study(iid, n) -> startTraining(ctx, pid, TrainStudy(iid), n),
+        Research(aid, n) -> startTraining(ctx, pid, TrainResearch(aid), n),
+        Meditate(amt, n) -> startTraining(ctx, pid, TrainMeditate(amt), n),
+        EnableArt(ty, aid) -> playerEnableArt(ctx, pid, ty, aid),
+        PrepareArt(ty, aid) -> playerEnableArt(ctx, pid, ty, aid),
+        Say(msg) -> {
+            let player = getsPlayer(ctx.gs, pid)?;
+            let (mid, pos) = player.playerPosition;
+            let room = getsWorldRoom(ctx.gs, mid, pos)?;
+            listForEach(setToSortedStrList(room.roomPlayer), (otherPid) ->
+                emit(ctx, otherPid, SayMsg(player.playerCharacter.charProfile.charName, msg))
+            );
+            Ok(())
+        },
+        Other(cmd) ->
+            if (cmd == "halt") haltTraining(ctx, pid)
+            else if (cmd == "view") playerView(ctx, pid)
+            else processCommonQueryCmd(ctx, pid, cmd),
+        _ -> Ok(()),
+    })
 
-pub def processBattleAction(ctx: GameCtx, pid: String, action: PlayerAction): Result Void GameException = match action {
-    Perform(sid) -> playerPerformActiveSkill(ctx, pid, sid),
-    Other(cmd) -> processCommonQueryCmd(ctx, pid, cmd),
-    _ -> Ok(()),
-}
+pub def processBattleAction(ctx: GameCtx, pid: String, action: PlayerAction): Result Void GameException =
+    withPlayerRollback(ctx, pid, () -> match action {
+        Perform(sid) -> playerPerformActiveSkill(ctx, pid, sid),
+        Other(cmd) -> processCommonQueryCmd(ctx, pid, cmd),
+        _ -> Ok(()),
+    })
 
 pub def processPlayerAction(ctx: GameCtx, pid: String, action: PlayerAction): Result Void GameException = {
     let player = getsPlayer(ctx.gs, pid)?;

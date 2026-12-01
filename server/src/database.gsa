@@ -720,13 +720,15 @@ pub def persistFlushSaveOneSync(persist: Actor PersistState, save: PlayerSave): 
 pub def persistLoadLoginBundleRaw(
     persist: Actor PersistState, pid: String
 ): (Result (Option String) String, Result (Option AccountAuth) String) =
-    actorAsk(persist, (ps) -> {
-        let _ = flushPendingInActor(ps);
-        match cellGet(ps.psDb) {
-            None -> (Err("PersistActor DB is not open"), Err("PersistActor DB is not open")),
-            Some(db) -> (loadPlayerSaveJsonWithLegacyDb(db, ps.psSaveDir, pid), loadAccountAuthWithLegacyDb(db, ps.psSaveDir, pid)),
+    actorAsk(persist, (ps) ->
+        match flushPendingInActor(ps) {
+            Err(flushErr) -> (Err(flushErr), Err(flushErr)),
+            Ok(_) -> match cellGet(ps.psDb) {
+                None -> (Err("PersistActor DB is not open"), Err("PersistActor DB is not open")),
+                Some(db) -> (loadPlayerSaveJsonWithLegacyDb(db, ps.psSaveDir, pid), loadAccountAuthWithLegacyDb(db, ps.psSaveDir, pid)),
+            },
         }
-    })
+    )
 
 pub def persistLoadLoginBundle(
     persist: Actor PersistState, pid: String
@@ -746,8 +748,14 @@ pub def persistLoadLoginBundle(
 pub def persistSaveAccountAuthSync(persist: Actor PersistState, auth: AccountAuth): Result Void String =
     actorAsk(persist, (ps) -> match cellGet(ps.psDb) { None -> Err("PersistActor DB is not open"), Some(db) -> saveAccountAuthDb(db, auth) })
 
+pub def persistSaveAccountAuthAsync(persist: Actor PersistState, auth: AccountAuth): Void =
+    actorSend(persist, (ps) -> match cellGet(ps.psDb) { None -> (), Some(db) -> { let _ = saveAccountAuthDb(db, auth); () } })
+
 pub def persistClearAccountTokenSync(persist: Actor PersistState, pid: String): Void =
     actorAsk(persist, (ps) -> match cellGet(ps.psDb) { None -> (), Some(db) -> { let _ = clearAccountTokenDb(db, pid); () } })
+
+pub def persistClearAccountTokenAsync(persist: Actor PersistState, pid: String): Void =
+    actorSend(persist, (ps) -> match cellGet(ps.psDb) { None -> (), Some(db) -> { let _ = clearAccountTokenDb(db, pid); () } })
 
 pub def persistDeletePlayerSync(persist: Actor PersistState, pid: String): Void =
     actorAsk(persist, (ps) -> {

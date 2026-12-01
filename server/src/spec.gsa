@@ -47,14 +47,14 @@ use progression.{
 }
 use quest.{
     Quest, QuestEvent,
-    HasItem, LacksItem, InMap, StartBattle, PlayerStoryState
+    HasItem, LacksItem, InMap, GiveMoney, StartBattle, PlayerStoryState
 }
 use world.{World, validateWorld, lookupWorldRoom}
 use message.{
     Go, Talk, Practice, Study, Research, Meditate, Equip, Buy, Use,
     decodePlayerActionJson,
     Login, decodeNetEventJson,
-    CombatEventActiveSkill, CombatHit,
+    CombatEffectTick, CombatEventActiveSkill, CombatHit,
     ActiveSkillNeedQi,
     ActionResp,
     MoveMsg, ViewMsg, MapOverviewMsg, AttackMsg, CombatEventMsg, CombatSettlementMsg,
@@ -77,7 +77,7 @@ use state.{
 use gameplay.{
     playerKnownArtLevel, combatStyleForCharacter, weaponVisualForCharacter,
     playerArts, playerView, playerMapOverview, movePlayerToRoom,
-    addInventoryItem, grantArt, grantQuestReward, storyConditionMet,
+    addInventoryItem, grantArt, grantQuestReward, storyConditionMet, executeStoryActions,
     playerMove, playerTalk, playerAttack, playerUseItem,
     practiceStep, playerLearnArt, playerStudyItem, playerResearchArt, playerMeditate, tickTraining,
     playerEnableArt, playerPerformActiveSkill,
@@ -227,6 +227,8 @@ def cloneGameState(gs: GameState): GameState =
         isolatedBattles: mapClone(gs.isolatedBattles),
         dirtyPlayers: mapClone(gs.dirtyPlayers),
         playerRuntime: mapClone(gs.playerRuntime),
+        gameSortedPlayerIds: cellNew(None),
+        gameSortedBattleIds: cellNew(None),
     }
 
 data TestRunner {
@@ -824,6 +826,7 @@ def testCombatSkillsTicksAndEffects(tr: TestRunner, baseGs: GameState): Void = {
         world: comboW, players: comboGs0.players, battles: comboGs0.battles, respawn: comboGs0.respawn,
         stories: comboGs0.stories, isolatedBattles: comboGs0.isolatedBattles,
         dirtyPlayers: comboGs0.dirtyPlayers, playerRuntime: comboGs0.playerRuntime,
+        gameSortedPlayerIds: cellNew(None), gameSortedBattleIds: cellNew(None),
     };
     let (_, inComboBattle) = startTrainingBattle(tr, comboGs);
     let comboReady = updateTesterBattle("tester", (b) ->
@@ -902,7 +905,25 @@ def testCombatSkillsTicksAndEffects(tr: TestRunner, baseGs: GameState): Void = {
     match mapGet(bBleed.battleEnemyState.battleEffects, "bleeding") {
         Some(ef) -> assertThat(tr, ef.activeEffectRemaining == 1.0, "bleeding duration != 1.0"),
         None -> assertThat(tr, false, "bleeding expired too early"),
-    }
+    };
+
+    // 6. Deterministic ascending effectId settlement order for DoT/HoT
+    let poisoned = ActiveEffect { activeEffectDef: "poisoned", activeEffectRemaining: 2.0, activeEffectValue: 3 };
+    let withTwoDots = updateTesterBattle("tester", (b) -> mapBattleSide(b, EnemySide, (s) -> {
+        mapInsert(s.battleEffects, "poisoned", poisoned);
+        mapInsert(s.battleEffects, "bleeding", bleeding);
+        s
+    }), inPlainBattle);
+    let (dotOrderResps, _) = runOk(tr, "sorted dot order", withTwoDots, (ctx) -> tickBattleMaintenance(ctx, 1.0));
+    let bleedIdx = requireRespIndex(tr, "bleeding tick event", dotOrderResps, (r) -> match r {
+        CombatEventMsg(ev) -> match ev.combatEventMessage { CombatEffectTick("bleeding", _, _, _) -> true, _ -> false },
+        _ -> false,
+    });
+    let poisonIdx = requireRespIndex(tr, "poisoned tick event", dotOrderResps, (r) -> match r {
+        CombatEventMsg(ev) -> match ev.combatEventMessage { CombatEffectTick("poisoned", _, _, _) -> true, _ -> false },
+        _ -> false,
+    });
+    assertThat(tr, bleedIdx >= 0 && poisonIdx > bleedIdx, "DoT effects did not settle in sorted effectId order (bleeding before poisoned)")
 }
 
 // ============================================================================
@@ -1013,7 +1034,26 @@ def testProgressionAndTraining(tr: TestRunner, baseGs: GameState): Void = {
 
     let (_, walkedOff) = runOk(tr, "walk away halts training", withStarterExit(East, RoomRef { roomRefMapId: "bianshui_road", roomRefPos: (0, 0) }, qStarted), (ctx) -> processPlayerAction(ctx, "tester", Go(East)));
     let busyAfterWalk = match mapGet(walkedOff.playerRuntime, "tester") { Some(rt) -> rt.runtimeBusy, None -> None };
-    assertThat(tr, match busyAfterWalk { None -> true, Some(_) -> false }, "moving did not halt training");
+    assertThat(tr, match busyAfterWalk { None -> true, Some(_) -> false }, "walk away did not halt training");
+
+    // Atomic rollback regressions:
+    // (a) Failed Use(nonexistent) while training must NOT stop training
+    let qTryBadUse = cloneGameState(qStarted);
+    match runGameWithRng(qTryBadUse, fromIntSeed(42), (ctx) -> processPlayerAction(ctx, "tester", Use("nonexistent_item_xyz"))) {
+        Err(StructuredException(sum)) -> assertThat(tr, sum.errorSummaryCode == "item_not_in_inventory", "bad use error code != item_not_in_inventory"),
+        _ -> assertThat(tr, false, "bad use during training should return Err(item_not_in_inventory)"),
+    };
+    let busyAfterBadUse = match mapGet(qTryBadUse.playerRuntime, "tester") { Some(rt) -> rt.runtimeBusy, None -> None };
+    assertThat(tr, match busyAfterBadUse { Some(_) -> true, None -> false }, "failed useItem stopped active training");
+
+    // (b) Failed executeStoryActions (`GiveMoney(7)` + impossible `StartBattle`) must roll back money to 0
+    let gsStoryRollback = cloneGameState(gs0);
+    assertThat(tr, requirePlayer(tr, gsStoryRollback).playerMoney == 0, "initial tester money != 0");
+    match runGameWithRng(gsStoryRollback, fromIntSeed(42), (ctx) -> executeStoryActions(ctx, "tester", [GiveMoney(7), StartBattle("nonexistent_story_npc")])) {
+        Err(_) -> (),
+        Ok(_) -> assertThat(tr, false, "impossible StartBattle in executeStoryActions should return Err"),
+    };
+    assertThat(tr, requirePlayer(tr, gsStoryRollback).playerMoney == 0, "failed executeStoryActions did not roll back GiveMoney(7)");
 
     // 5. Growth rewards, soft potentialCap, recovery, injury, room/combat insight & internal art differentiation
     let (_, questCapped) = runOk(tr, "quest at potential cap", updateTester((p) -> playerWithGrowth(p, p.playerCombatExp, 195), gs0), (ctx) -> grantQuestReward(ctx, "tester", "journey_luoyang"));

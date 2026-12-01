@@ -3,10 +3,13 @@
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.list.{listLen, listNth}
-use std.vec.{Vec, vecNew, vecPush, vecToList}
-use std.map.{Map, mapNew, mapGet, mapInsert}
+use std.vec.{Vec, vecNew, vecLen, vecPush, vecToList}
+use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapRemove}
 use std.rand.{Rng, nextRange}
-use fp.{Set, mapFromList, setInsert, optOr, listForEach}
+use fp.{
+    Set, mapFromList, mapClone, mapKeysSortedStr,
+    setInsert, setRemove, vecTruncate, optOr, optMap, listForEach
+}
 use yaml.loadConfigurableFrom
 use entity.{
     CharAction, Attacking, Dialogue, Sparring,
@@ -80,6 +83,8 @@ pub data GameState {
     isolatedBattles: Set String,
     dirtyPlayers: Set String,
     playerRuntime: Map String PlayerRuntime,
+    gameSortedPlayerIds: Cell (Option (List String)),
+    gameSortedBattleIds: Cell (Option (List String)),
 }
 
 pub def newGameState(w: World): GameState =
@@ -92,6 +97,8 @@ pub def newGameState(w: World): GameState =
         isolatedBattles: mapNew(),
         dirtyPlayers: mapNew(),
         playerRuntime: mapNew(),
+        gameSortedPlayerIds: cellNew(None),
+        gameSortedBattleIds: cellNew(None),
     }
 
 pub def loadGameState(basePath: String): Result GameState String =
@@ -187,11 +194,155 @@ pub def errStructured(code: String, params: List (String, String)): Result a Gam
 pub def getsPlayer(gs: GameState, pid: String): Result Player GameException =
     match mapGet(gs.players, pid) { Some(p) -> Ok(p), None -> Err(PlayerNotFound(pid)) }
 
+pub def putPlayer(gs: GameState, pid: String, player: Player): Void = {
+    let isNew = !mapContains(gs.players, pid);
+    mapInsert(gs.players, pid, player);
+    if (isNew) cellSet(gs.gameSortedPlayerIds, None)
+}
+
+pub def removePlayer(gs: GameState, pid: String): Void =
+    if (mapContains(gs.players, pid)) {
+        let _ = mapRemove(gs.players, pid);
+        cellSet(gs.gameSortedPlayerIds, None)
+    }
+
+pub def sortedPlayerIds(gs: GameState): List String =
+    match cellGet(gs.gameSortedPlayerIds) {
+        Some(ids) -> ids,
+        None -> {
+            let ids = mapKeysSortedStr(gs.players);
+            cellSet(gs.gameSortedPlayerIds, Some(ids));
+            ids
+        },
+    }
+
 pub def updatePlayer(gs: GameState, pid: String, f: Player -> Player): Void =
     match mapGet(gs.players, pid) { Some(p) -> mapInsert(gs.players, pid, f(p)), None -> () }
 
 pub def getsBattle(gs: GameState, bid: String): Result Battle GameException =
     match mapGet(gs.battles, bid) { Some(b) -> Ok(b), None -> Err(BattleNotFound(bid)) }
+
+pub def putBattle(gs: GameState, bid: String, battle: Battle): Void = {
+    let isNew = !mapContains(gs.battles, bid);
+    mapInsert(gs.battles, bid, battle);
+    if (isNew) cellSet(gs.gameSortedBattleIds, None)
+}
+
+pub def removeBattle(gs: GameState, bid: String): Void =
+    if (mapContains(gs.battles, bid)) {
+        let _ = mapRemove(gs.battles, bid);
+        cellSet(gs.gameSortedBattleIds, None)
+    }
+
+pub def sortedBattleIds(gs: GameState): List String =
+    match cellGet(gs.gameSortedBattleIds) {
+        Some(ids) -> ids,
+        None -> {
+            let ids = mapKeysSortedStr(gs.battles);
+            cellSet(gs.gameSortedBattleIds, Some(ids));
+            ids
+        },
+    }
+
+def snapshotCharacter(c: Character): Character =
+    Character {
+        charId: c.charId, charProfile: c.charProfile, charVitals: c.charVitals,
+        charInnate: c.charInnate,
+        charEquipped: mapClone(c.charEquipped),
+        charEnabled: mapClone(c.charEnabled),
+        charArt: mapClone(c.charArt),
+        charStatus: c.charStatus,
+        charNpc: c.charNpc,
+    }
+
+def snapshotPlayer(p: Player): Player =
+    Player {
+        playerId: p.playerId, playerPosition: p.playerPosition,
+        playerConcurrency: mapClone(p.playerConcurrency),
+        playerStatus: p.playerStatus,
+        playerInventory: mapClone(p.playerInventory),
+        playerMoney: p.playerMoney, playerPotential: p.playerPotential,
+        playerCombatExp: p.playerCombatExp,
+        playerCharacter: snapshotCharacter(p.playerCharacter),
+    }
+
+def snapshotStory(s: PlayerStoryState): PlayerStoryState =
+    PlayerStoryState {
+        storyQuestStages: mapClone(s.storyQuestStages),
+        storyFlags: mapClone(s.storyFlags),
+        storyHiddenNpcs: mapClone(s.storyHiddenNpcs),
+        storyJobStreaks: mapClone(s.storyJobStreaks),
+    }
+
+/// Runs `f` with atomic per-player rollback: on `Err(e)`, restores `player`,
+/// `playerRuntime`, `stories`, `battles`, `isolatedBattles`, `dirtyPlayers`,
+/// room occupancy, `ctx.rng`, and truncates `ctx.out` back to its prior length.
+pub def withPlayerRollback(ctx: GameCtx, pid: String, f: () -> Result a GameException): Result a GameException = {
+    let gs = ctx.gs;
+    let outMark = vecLen(ctx.out);
+    let rngSnap = cellGet(ctx.rng);
+    let playerSnap = optMap(mapGet(gs.players, pid), snapshotPlayer);
+    let rtSnap = mapGet(gs.playerRuntime, pid);
+    let storySnap = optMap(mapGet(gs.stories, pid), snapshotStory);
+    let battleSnap = mapGet(gs.battles, pid);
+    let wasIsolated = mapContains(gs.isolatedBattles, pid);
+    let wasDirty = mapContains(gs.dirtyPlayers, pid);
+    let oldRoomHadPlayer = match playerSnap {
+        Some(p) -> {
+            let (mid, pos) = p.playerPosition;
+            match world.lookupWorldRoom(gs.world, mid, pos) {
+                Some(r) -> mapContains(r.roomPlayer, pid),
+                None -> false,
+            }
+        },
+        None -> false,
+    };
+    match f() {
+        Ok(v) -> Ok(v),
+        Err(e) -> {
+            vecTruncate(ctx.out, outMark);
+            cellSet(ctx.rng, rngSnap);
+            match mapGet(gs.players, pid) {
+                Some(curP) -> {
+                    let (cmid, cpos) = curP.playerPosition;
+                    match world.lookupWorldRoom(gs.world, cmid, cpos) {
+                        Some(r) -> setRemove(r.roomPlayer, pid),
+                        None -> (),
+                    }
+                },
+                None -> (),
+            };
+            match playerSnap {
+                Some(p) -> {
+                    putPlayer(gs, pid, p);
+                    if (oldRoomHadPlayer) {
+                        let (mid, pos) = p.playerPosition;
+                        match world.lookupWorldRoom(gs.world, mid, pos) {
+                            Some(r) -> setInsert(r.roomPlayer, pid),
+                            None -> (),
+                        }
+                    }
+                },
+                None -> removePlayer(gs, pid),
+            };
+            match rtSnap {
+                Some(rt) -> mapInsert(gs.playerRuntime, pid, rt),
+                None -> { let _ = mapRemove(gs.playerRuntime, pid); () },
+            };
+            match storySnap {
+                Some(st) -> mapInsert(gs.stories, pid, st),
+                None -> { let _ = mapRemove(gs.stories, pid); () },
+            };
+            match battleSnap {
+                Some(b) -> putBattle(gs, pid, b),
+                None -> removeBattle(gs, pid),
+            };
+            if (wasIsolated) setInsert(gs.isolatedBattles, pid) else setRemove(gs.isolatedBattles, pid);
+            if (wasDirty) setInsert(gs.dirtyPlayers, pid) else setRemove(gs.dirtyPlayers, pid);
+            Err(e)
+        },
+    }
+}
 
 pub def getsWorldMap(gs: GameState, mid: String): Result GameMap GameException =
     match mapGet(gs.world.maps, mid) { Some(mp) -> Ok(mp), None -> Err(ExceptionInWorld(MapNotFound(mid))) }
@@ -252,7 +403,7 @@ pub def createDefaultPlayerWithCreation(
             setInsert(story.storyFlags, "creation.childhood2." + ch.creationChildhoodTwo)
         },
     };
-    mapInsert(ctx.gs.players, pid, player);
+    putPlayer(ctx.gs, pid, player);
     mapInsert(ctx.gs.stories, pid, story);
     let (mid, pos) = player.playerPosition;
     match world.lookupWorldRoom(ctx.gs.world, mid, pos) {

@@ -35,7 +35,7 @@ use message.{
 }
 use state.{
     GameState, GameCtx, GameException, gameExceptionText, gameExceptionToSummary,
-    runGame, updatePlayer, createDefaultPlayerWithCreation
+    runGame, updatePlayer, removePlayer, removeBattle, createDefaultPlayerWithCreation
 }
 use gameplay.{
     playerInitialSync, processPlayerAction, onGameTick, onBattleTick, releasePlayerBattleLock
@@ -46,8 +46,8 @@ use database.{
     AccountAuth, newAccountAuth,
     verifyAccountPassword, issueAccountSessionToken, touchAccountLogin, verifyAccountSessionToken,
     PersistState, spawnPersistActor, persistEnqueueSaves, persistEnqueueSerialized,
-    persistFlushPendingAsync, persistFlushSerializedOneSync, persistLoadLoginBundleRaw,
-    persistSaveAccountAuthSync, persistClearAccountTokenSync, persistDeletePlayerSync,
+    persistFlushPendingAsync, persistFlushPendingSync, persistLoadLoginBundleRaw,
+    persistSaveAccountAuthAsync, persistClearAccountTokenAsync, persistDeletePlayerSync,
     persistCheckpointAndClose
 }
 use logging.{logDebug, logInfo, logError}
@@ -215,8 +215,8 @@ def clearPlayerRuntimeState(uid: String, gs: GameState): Void = {
     listForEach(mapValuesList(gs.world.maps), (mp) ->
         listForEach(mapValuesList(mp.mapRooms), (r) -> setRemove(r.roomPlayer, uid))
     );
-    let _ = mapRemove(gs.players, uid);
-    let _ = mapRemove(gs.battles, uid);
+    removePlayer(gs, uid);
+    removeBattle(gs, uid);
     let _ = mapRemove(gs.stories, uid);
     setRemove(gs.dirtyPlayers, uid);
     let _ = mapRemove(gs.playerRuntime, uid);
@@ -230,25 +230,32 @@ def loadOrCreatePlayerInHub(
     creationChoice: Option CharacterCreationChoice,
     uid: String,
     gs: GameState
-): GameState = {
-    let templateCreation = match saveRes { Ok(None) -> creationChoice, _ -> None };
-    if (resetPlayer) clearPlayerRuntimeState(uid, gs);
-    let defaultPlayerPath = pathJoin(st.scriptsDir, "default_player.yaml");
-    match runGame(gs, cellGet(st.rngCell), (ctx) -> createDefaultPlayerWithCreation(ctx, uid, defaultPlayerPath, templateCreation)) {
-        Err(err) -> {
-            logError("Error loading player " + uid + ": " + gameExceptionText(err));
-            gs
+): Result GameState String =
+    match saveRes {
+        Err(se) -> {
+            logError("Error loading player save for " + uid + ": " + se);
+            Err(se)
         },
-        Ok((_, gs1, rng1)) -> {
-            cellSet(st.rngCell, rng1);
-            match saveRes {
-                Err(se) -> { logError("Error loading player save for " + uid + ": " + se); gs1 },
-                Ok(None) -> gs1,
-                Ok(Some(save)) -> applyPlayerSaveToGameState(save, gs1),
+        Ok(saveOpt) -> {
+            let templateCreation = match saveOpt { None -> creationChoice, Some(_) -> None };
+            if (resetPlayer) clearPlayerRuntimeState(uid, gs);
+            let defaultPlayerPath = pathJoin(st.scriptsDir, "default_player.yaml");
+            match runGame(gs, cellGet(st.rngCell), (ctx) -> createDefaultPlayerWithCreation(ctx, uid, defaultPlayerPath, templateCreation)) {
+                Err(err) -> {
+                    let msg = gameExceptionText(err);
+                    logError("Error loading player " + uid + ": " + msg);
+                    Err(msg)
+                },
+                Ok((_, gs1, rng1)) -> {
+                    cellSet(st.rngCell, rng1);
+                    match saveOpt {
+                        None -> Ok(gs1),
+                        Some(save) -> Ok(applyPlayerSaveToGameState(save, gs1)),
+                    }
+                },
             }
         },
     }
-}
 
 pub def spawnServerHubResult(scriptsDir: String, saveDir: String, devMode: Bool): Result (Actor HubState) String = {
     let persist = spawnPersistActor(saveDir)?;
@@ -340,92 +347,126 @@ def validateLoginAuthLoaded(
         },
     }
 
-def unlockAndSnapshotPlayer(st: HubState, user: String): Option SerializedPlayerSave =
+def unlockPlayerInHub(st: HubState, user: String): Void =
     match cellGet(st.gsCell) {
-        None -> None,
+        None -> (),
         Some(gs) -> {
             releasePlayerBattleLock(user, gs);
-            let _ = mapRemove(gs.battles, user);
-            updatePlayer(gs, user, (p) -> playerWithStatus(p, PlayerNormal));
-            match playerSaveFromGameState(user, gs) {
-                Some(sv) -> Some(serializePlayerSave(sv)),
-                None -> None,
-            }
+            removeBattle(gs, user);
+            updatePlayer(gs, user, (p) -> playerWithStatus(p, PlayerNormal))
         },
     }
+
+def unlockAndSnapshotPlayer(st: HubState, user: String): Option SerializedPlayerSave = {
+    unlockPlayerInHub(st, user);
+    match cellGet(st.gsCell) {
+        None -> None,
+        Some(gs) -> match playerSaveFromGameState(user, gs) {
+            Some(sv) -> Some(serializePlayerSave(sv)),
+            None -> None,
+        },
+    }
+}
+
+data LoginStateOutcome {
+    LoginOutcomeOk(ClientHandle, Option ClientHandle),
+    LoginOutcomeErr(String, String),
+}
 
 def hubTryLoginInState(
     st: HubState,
     user: String,
     password: String,
-    saveRawRes: Result (Option String) String,
+    saveRawOpt: Option String,
     creationChoice: Option CharacterCreationChoice,
     canReplace: Bool,
     issuedTok: Option (String, Int64),
+    authToPersist: Option AccountAuth,
     conn: WsConn TcpStream
-): (Result ClientHandle String, Option ClientHandle, List SerializedPlayerSave) = {
-    let existingSession = mapGet(st.sessions, user);
-    match existingSession {
-        Some(_) if (!canReplace) -> (Err("user_exists"), None, Nil),
-        _ -> {
-            let mutSaves: Cell (List SerializedPlayerSave) = cellNew(Nil);
-            let oldToStop = match existingSession {
-                Some(oldH) -> {
-                    enqueueResp(oldH, SessionReplacedMsg);
-                    let _ = mapRemove(st.sessions, user);
-                    cellSet(st.onlineUsers, removeOnlineUser(cellGet(st.onlineUsers), user));
-                    match unlockAndSnapshotPlayer(st, user) {
-                        Some(sv) -> cellSet(mutSaves, Cons(sv, cellGet(mutSaves))),
-                        None -> (),
+): LoginStateOutcome = {
+    let saveRes: Result (Option PlayerSave) String = match saveRawOpt {
+        None -> Ok(None),
+        Some(raw) -> match decodePlayerSaveJson(raw) {
+            Ok(sv) -> Ok(Some(sv)),
+            Err(e) -> Err(e),
+        },
+    };
+    match saveRes {
+        Err(se) -> {
+            logError("Refusing login for " + user + " due to save decode error: " + se);
+            LoginOutcomeErr("other", se)
+        },
+        Ok(_) -> {
+            let existingSession = mapGet(st.sessions, user);
+            match existingSession {
+                Some(_) if (!canReplace) -> LoginOutcomeErr("user_exists", user),
+                _ -> {
+                    let resetPlayer = password == devResetPassword();
+                    let loadRes = match cellGet(st.gsCell) {
+                        Some(gs0) -> {
+                            match existingSession {
+                                Some(_) -> unlockPlayerInHub(st, user),
+                                None -> (),
+                            };
+                            loadOrCreatePlayerInHub(st, resetPlayer, saveRes, creationChoice, user, gs0)
+                        },
+                        None -> Err("GameState not initialized"),
                     };
-                    Some(oldH)
+                    match loadRes {
+                        Err(loadErr) -> LoginOutcomeErr("other", loadErr),
+                        Ok(gsLoaded) -> {
+                            let oldToStop = match existingSession {
+                                Some(oldH) -> {
+                                    enqueueResp(oldH, SessionReplacedMsg);
+                                    let _ = mapRemove(st.sessions, user);
+                                    cellSet(st.onlineUsers, removeOnlineUser(cellGet(st.onlineUsers), user));
+                                    Some(oldH)
+                                },
+                                None -> None,
+                            };
+
+                            let sid = cellGet(st.nextSessionId);
+                            cellSet(st.nextSessionId, sid + 1);
+                            let handle = newClientHandle(user, sid, conn);
+                            let existingUsers = strJoin(cellGet(st.onlineUsers), ", ");
+                            broadcastInHub(st, SystemMsg(SystemMessage {
+                                systemMessageKey: "user_joined", systemMessageParams: mapFromList([("user", user)]),
+                            }));
+                            enqueueResp(handle, SystemMsg(SystemMessage {
+                                systemMessageKey: "welcome", systemMessageParams: mapFromList([("users", existingUsers)]),
+                            }));
+                            mapInsert(st.sessions, user, handle);
+                            cellSet(st.onlineUsers, listAppend(cellGet(st.onlineUsers), [user]));
+
+                            cellSet(st.gsCell, Some(gsLoaded));
+                            match authToPersist {
+                                Some(na) -> persistSaveAccountAuthAsync(st.persist, na),
+                                None -> (),
+                            };
+                            match playerSaveFromGameState(user, gsLoaded) {
+                                Some(sv) -> {
+                                    persistEnqueueSerialized(st.persist, [serializePlayerSave(sv)]);
+                                    persistFlushPendingAsync(st.persist)
+                                },
+                                None -> (),
+                            };
+                            logInfo("User logged in: " + user + (if (resetPlayer) " (dev reset)" else ""));
+
+                            match issuedTok {
+                                Some((plainTok, expMs)) -> enqueueResp(handle, AuthSessionMsg(user, plainTok, expMs)),
+                                None -> (),
+                            };
+
+                            match runInHub(st, SaveOnAnyResponse, (ctx) -> playerInitialSync(ctx, user)) {
+                                Some(err) -> enqueueResp(handle, ErrorMsg(gameExceptionToSummary(err))),
+                                None -> (),
+                            };
+                            enqueueResp(handle, SaveSyncMsg(nowMs(), None));
+                            LoginOutcomeOk(handle, oldToStop)
+                        },
+                    }
                 },
-                None -> None,
-            };
-
-            let sid = cellGet(st.nextSessionId);
-            cellSet(st.nextSessionId, sid + 1);
-            let handle = newClientHandle(user, sid, conn);
-            let resetPlayer = password == devResetPassword();
-            let existingUsers = strJoin(cellGet(st.onlineUsers), ", ");
-            broadcastInHub(st, SystemMsg(SystemMessage {
-                systemMessageKey: "user_joined", systemMessageParams: mapFromList([("user", user)]),
-            }));
-            enqueueResp(handle, SystemMsg(SystemMessage {
-                systemMessageKey: "welcome", systemMessageParams: mapFromList([("users", existingUsers)]),
-            }));
-            mapInsert(st.sessions, user, handle);
-            cellSet(st.onlineUsers, listAppend(cellGet(st.onlineUsers), [user]));
-
-            let saveRes = match saveRawRes {
-                Err(e) -> Err(e),
-                Ok(None) -> Ok(None),
-                Ok(Some(raw)) -> match decodePlayerSaveJson(raw) { Ok(sv) -> Ok(Some(sv)), Err(e) -> Err(e) },
-            };
-            match cellGet(st.gsCell) {
-                Some(gs0) -> {
-                    let gsLoaded = loadOrCreatePlayerInHub(st, resetPlayer, saveRes, creationChoice, user, gs0);
-                    match playerSaveFromGameState(user, gsLoaded) {
-                        Some(sv) -> cellSet(mutSaves, Cons(serializePlayerSave(sv), cellGet(mutSaves))),
-                        None -> (),
-                    };
-                    cellSet(st.gsCell, Some(gsLoaded))
-                },
-                None -> (),
-            };
-            logInfo("User logged in: " + user + (if (resetPlayer) " (dev reset)" else ""));
-
-            match issuedTok {
-                Some((plainTok, expMs)) -> enqueueResp(handle, AuthSessionMsg(user, plainTok, expMs)),
-                None -> (),
-            };
-
-            match runInHub(st, SaveOnAnyResponse, (ctx) -> playerInitialSync(ctx, user)) {
-                Some(err) -> enqueueResp(handle, ErrorMsg(gameExceptionToSummary(err))),
-                None -> (),
-            };
-            enqueueResp(handle, SaveSyncMsg(nowMs(), None));
-            (Ok(handle), oldToStop, cellGet(mutSaves))
+            }
         },
     }
 }
@@ -453,8 +494,21 @@ pub def hubTryLoginEx(
         let (saveRawRes, authRes) =
             if (resetPlayer) (Ok(None), Ok(None))
             else persistLoadLoginBundleRaw(persist, user);
-        let saveExists = match saveRawRes { Ok(Some(_)) -> true, _ -> false };
-        let authOpt = match authRes { Ok(a) -> a, Err(_) -> None };
+        let saveRawOpt = (match saveRawRes {
+            Ok(s) -> Ok(s),
+            Err(e) -> {
+                logError("Failed to load save for " + user + ": " + e);
+                Err(ErrorSummary { errorSummaryCode: "other", errorSummaryParams: mapFromList([("detail", e)]) })
+            },
+        })?;
+        let authOpt = (match authRes {
+            Ok(a) -> Ok(a),
+            Err(e) -> {
+                logError("Failed to load auth for " + user + ": " + e);
+                Err(ErrorSummary { errorSummaryCode: "other", errorSummaryParams: mapFromList([("detail", e)]) })
+            },
+        })?;
+        let saveExists = match saveRawOpt { Some(_) -> true, None -> false };
         let validAuthOpt = validateLoginAuthLoaded(saveExists, authOpt, devMode, password, authMode, token)?;
         let canReplace = replaceSession || match authMode { Some("token") -> true, _ -> false };
         let baseAuthOpt: Option AccountAuth = match validAuthOpt {
@@ -473,20 +527,24 @@ pub def hubTryLoginEx(
             },
             None -> (None, None),
         };
-        let (resCode, replacedHandle, loginSaves) = actorAsk(hub, (st) ->
-            hubTryLoginInState(st, user, password, saveRawRes, creationChoice, canReplace, issuedTok, conn)
+        let outcome = actorAsk(hub, (st) ->
+            hubTryLoginInState(st, user, password, saveRawOpt, creationChoice, canReplace, issuedTok, authToPersist, conn)
         );
-        let res = match resCode {
-            Ok(h) -> {
-                match authToPersist { Some(na) -> { let _ = persistSaveAccountAuthSync(persist, na); () }, None -> () };
-                persistEnqueueSerialized(persist, loginSaves);
-                persistFlushPendingAsync(persist);
+        match outcome {
+            LoginOutcomeOk(h, replacedHandle) -> {
+                match replacedHandle {
+                    Some(oldH) -> {
+                        waitForClientIdle(oldH);
+                        stopClientHandle(oldH)
+                    },
+                    None -> (),
+                };
                 Ok(h)
             },
-            Err(code) -> Err(ErrorSummary { errorSummaryCode: code, errorSummaryParams: mapFromList([("user", user)]) }),
-        };
-        match replacedHandle { Some(oldH) -> stopClientHandle(oldH), None -> () };
-        res
+            LoginOutcomeErr(code, detail) ->
+                if (code == "user_exists") Err(ErrorSummary { errorSummaryCode: code, errorSummaryParams: mapFromList([("user", detail)]) })
+                else Err(ErrorSummary { errorSummaryCode: code, errorSummaryParams: mapFromList([("detail", detail)]) }),
+        }
     }
 }
 
@@ -505,31 +563,34 @@ pub def hubLogout(hub: Actor HubState, handle: ClientHandle): Void = {
             Some(h) -> h.sessionId == handle.sessionId,
             None -> false,
         };
+        if (cur) persistClearAccountTokenAsync(st.persist, handle.uid);
         (cur, st.persist)
     });
-    if (isCurrent) persistClearAccountTokenSync(persist, handle.uid)
+    if (isCurrent) { let _ = persistFlushPendingSync(persist); () }
 }
 
 pub def hubProcessAction(hub: Actor HubState, user: String, handle: ClientHandle, action: PlayerAction): Void =
     match action {
         Other("save") -> {
-            let (isCurrent, persist, saveOpt) = actorAsk(hub, (st) -> {
+            let (isCurrent, persist, hadSave) = actorAsk(hub, (st) -> {
                 let cur = match mapGet(st.sessions, user) { Some(h) -> h.sessionId == handle.sessionId, None -> false };
-                let spsOpt = if (cur) match cellGet(st.gsCell) {
-                    Some(gs) -> match playerSaveFromGameState(user, gs) { Some(sv) -> Some(serializePlayerSave(sv)), None -> None },
-                    None -> None,
-                } else None;
-                (cur, st.persist, spsOpt)
+                let saved = if (cur) match cellGet(st.gsCell) {
+                    Some(gs) -> match playerSaveFromGameState(user, gs) {
+                        Some(sv) -> { persistEnqueueSerialized(st.persist, [serializePlayerSave(sv)]); true },
+                        None -> false,
+                    },
+                    None -> false,
+                } else false;
+                (cur, st.persist, saved)
             });
-            if (isCurrent) match saveOpt {
-                Some(sv) -> match persistFlushSerializedOneSync(persist, sv) {
-                    Ok(ts) -> enqueueResp(handle, SaveSyncMsg(ts, Some("save_success"))),
+            if (isCurrent && hadSave) {
+                match persistFlushPendingSync(persist) {
+                    Ok(_) -> enqueueResp(handle, SaveSyncMsg(nowMs(), Some("save_success"))),
                     Err(e) -> {
                         logError("Manual save failed for " + user + ": " + e);
                         enqueueResp(handle, ErrorMsg(makeErrSummary("other")))
                     },
-                },
-                None -> (),
+                }
             }
         },
         _ -> actorAsk(hub, (st) -> {
@@ -551,23 +612,24 @@ pub def hubProcessAction(hub: Actor HubState, user: String, handle: ClientHandle
 /// does NOT evict the new session, unlock its battle, or overwrite its save.
 pub def hubDisconnect(hub: Actor HubState, handle: ClientHandle): Void = {
     let user = handle.uid;
-    let (persist, saveOpt) = actorAsk(hub, (st) -> match mapGet(st.sessions, user) {
+    let (persist, hadSave) = actorAsk(hub, (st) -> match mapGet(st.sessions, user) {
         Some(cur) if (cur.sessionId == handle.sessionId) -> {
             let _ = mapRemove(st.sessions, user);
             cellSet(st.onlineUsers, removeOnlineUser(cellGet(st.onlineUsers), user));
             let svOpt = unlockAndSnapshotPlayer(st, user);
+            let enqueued = match svOpt {
+                Some(sv) -> { persistEnqueueSerialized(st.persist, [sv]); true },
+                None -> false,
+            };
             logInfo(user + " disconnected");
             broadcastInHub(st, SystemMsg(SystemMessage {
                 systemMessageKey: "user_disconnected", systemMessageParams: mapFromList([("user", user)]),
             }));
-            (st.persist, svOpt)
+            (st.persist, enqueued)
         },
-        _ -> (st.persist, None),
+        _ -> (st.persist, false),
     });
-    match saveOpt {
-        Some(sv) -> { let _ = persistFlushSerializedOneSync(persist, sv); () },
-        None -> (),
-    };
+    if (hadSave) { let _ = persistFlushPendingSync(persist); () };
     stopClientHandle(handle)
 }
 

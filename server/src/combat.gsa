@@ -7,7 +7,7 @@ use std.vec.{Vec, vecNew, vecPush, vecToList}
 use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapEntries}
 use std.rand.{Rng, nextRange}
 use fp.{
-    mapClone, mapValuesList, mapEntriesList,
+    mapClone, mapValuesList, mapEntriesList, mapEntriesSortedBy, mapEntriesSortedStr,
     minInt, maxInt, minFloat, maxFloat, floorDiv, floorInt, roundInt,
     listMaxInt, listZipWith, listFilterMap, listConcatMap, listForEach
 }
@@ -17,7 +17,7 @@ use entity.{
     Effect, ActiveEffect, CombatActionTiming, AnimationRef, CombatVisualHint,
     ActiveSkillTarget, SingleTarget, AllTarget, SelfTarget,
     ActiveSkill, AttackMove,
-    ArtType, Sword, Fist, Blade, Spear, Staff, ArtEntity, MartialArt,
+    ArtType, Sword, Fist, Blade, Spear, Staff, artTypeRank, ArtEntity, MartialArt,
     Character, Player, charWithHp,
     DerivedStats, characterDerivedStatSources, deriveCharacterStats, characterKnownArtLevel
 }
@@ -387,18 +387,23 @@ def isSelfBuffAlreadyActive(st: BattleState, sk: ActiveSkill): Bool =
     }
 
 pub def enemyReadyActiveSkills(wrld: World, st: BattleState): List (MartialArt, ActiveSkill) =
-    listConcatMap(mapValuesList(st.battleChar.charEnabled), (artEnt) -> match mapGet(wrld.martialArts, artEnt.artDef) {
-        None -> Nil,
-        Some(ma) -> listFilterMap(ma.artActiveSkills, (sk) -> {
-            let ready =
-                sk.activeSkillUnlockLevel <= artEnt.artLevel
-                && st.battleQi >= sk.activeSkillCost
-                && !mapContains(st.battleActiveSkillCooldowns, sk.activeSkillId)
-                && listAll(sk.activeSkillReqStatus, (reqId) -> mapContains(st.battleEffects, reqId))
-                && !isSelfBuffAlreadyActive(st, sk);
-            if (ready) Some((ma, sk)) else None
-        }),
-    })
+    listConcatMap(
+        mapEntriesSortedBy(st.battleChar.charEnabled, (a, b) -> artTypeRank(a) - artTypeRank(b)),
+        (entry) -> match entry {
+            (_, artEnt) -> match mapGet(wrld.martialArts, artEnt.artDef) {
+                None -> Nil,
+                Some(ma) -> listFilterMap(ma.artActiveSkills, (sk) -> {
+                    let ready =
+                        sk.activeSkillUnlockLevel <= artEnt.artLevel
+                        && st.battleQi >= sk.activeSkillCost
+                        && !mapContains(st.battleActiveSkillCooldowns, sk.activeSkillId)
+                        && listAll(sk.activeSkillReqStatus, (reqId) -> mapContains(st.battleEffects, reqId))
+                        && !isSelfBuffAlreadyActive(st, sk);
+                    if (ready) Some((ma, sk)) else None
+                }),
+            },
+        }
+    )
 
 def pickEnemySkillChoice(env: CombatEnv, st: BattleState, stats: DerivedStats): Option (MartialArt, ActiveSkill) = {
     let ready = enemyReadyActiveSkills(env.wrld, st);
@@ -522,32 +527,34 @@ def useActiveSkillInEnv(
 
 def applyAndExpireEffects(env: CombatEnv, dt: Float, side: CombatSide): Void = {
     let st0 = getSide(cellGet(env.battle), side);
-    listForEach(mapValuesList(st0.battleEffects), (ae) -> {
-        let amt = maxInt(0, roundInt(dt * intToFloat(ae.activeEffectValue)));
-        match mapGet(env.wrld.effects, ae.activeEffectDef) {
-            Some(eff) if (amt > 0) -> match eff.effectType {
-                DoT -> {
-                    let vis = makeVisualHint(env.wrld, "rig.effect.dot", ["effect", "dot"], None);
-                    updateSide(env, side, (s) -> bsWithChar(s, charWithHp(s.battleChar, s.battleChar.charVitals.charHP - amt)));
-                    emitCombat(env, combatEventResp(
-                        CombatEventEffectTick, eff.effectName, st0.battleChar.charProfile.charName,
-                        CombatEffectTick(ae.activeEffectDef, eff.effectName, "dot", amt), Some(amt), None, CombatHit, vis
-                    ))
-                },
-                HoT -> {
-                    let vis = makeVisualHint(env.wrld, "rig.effect.hot", ["effect", "hot"], None);
-                    let curSt = getSide(cellGet(env.battle), side);
-                    let maxHp = sideDerivedStats(env.wrld, curSt).dsMaxHp;
-                    updateSide(env, side, (s) -> bsWithChar(s, charWithHp(s.battleChar, minInt(maxHp, s.battleChar.charVitals.charHP + amt))));
-                    emitCombat(env, combatEventResp(
-                        CombatEventEffectTick, eff.effectName, st0.battleChar.charProfile.charName,
-                        CombatEffectTick(ae.activeEffectDef, eff.effectName, "hot", amt), None, Some(amt), CombatEffect, vis
-                    ))
+    listForEach(mapEntriesSortedStr(st0.battleEffects), (entry) -> match entry {
+        (_, ae) -> {
+            let amt = maxInt(0, roundInt(dt * intToFloat(ae.activeEffectValue)));
+            match mapGet(env.wrld.effects, ae.activeEffectDef) {
+                Some(eff) if (amt > 0) -> match eff.effectType {
+                    DoT -> {
+                        let vis = makeVisualHint(env.wrld, "rig.effect.dot", ["effect", "dot"], None);
+                        updateSide(env, side, (s) -> bsWithChar(s, charWithHp(s.battleChar, s.battleChar.charVitals.charHP - amt)));
+                        emitCombat(env, combatEventResp(
+                            CombatEventEffectTick, eff.effectName, st0.battleChar.charProfile.charName,
+                            CombatEffectTick(ae.activeEffectDef, eff.effectName, "dot", amt), Some(amt), None, CombatHit, vis
+                        ))
+                    },
+                    HoT -> {
+                        let vis = makeVisualHint(env.wrld, "rig.effect.hot", ["effect", "hot"], None);
+                        let curSt = getSide(cellGet(env.battle), side);
+                        let maxHp = sideDerivedStats(env.wrld, curSt).dsMaxHp;
+                        updateSide(env, side, (s) -> bsWithChar(s, charWithHp(s.battleChar, minInt(maxHp, s.battleChar.charVitals.charHP + amt))));
+                        emitCombat(env, combatEventResp(
+                            CombatEventEffectTick, eff.effectName, st0.battleChar.charProfile.charName,
+                            CombatEffectTick(ae.activeEffectDef, eff.effectName, "hot", amt), None, Some(amt), CombatEffect, vis
+                        ))
+                    },
+                    _ -> (),
                 },
                 _ -> (),
-            },
-            _ -> (),
-        }
+            }
+        },
     });
     updateSide(env, side, (s) -> {
         let nextEffs: Map String ActiveEffect = mapNew();
@@ -590,6 +597,18 @@ def maintenanceTickInEnv(env: CombatEnv, dt: Float): Bool = {
     }
 }
 
+def tryEnemyAction(env: CombatEnv): Result Void CombatException = {
+    let eSt = getSide(cellGet(env.battle), EnemySide);
+    if (currentApProgress(eSt) >= intToFloat(maxAp())) {
+        updateSide(env, EnemySide, (s) -> bsWithAp(s, 0, 0.0));
+        let eSt2 = getSide(cellGet(env.battle), EnemySide);
+        match pickEnemySkillChoice(env, eSt2, sideDerivedStats(env.wrld, eSt2)) {
+            Some((_, sk)) -> { useActiveSkillInEnv(env, sk, EnemySide, PlayerSide); Ok(()) },
+            None -> battleAttack(env, EnemySide, PlayerSide),
+        }
+    } else Ok(())
+}
+
 def actionTickInEnv(env: CombatEnv, dt: Float): Result Bool CombatException = {
     let b0 = cellGet(env.battle);
     let lockBefore = b0.battleActionLockRemaining;
@@ -624,17 +643,7 @@ def actionTickInEnv(env: CombatEnv, dt: Float): Result Bool CombatException = {
             if (cellGet(env.battle).battleEnemyState.battleChar.charVitals.charHP <= 0) {
                 Ok(true)
             } else {
-                if (!playerActed) {
-                    let eSt = getSide(cellGet(env.battle), EnemySide);
-                    if (currentApProgress(eSt) >= intToFloat(maxAp())) {
-                        updateSide(env, EnemySide, (s) -> bsWithAp(s, 0, 0.0));
-                        let eSt2 = getSide(cellGet(env.battle), EnemySide);
-                        match pickEnemySkillChoice(env, eSt2, sideDerivedStats(env.wrld, eSt2)) {
-                            Some((_, sk)) -> useActiveSkillInEnv(env, sk, EnemySide, PlayerSide),
-                            None -> battleAttack(env, EnemySide, PlayerSide)?,
-                        }
-                    }
-                };
+                if (!playerActed) tryEnemyAction(env)?;
                 Ok(cellGet(env.battle).battleState.battleChar.charVitals.charHP <= 0)
             }
         },

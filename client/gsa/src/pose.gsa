@@ -573,6 +573,32 @@ def resolveOnePose(
         },
     }
 
+def compareStrAscii(a: String, b: String): Int =
+    if (a == b) 0
+    else {
+        let na = strLen(a);
+        let nb = strLen(b);
+        let lim = minInt(na, nb);
+        let i = cellNew(0);
+        let res = cellNew(0);
+        while (cellGet(i) < lim && cellGet(res) == 0) {
+            let d = (strByteAt(a, cellGet(i)) & 255) - (strByteAt(b, cellGet(i)) & 255);
+            if (d != 0) cellSet(res, d);
+            cellSet(i, cellGet(i) + 1)
+        };
+        if (cellGet(res) != 0) cellGet(res) else na - nb
+    }
+
+def insertSortedUniqueStr(xs: List String, x: String): List String = match xs {
+    Nil -> Cons(x, Nil),
+    Cons(h, t) -> {
+        let c = compareStrAscii(x, h);
+        if (c == 0) xs
+        else if (c < 0) Cons(x, xs)
+        else Cons(h, insertSortedUniqueStr(t, x))
+    },
+}
+
 pub def parsePoseLibrary(raw: String): Result PoseLibrary String = {
     let root = parse(raw)?;
     match root {
@@ -597,7 +623,7 @@ pub def parsePoseLibrary(raw: String): Result PoseLibrary String = {
             };
             let posesDefs: Map String PoseDef = mapNew();
             let _ = listFold(pfs, (), (_, p) -> match p { (k, v) -> mapInsert(posesDefs, k, decodePoseDef(v)) });
-            let pids = listMap(pfs, (p) -> match p { (k, _) -> k });
+            let pids = listFold(pfs, Nil, (acc, p) -> match p { (k, _) -> insertSortedUniqueStr(acc, k) });
             let buildMap = (st: CombatStyle) -> {
                 let mp: Map String PoseParams = mapNew();
                 let _ = listFold(pids, (), (_, pid) -> mapInsert(mp, pid, resolveOnePose(posesDefs, rigsMap, baseParams, st, pid, Nil)));
