@@ -211,7 +211,7 @@ pub def drawInkActor(
     pose: SvgPose, weapon: WeaponVisual, prof: VisualProfile, look: LookStyle,
     hairBend: (Float, Float), tasselAngles: (Float, Float), clockMs: Float
 ): Void = {
-    let parts = buildActorParts(pose, weapon, prof, look, hairBend, clockMs, scaleSign > 0.0);
+    let parts = buildActorParts(pose, weapon, prof, look, hairBend, clockMs, scaleSign < 0.0);
     pushTransform(dl, wx, wy, scaleSign, absFloat(scaleSign), rotDeg);
     let outCol = withAlpha(outlineCol, alpha);
     let hitCol = hexColor("#a32c22");

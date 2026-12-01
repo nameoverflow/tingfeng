@@ -1318,10 +1318,10 @@ pub def buildActorParts(
             )
         )
     );
-    // Seen from the side a fighter shows the camera one flank. Mirroring the
-    // enemy keeps its weapon in the near hand, which is its right hand when it
-    // faces left; the player faces right, so its right hand is the far one.
-    // Swap the layers there so both sides hold the weapon right-handed.
+    // Seen from the side a fighter shows the camera one flank. Facing right,
+    // the near hand is the right hand, so the player holds the weapon there.
+    // Mirroring the enemy would put it in the enemy's left hand; callers pass
+    // `weaponFar` for the mirrored side so both fighters are right-handed.
     let swapArms = weaponFar && gripping;
     let backArmShapes = projectFarLimb(if (swapArms) weaponArmRaw else freeArmRaw, -4.0);
     let frontArmShapes = if (swapArms) freeArmRaw else weaponArmRaw;
