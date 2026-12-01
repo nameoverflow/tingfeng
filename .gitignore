@@ -14,6 +14,7 @@ dist-newstyle/
 
 # Runtime state
 saves/
+resources/compiled/
 
 # Frontend dependencies and build output
 client/node_modules

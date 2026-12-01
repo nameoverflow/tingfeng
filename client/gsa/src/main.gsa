@@ -7,50 +7,32 @@ use std.list.{listAppend, listMap}
 use crema.gfx.{Rect, maxFloat}
 use crema.app.{
     Cmd, CmdNone, CmdScrollTo, CmdScrollToBottom, CmdBlurIme, cmdBatch, cmdPerform, cmdRedraw,
-    AppConfig, MkAppConfig, Runtime,
-    runtimeCreate, rtModel, rtDispatch, rtStepFrame, rtSetTickAutoDirty,
-    rtPointerMove, rtPointerClick, rtPointerDrag, rtScrollWheel,
-    rtTextInput, rtTextSubmit, rtBlurInput, rtKeyDown, rtIsPinnedBottom
+    AppConfig, MkAppConfig, Runtime, runtimeCreate, rtModel, rtDispatch, rtStepFrame, rtSetTickAutoDirty,
+    rtPointerMove, rtPointerClick, rtPointerDrag, rtScrollWheel, rtTextInput, rtTextSubmit, rtBlurInput, rtKeyDown, rtIsPinnedBottom
 }
 use crema.host.envHost
 use prelude.utf8Trim
-use protocol.{
-    CreationChoice, PlayerAction, ActGo,
-    encodeAuthLogin, encodeRequestCreationConfig, encodePlayerAction, decodeServerMsg
-}
+use protocol.{CreationChoice, ActGo, encodeAuthLogin, encodeRequestCreationConfig, encodePlayerAction, decodeServerMsg}
 use pose.{PoseLibrary, parsePoseLibrary}
 use catalog.{ActionCatalog, parseActionCatalog}
 use state.{
     AppPage, PageGame, PageBattleLab, PagePoseSheet, pageEq,
-    ClientCmd, CmdSendWs, CmdConnectWs, CmdCloseWs, CmdOpenConfigWs,
-    CmdPlaySfx, CmdSaveLocal, CmdBlurInput,
-    ClientModel, markDirty, clearDirty,
-    initClientModel, stepClientFrame, applyServerMessage, setDocumentHidden,
-    panCameraBy, zoomCameraBy, handleTextInput, handleTextSubmit,
-    handleKeyDown, handleUiAction, handleLabCommand, buildLabStateJson
+    ClientCmd, CmdSendWs, CmdConnectWs, CmdCloseWs, CmdOpenConfigWs, CmdPlaySfx, CmdSaveLocal, CmdBlurInput,
+    ClientModel, markDirty, clearDirty, initClientModel, stepClientFrame, applyServerMessage, setDocumentHidden,
+    panCameraBy, zoomCameraBy, handleTextInput, handleTextSubmit, handleKeyDown, handleUiAction, handleLabCommand, buildLabStateJson
 }
 use theme.{
     ClientMsg, MsgUi, MsgGoExit, MsgPanMap, MsgZoomWheel,
     MsgInputLogin, MsgSubmitLogin, MsgInputPassword, MsgSubmitPassword, MsgInputSay, MsgSubmitSay,
-    MsgLab, MsgLabScrub, MsgKeyDown,
-    MsgNetOpen, MsgNetMessage, MsgNetClose, MsgSetHidden,
-    tingfengTheme
+    MsgLab, MsgLabScrub, MsgKeyDown, MsgNetOpen, MsgNetMessage, MsgNetClose, MsgSetHidden, tingfengTheme
 }
 use ui_view.viewRoot
-
-// ============================================================================
-// Tingfeng-Specific Web Host FFI (Injected via `app.js` `extraImports`)
-// ============================================================================
 
 extern "tf_host_play_sfx" def tfHostPlaySfx(sfxId: String): Void
 extern "tf_host_save_local" def tfHostSaveLocal(key: String, val: String): Void
 extern "tf_host_send_net" def tfHostSendNet(payload: String): Void
 extern "tf_host_connect_net" def tfHostConnectNet(mode: String, user: String, pass: String): Void
 extern "tf_host_close_net" def tfHostCloseNet(): Void
-
-// ============================================================================
-// Persistent Global Crema Runtime & Seeded Assets
-// ============================================================================
 
 def seededPageRef: Cell AppPage = cellNew(PageGame)
 def seededReducedRef: Cell Bool = cellNew(false)
@@ -59,25 +41,15 @@ def pendingCreationRef: Cell (Option CreationChoice) = cellNew(None)
 def activeWsModeRef: Cell String = cellNew("")
 def runtimeRef: Cell (Option (Runtime ClientModel ClientMsg)) = cellNew(None)
 
-def isLogPinned(): Bool = match cellGet(runtimeRef) {
-    Some(rt) -> rtIsPinnedBottom(rt, "log"),
-    None -> true,
-}
+def isLogPinned(): Bool = match cellGet(runtimeRef) { Some(rt) -> rtIsPinnedBottom(rt, "log"), None -> true }
 
 def translateClientCmd(c: ClientCmd): Cmd ClientMsg = match c {
     CmdSendWs(payload) -> cmdPerform(() -> tfHostSendNet(payload)),
-    CmdOpenConfigWs -> {
-        cellSet(activeWsModeRef, "config_only");
-        cmdPerform(() -> tfHostConnectNet("config_only", "", ""))
-    },
+    CmdOpenConfigWs -> { cellSet(activeWsModeRef, "config_only"); cmdPerform(() -> tfHostConnectNet("config_only", "", "")) },
     CmdConnectWs(u, p, mChoice) -> {
         cellSet(pendingCreationRef, mChoice);
-        let modeStr = match mChoice {
-            None -> "login",
-            Some(_) -> "create",
-        };
-        cellSet(activeWsModeRef, modeStr);
-        cmdPerform(() -> tfHostConnectNet(modeStr, u, p))
+        let modeStr = match mChoice { None -> "login", Some(_) -> "create" };
+        cellSet(activeWsModeRef, modeStr); cmdPerform(() -> tfHostConnectNet(modeStr, u, p))
     },
     CmdCloseWs -> cmdPerform(() -> tfHostCloseNet()),
     CmdPlaySfx(sfx) -> cmdPerform(() -> tfHostPlaySfx(sfx)),
@@ -85,25 +57,42 @@ def translateClientCmd(c: ClientCmd): Cmd ClientMsg = match c {
     CmdBlurInput -> CmdBlurIme,
 }
 
-def translateCmdList(cs: List ClientCmd): Cmd ClientMsg = match cs {
-    Nil -> CmdNone,
-    _ -> cmdBatch(listMap(cs, translateClientCmd)),
+def translateCmdList(cs: List ClientCmd): Cmd ClientMsg = match cs { Nil -> CmdNone, _ -> cmdBatch(listMap(cs, translateClientCmd)) }
+
+def handleNetClose(m0: ClientModel): Cmd ClientMsg = {
+    let lastMode = cellGet(activeWsModeRef); let au = m0.cmAuth; let loc = cellGet(m0.cmVp.vpLocale);
+    if (lastMode == "config_only") {
+        match cellGet(au.auCreationCfg) {
+            None -> {
+                cellSet(au.auConnecting, false);
+                match cellGet(au.auLastError) { Some(_) -> (), None -> cellSet(au.auLastError, Some(i18n.tr(loc, "connection.config_failed"))) };
+                markDirty(m0); CmdNone
+            },
+            Some(_) -> CmdNone,
+        }
+    } else if (cellGet(m0.cmWorld.wvRoomName) != "竹间试招") {
+        let errMsg = if (cellGet(au.auConnecting) || !cellGet(au.auConnected)) Some(i18n.tr(loc, "connection.failed"))
+            else match cellGet(au.auLastError) { Some(_) -> cellGet(au.auLastError), None -> Some(i18n.tr(loc, "connection.lost")) };
+        cellSet(au.auConnected, false); cellSet(au.auConnecting, false); cellSet(au.auLastError, errMsg);
+        let bt = m0.cmBattle;
+        cellSet(bt.btInBattle, false); cellSet(bt.btSnap, None); cellSet(bt.btPresentation, None); cellSet(bt.btPreEventSnap, None);
+        cellSet(bt.btActiveTimeline, None); cellSet(bt.btTimelineElapsedMs, 0.0); cellSet(bt.btAppliedHits, 0); cellSet(bt.btQueue, Nil);
+        markDirty(m0); CmdNone
+    } else CmdNone
 }
 
 def updateTingfengInner(msg: ClientMsg, m0: ClientModel): Cmd ClientMsg = match msg {
     MsgUi(kind, a1, a2) -> {
         let cs = handleUiAction(kind, a1, a2, m0);
-        let scrollCmd =
-            if (kind == "scroll_log_bottom") CmdScrollToBottom("log")
+        let sc = if (kind == "scroll_log_bottom") CmdScrollToBottom("log")
             else if (kind == "desktop_drawer" || kind == "char_subtab" || kind == "mobile_tab") CmdScrollTo("drawer", 0.0)
             else if (kind == "select_npc") CmdScrollTo("npc", 0.0)
             else if (kind == "create_step" || kind == "create_pick" || kind == "login_mode") CmdScrollTo("onboard", 0.0)
             else CmdNone;
-        cmdBatch([translateCmdList(cs), scrollCmd])
+        cmdBatch([translateCmdList(cs), sc])
     },
     MsgGoExit(dir) ->
-        if (cellGet(m0.cmAuth.auConnected) && !cellGet(m0.cmWorld.wvStoryActive))
-            cmdPerform(() -> tfHostSendNet(encodePlayerAction(ActGo(dir))))
+        if (cellGet(m0.cmAuth.auConnected) && !cellGet(m0.cmWorld.wvStoryActive)) cmdPerform(() -> tfHostSendNet(encodePlayerAction(ActGo(dir))))
         else CmdNone,
     MsgPanMap(dx, dy) -> { panCameraBy(dx, dy, m0); CmdNone },
     MsgZoomWheel(dy) -> { zoomCameraBy(if (dy < 0.0) 1.09 else 0.92, m0); CmdNone },
@@ -116,93 +105,35 @@ def updateTingfengInner(msg: ClientMsg, m0: ClientModel): Cmd ClientMsg = match 
     MsgLab(cmd, a1, a2, a3, num) -> translateCmdList(handleLabCommand(cmd, a1, a2, a3, num, m0)),
     MsgLabScrub(ratio) -> {
         let dur = match cellGet(m0.cmBattle.btActiveTimeline) { Some(tl) -> tl.tlDurationMs, None -> 0.0 };
-        let c1 = handleLabCommand("pause", "true", "", "", 0.0, m0);
-        let c2 = handleLabCommand("seek", "", "", "", ratio * dur, m0);
-        translateCmdList(listAppend(c1, c2))
+        translateCmdList(listAppend(handleLabCommand("pause", "true", "", "", 0.0, m0), handleLabCommand("seek", "", "", "", ratio * dur, m0)))
     },
     MsgKeyDown(key) -> translateCmdList(handleKeyDown(key, m0)),
     MsgNetOpen(mode, userRaw, pass) -> {
-        let u = utf8Trim(userRaw);
-        cellSet(activeWsModeRef, mode);
+        let u = utf8Trim(userRaw); cellSet(activeWsModeRef, mode);
         if (mode == "config_only") cmdPerform(() -> tfHostSendNet(encodeRequestCreationConfig()))
         else {
-            let mChoice = cellGet(pendingCreationRef);
-            cellSet(pendingCreationRef, None);
-            let au = m0.cmAuth;
-            cellSet(au.auConnected, true);
-            cellSet(au.auConnecting, false);
-            cellSet(au.auUsername, u);
-            cellSet(au.auSessionReplaced, false);
-            cellSet(m0.cmWorld.wvRequestedInit, false);
-            markDirty(m0);
+            let mChoice = cellGet(pendingCreationRef); cellSet(pendingCreationRef, None); let au = m0.cmAuth;
+            cellSet(au.auConnected, true); cellSet(au.auConnecting, false); cellSet(au.auUsername, u);
+            cellSet(au.auSessionReplaced, false); cellSet(m0.cmWorld.wvRequestedInit, false); markDirty(m0);
             let authMode = cellGet(au.auAuthMode);
-            let payload = encodeAuthLogin(
-                u, pass, authMode, cellGet(au.auSessionToken),
-                cellGet(au.auRememberMe), authMode == "token", mChoice
-            );
+            let payload = encodeAuthLogin(u, pass, authMode, cellGet(au.auSessionToken), cellGet(au.auRememberMe), authMode == "token", mChoice);
             cmdPerform(() -> tfHostSendNet(payload))
         }
     },
-    MsgNetMessage(raw) -> match decodeServerMsg(raw) {
-        Err(_) -> CmdNone,
-        Ok(sm) -> translateCmdList(applyServerMessage(sm, m0)),
-    },
-    MsgNetClose -> {
-        let lastMode = cellGet(activeWsModeRef);
-        let au = m0.cmAuth;
-        let loc = cellGet(m0.cmVp.vpLocale);
-        if (lastMode == "config_only") {
-            match cellGet(au.auCreationCfg) {
-                None -> {
-                    cellSet(au.auConnecting, false);
-                    match cellGet(au.auLastError) {
-                        Some(_) -> (),
-                        None -> cellSet(au.auLastError, Some(i18n.tr(loc, "connection.config_failed"))),
-                    };
-                    markDirty(m0); CmdNone
-                },
-                Some(_) -> CmdNone,
-            }
-        } else if (cellGet(m0.cmWorld.wvRoomName) != "竹间试招") {
-            let errMsg =
-                if (cellGet(au.auConnecting) || !cellGet(au.auConnected))
-                    Some(i18n.tr(loc, "connection.failed"))
-                else match cellGet(au.auLastError) {
-                    Some(_) -> cellGet(au.auLastError),
-                    None -> Some(i18n.tr(loc, "connection.lost")),
-                };
-            cellSet(au.auConnected, false);
-            cellSet(au.auConnecting, false);
-            cellSet(au.auLastError, errMsg);
-            let bt = m0.cmBattle;
-            cellSet(bt.btInBattle, false);
-            cellSet(bt.btSnap, None);
-            cellSet(bt.btPresentation, None);
-            cellSet(bt.btPreEventSnap, None);
-            cellSet(bt.btActiveTimeline, None);
-            cellSet(bt.btTimelineElapsedMs, 0.0);
-            cellSet(bt.btAppliedHits, 0);
-            cellSet(bt.btQueue, Nil);
-            markDirty(m0); CmdNone
-        } else CmdNone
-    },
+    MsgNetMessage(raw) -> match decodeServerMsg(raw) { Err(_) -> CmdNone, Ok(sm) -> translateCmdList(applyServerMessage(sm, m0)) },
+    MsgNetClose -> handleNetClose(m0),
     MsgSetHidden(hidden) -> translateCmdList(setDocumentHidden(hidden, m0)),
 }
 
 def updateTingfeng(msg: ClientMsg, m0: ClientModel): (ClientModel, Cmd ClientMsg) = {
     let cmd = updateTingfengInner(msg, m0);
-    // `crema.app.rtDispatch` already sets `rtDirty = true` after `appUpdate`.
-    // Clear model-side `uiDirty` here so the next `tickTingfeng` frame only emits
-    // `cmdRedraw()` when per-frame simulation actually advances visuals.
-    clearDirty(m0);
-    (m0, cmd)
+    // `rtDispatch` sets `rtDirty = true`; clear model `uiDirty` so idle ticks don't re-emit `cmdRedraw()`.
+    clearDirty(m0); (m0, cmd)
 }
 
 def tickTingfeng(dtMs: Float, vp: Rect, m0: ClientModel): (ClientModel, Cmd ClientMsg) = {
-    let cs = stepClientFrame(dtMs, vp.rw, vp.rh, m0);
-    let baseCmd = translateCmdList(cs);
-    if (cellGet(m0.cmUi.uiDirty)) { clearDirty(m0); (m0, cmdBatch([baseCmd, cmdRedraw()])) }
-    else (m0, baseCmd)
+    let baseCmd = translateCmdList(stepClientFrame(dtMs, vp.rw, vp.rh, m0));
+    if (cellGet(m0.cmUi.uiDirty)) { clearDirty(m0); (m0, cmdBatch([baseCmd, cmdRedraw()])) } else (m0, baseCmd)
 }
 
 def buildAppConfig(poseLib: PoseLibrary, cat: ActionCatalog): AppConfig ClientModel ClientMsg = MkAppConfig {
@@ -210,12 +141,9 @@ def buildAppConfig(poseLib: PoseLibrary, cat: ActionCatalog): AppConfig ClientMo
     appDynamicTheme: Some((m) -> tingfengTheme(cellGet(m.cmBattle.btInBattle) || pageEq(m.cmVp.vpPage, PageBattleLab))),
     appInit: (vp) -> {
         let page = cellGet(seededPageRef);
-        let red = cellGet(seededReducedRef);
-        let m0 = initClientModel(page, poseLib, cat, vp.rw, vp.rh, red);
-        if (pageEq(page, PageBattleLab)) {
-            let cs = handleLabCommand("seed", "female", "male", "", 0.0, m0);
-            (m0, translateCmdList(cs))
-        } else (m0, CmdNone)
+        let m0 = initClientModel(page, poseLib, cat, vp.rw, vp.rh, cellGet(seededReducedRef));
+        if (pageEq(page, PageBattleLab)) (m0, translateCmdList(handleLabCommand("seed", "female", "male", "", 0.0, m0)))
+        else (m0, CmdNone)
     },
     appUpdate: updateTingfeng,
     appView: (vp, m) -> viewRoot(vp, isLogPinned(), m),
@@ -223,26 +151,8 @@ def buildAppConfig(poseLib: PoseLibrary, cat: ActionCatalog): AppConfig ClientMo
     appOnKey: Some((k) -> Some(MsgKeyDown(k))),
 }
 
-// ============================================================================
-// Exported Crema UI Entry Points (`crema_*`) + Tingfeng Hooks (`tf_*`)
-// ============================================================================
-
-pub def tf_seed_assets(
-    pageStr: String,
-    poseStr: String,
-    stgStr: String,
-    fistStr: String,
-    swordStr: String,
-    weaponsStr: String,
-    effStr: String,
-    redInt: Int
-): Void = {
-    let page = match pageStr {
-        "lab" -> PageBattleLab,
-        "poses" -> PagePoseSheet,
-        _ -> PageGame,
-    };
-    cellSet(seededPageRef, page);
+pub def tf_seed_assets(pageStr: String, poseStr: String, stgStr: String, fistStr: String, swordStr: String, weaponsStr: String, effStr: String, redInt: Int): Void = {
+    cellSet(seededPageRef, match pageStr { "lab" -> PageBattleLab, "poses" -> PagePoseSheet, _ -> PageGame });
     cellSet(seededReducedRef, redInt != 0);
     match parsePoseLibrary(poseStr) {
         Err(err) -> printLn("PoseLibrary error: " + err),
@@ -253,25 +163,19 @@ pub def tf_seed_assets(
     }
 }
 
-pub def crema_init(w: Float, h: Float): Void =
-    match cellGet(seededAssetsRef) {
-        None -> printLn("crema_init called before tf_seed_assets"),
-        Some((poseLib, cat)) -> {
-            let cfg = buildAppConfig(poseLib, cat);
-            let rt = runtimeCreate(cfg, maxFloat(320.0, w), maxFloat(220.0, h), envHost());
-            rtSetTickAutoDirty(rt, false);
-            cellSet(runtimeRef, Some(rt))
-        },
-    }
+pub def crema_init(w: Float, h: Float): Void = match cellGet(seededAssetsRef) {
+    None -> printLn("crema_init called before tf_seed_assets"),
+    Some((poseLib, cat)) -> {
+        let rt = runtimeCreate(buildAppConfig(poseLib, cat), maxFloat(320.0, w), maxFloat(220.0, h), envHost());
+        rtSetTickAutoDirty(rt, false); cellSet(runtimeRef, Some(rt))
+    },
+}
 
-def withRt(f: Runtime ClientModel ClientMsg -> Void): Void =
-    match cellGet(runtimeRef) { Some(rt) -> f(rt), None -> () }
-
+def withRt(f: Runtime ClientModel ClientMsg -> Void): Void = match cellGet(runtimeRef) { Some(rt) -> f(rt), None -> () }
 def dispatchRt(msg: ClientMsg): Void = withRt((rt) -> rtDispatch(rt, msg))
 
 pub def crema_step_frame(dtMs: Float, w: Float, h: Float): Bool =
     match cellGet(runtimeRef) { Some(rt) -> rtStepFrame(rt, dtMs, w, h), None -> false }
-
 pub def crema_pointer_move(x: Float, y: Float): Void = withRt((rt) -> rtPointerMove(rt, x, y))
 pub def crema_pointer_click(x: Float, y: Float): Void = withRt((rt) -> rtPointerClick(rt, x, y))
 pub def crema_pointer_drag(sx: Float, sy: Float, cx: Float, cy: Float, dx: Float, dy: Float): Void = withRt((rt) -> rtPointerDrag(rt, sx, sy, cx, cy, dx, dy))
@@ -287,7 +191,6 @@ pub def tf_on_net_close(): Void = dispatchRt(MsgNetClose)
 pub def tf_ui_action(kind: String, a1: String, a2: String): Void = dispatchRt(MsgUi(kind, a1, a2))
 pub def tf_lab_cmd(cmd: String, a1: String, a2: String, a3: String, numArg: Float): Void = dispatchRt(MsgLab(cmd, a1, a2, a3, numArg))
 pub def tf_set_hidden(hiddenInt: Int): Void = dispatchRt(MsgSetHidden(hiddenInt != 0))
-pub def tf_lab_state_json(): String =
-    match cellGet(runtimeRef) { Some(rt) -> buildLabStateJson(rtModel(rt)), None -> "{}" }
+pub def tf_lab_state_json(): String = match cellGet(runtimeRef) { Some(rt) -> buildLabStateJson(rtModel(rt)), None -> "{}" }
 
 def main(): Void = ()

@@ -16,7 +16,7 @@ use prelude.{
     sin, cos, pi, absFloat, jsRound,
     optOr, optIsSome, listFilter, listNthOr, listAll
 }
-use protocol.{CombatResult, ResHit, CombatEvt, MkCombatEvt}
+use protocol.{CombatResult, ResHit, CombatEvt}
 use pose.{
     CombatStyle, StyleFist, StyleSword, StyleBlade, StyleSpear, StyleStaff,
     WeaponVisual, WeaponUnarmed, WeaponJian, WeaponSaber, WeaponSpear, WeaponStaff,
@@ -26,7 +26,7 @@ use pose.{
 }
 use catalog.{
     PinPoint, PinFoot, PinBlade, pinEq,
-    PoseKey, MkPoseKey, ActionCatalog,
+    PoseKey, ActionCatalog,
     parseActionCatalog, battleActionFor, isTravelMotion
 }
 use battle.{
@@ -148,7 +148,7 @@ pub def runBattleSpec(rootDir: String): Result Void String = {
     while (match cellGet(aCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
         match cellGet(aCur) {
             Cons(act, aRest) -> {
-                let ev = MkCombatEvt {
+                let ev = CombatEvt {
                     ceKind: "normal",
                     ceActorName: "行者",
                     ceTargetName: "守擂人",
@@ -179,7 +179,7 @@ pub def runBattleSpec(rootDir: String): Result Void String = {
                     match cellGet(hCur) {
                         Cons(hit, hRest) -> {
                             let idx = cellGet(idxCell);
-                            let key = listNthOr(pinned, idx, MkPoseKey {
+                            let key = listNthOr(pinned, idx, PoseKey {
                                 pkAtMs: 0.0, pkPose: "idle", pkPin: None, pkReach: None, pkContactY: None,
                             });
                             let pose = sampleSvgPose(poseLib, Some(tl), SidePlayer, hit.rhAtMs, weaponRigStyle(actorWpn), actorWpn, "idle", false, 0.0);
@@ -223,7 +223,7 @@ pub def runBattleSpec(rootDir: String): Result Void String = {
                     match cellGet(fCur) {
                         Cons(factor, fRest) -> {
                             let scaledDur = intToFloat(jsRound(act.adDurationMs * factor));
-                            let ev = MkCombatEvt {
+                            let ev = CombatEvt {
                                 ceKind: "normal",
                                 ceActorName: "行者",
                                 ceTargetName: "守擂人",
@@ -274,7 +274,7 @@ pub def runBattleSpec(rootDir: String): Result Void String = {
 
     // 3. Multi-hit damage splits by share and sums to server total
     let comboAct = battleActionFor(catalog, "rig.fist.combo_a", StyleFist);
-    let comboEv = MkCombatEvt {
+    let comboEv = CombatEvt {
         ceKind: "normal",
         ceActorName: "行者",
         ceTargetName: "守擂人",
@@ -313,7 +313,7 @@ pub def runBattleSpec(rootDir: String): Result Void String = {
     printLn("✓ Multi-hit damage splits by share ([5, 4, 9]) and sums to server total");
 
     // 4. Weapon visual stays decoupled from action style (reused actions & kicks keep equipped weapon)
-    let saberReuseEv = MkCombatEvt {
+    let saberReuseEv = CombatEvt {
         ceKind: "normal", ceActorName: "行者", ceTargetName: "守擂人",
         ceMsgKind: "script", ceText: "顺风斜斩", ceEffectKind: "", ceEffectAmount: 0,
         ceDamage: Some(20), ceHeal: None, ceResult: ResHit, ceHits: Nil,
@@ -327,7 +327,7 @@ pub def runBattleSpec(rootDir: String): Result Void String = {
     );
     ensure("saber keeps WeaponSaber when reusing rig.sword.chop_a", weaponEq(saberTl.tlActor.raVisual.avWeapon, WeaponSaber))?;
 
-    let spearKickEv = MkCombatEvt {
+    let spearKickEv = CombatEvt {
         ceKind: "active_skill", ceActorName: "行者", ceTargetName: "守擂人",
         ceMsgKind: "script", ceText: "翻桨踢", ceEffectKind: "", ceEffectAmount: 0,
         ceDamage: Some(24), ceHeal: None, ceResult: ResHit, ceHits: Nil,

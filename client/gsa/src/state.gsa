@@ -8,7 +8,7 @@ use std.str.{intToStr, strStartsWith, strEndsWith, strJoin, strSplitChar}
 use std.codec.{Value, VNull, object, (:=)}
 use json.stringify
 use prelude.{
-    exp, absFloat, minInt, maxInt, clampInt, minFloat, maxFloat, clampFloat, clamp01,
+    exp, absFloat, minInt, maxInt, clampInt, minFloat, maxFloat, clampFloat,
     floorInt, ceilInt, roundInt, floorDiv, floorMod, numVal, parseIntOr,
     optOr, optIsSome, optIsNone, listIsEmpty, listHead, listLast, listNthOr,
     listFind, listFindIndex, listFilter, listFilterMap, listDrop, intRange,
@@ -20,12 +20,11 @@ use protocol.{
     Direction, North, South, East, West, dirEq, parseDirection, directionGridDelta,
     PlayerAction, ActGo, ActTalk, ActAttack, ActPerform, ActPractice, ActLearn,
     ActStudy, ActResearch, ActMeditate, ActEnable, ActBuy, ActUse, ActSay, ActOther,
-    CreationConfig, CreationChoice, MkCreationChoice,
-    RoomChar, RoomExit, MapEdge, MapOverview, MkMapOverview,
-    EffectInfo, ActiveSkillInfo, CombatantInfo, MkCombatantInfo, BattleSnap, MkBattleSnap,
-    CombatResult, ResHit, ResDodge, ResParry, ResEffect, combatResEq, parseCombatResult,
-    CombatEvt, MkCombatEvt, SkillFailReason, FailNeedAp, FailNeedQi, FailCooldown, FailMissingStatus, FailUnavailable,
-    BusyInfo, MkBusyInfo, PlayerStatsInfo, MkPlayerStatsInfo, ArtInfo, InvItem, RewardInfo, QuestItem,
+    CreationConfig, CreationChoice, RoomChar, RoomExit, MapEdge, MapOverview,
+    EffectInfo, ActiveSkillInfo, CombatantInfo, BattleSnap,
+    ResHit, ResDodge, ResParry, ResEffect, combatResEq, parseCombatResult,
+    CombatEvt, SkillFailReason, FailNeedAp, FailNeedQi, FailCooldown, FailMissingStatus, FailUnavailable,
+    BusyInfo, PlayerStatsInfo, ArtInfo, InvItem, QuestItem,
     ServerMsg, SmMove, SmView, SmMapOverview, SmAttack, SmCombatEvent, SmCombatSettlement,
     SmBattleState, SmActiveSkillFailure, SmDialogue, SmStory, SmStorySequence, SmStoryDelay,
     SmStoryTransition, SmSay, SmUseItem, SmPlayerStats, SmInventory, SmArts, SmQuests,
@@ -35,226 +34,107 @@ use protocol.{
 use pose.{
     CombatStyle, StyleFist, StyleSword, combatStyleText, parseCombatStyle,
     WeaponVisual, WeaponUnarmed, WeaponJian, allWeaponVisuals, weaponVisualText, parseWeaponVisual, weaponRigStyle,
-    VisualProfile, ProfileMale, ProfileFemale, parseVisualProfile,
-    LookStyle, LookMaiden, LookPonytail, lookEq,
-    PoseLibrary
+    VisualProfile, ProfileMale, parseVisualProfile, LookStyle, LookMaiden, LookPonytail, lookEq, PoseLibrary
 }
 use catalog.{ActionCatalog, battleActionFor, isTravelMotion}
 use battle.{
     BattleSide, SidePlayer, SideEnemy, sideEq, parseBattleSide, sideHome,
-    ResolvedHit, MkResolvedHit, ResolvedTimeline, InkParticle, MkInkParticle,
-    resolveCombatTimeline, resolveSettlementTimeline, sampleBattleScene, spawnHitParticles
+    ResolvedHit, ResolvedTimeline, InkParticle, resolveCombatTimeline, resolveSettlementTimeline, sampleBattleScene, spawnHitParticles
 }
 
-// ============================================================================
 // Page Modes, Outbound Host Commands & Domain Sub-Records
-// ============================================================================
-
 pub data AppPage : Eq { PageGame, PageBattleLab, PagePoseSheet }
 pub def pageEq(a: AppPage, b: AppPage): Bool = a == b
-
 pub data LogLine { llId: Int, llKind: String, llText: String }
-
 pub data ClientCmd {
-    CmdSendWs(String),
-    CmdConnectWs(String, String, Option CreationChoice),
-    CmdCloseWs,
-    CmdOpenConfigWs,
-    CmdPlaySfx(String),
-    CmdSaveLocal(String, String),
-    CmdBlurInput,
+    CmdSendWs(String), CmdConnectWs(String, String, Option CreationChoice), CmdCloseWs,
+    CmdOpenConfigWs, CmdPlaySfx(String), CmdSaveLocal(String, String), CmdBlurInput,
 }
-
 pub data PresentationState {
-    prPlayerHp: Int, prEnemyHp: Int,
-    prPlayerQi: Int, prEnemyQi: Int,
+    prPlayerHp: Int, prEnemyHp: Int, prPlayerQi: Int, prEnemyQi: Int,
     prPlayerEffects: List EffectInfo, prEnemyEffects: List EffectInfo,
 }
-
-pub data QueuedBattle {
-    QCombat(CombatEvt, Option PresentationState),
-    QSettlement(String, String, Bool),
-}
-
+pub data QueuedBattle { QCombat(CombatEvt, Option PresentationState), QSettlement(String, String, Bool) }
 pub data ViewportState {
-    vpPage: AppPage,
-    vpLocale: Cell Locale,
-    vpReducedMotion: Cell Bool,
-    vpDocHidden: Cell Bool,
-    vpSoundOn: Cell Bool,
-    vpLookStyle: Cell LookStyle,
-    vpWidth: Cell Float,
-    vpHeight: Cell Float,
-    vpClockMs: Cell Float,
-    vpLastSyncTickMs: Cell Float,
+    vpPage: AppPage, vpLocale: Cell Locale, vpReducedMotion: Cell Bool, vpDocHidden: Cell Bool,
+    vpSoundOn: Cell Bool, vpLookStyle: Cell LookStyle, vpWidth: Cell Float, vpHeight: Cell Float,
+    vpClockMs: Cell Float, vpLastSyncTickMs: Cell Float,
 }
-
 pub data AuthState {
-    auConnected: Cell Bool,
-    auConnecting: Cell Bool,
-    auUsername: Cell String,
-    auPassword: Cell String,
-    auRememberMe: Cell Bool,
-    auSessionToken: Cell String,
-    auAuthMode: Cell String,
-    auSessionReplaced: Cell Bool,
-    auLastError: Cell (Option String),
-    auLoginMode: Cell String,
-    auCreateStep: Cell Int,
-    auCreationCfg: Cell (Option CreationConfig),
-    auCreateChoice: Cell CreationChoice,
-    auDevReset: Cell Bool,
+    auConnected: Cell Bool, auConnecting: Cell Bool, auUsername: Cell String, auPassword: Cell String,
+    auRememberMe: Cell Bool, auSessionToken: Cell String, auAuthMode: Cell String, auSessionReplaced: Cell Bool,
+    auLastError: Cell (Option String), auLoginMode: Cell String, auCreateStep: Cell Int,
+    auCreationCfg: Cell (Option CreationConfig), auCreateChoice: Cell CreationChoice, auDevReset: Cell Bool,
 }
-
 pub data WorldView {
-    wvRoomName: Cell String,
-    wvRoomDesc: Cell String,
-    wvRoomChars: Cell (List RoomChar),
-    wvRoomExits: Cell (List RoomExit),
-    wvMapOverview: Cell (Option MapOverview),
-    wvMapCache: Map String MapOverview,
-    wvRequestedInit: Cell Bool,
-    wvStoryActive: Cell Bool,
-    wvStoryQueue: Cell (List ServerMsg),
-    wvStoryDelayRemMs: Cell Float,
-    wvTransitionBanner: Cell (Option (String, Float)),
-    wvPendingMapOverview: Cell (Option MapOverview),
-    wvMapSwitchRemMs: Cell Float,
+    wvRoomName: Cell String, wvRoomDesc: Cell String, wvRoomChars: Cell (List RoomChar), wvRoomExits: Cell (List RoomExit),
+    wvMapOverview: Cell (Option MapOverview), wvMapCache: Map String MapOverview, wvRequestedInit: Cell Bool,
+    wvStoryActive: Cell Bool, wvStoryQueue: Cell (List ServerMsg), wvStoryDelayRemMs: Cell Float,
+    wvTransitionBanner: Cell (Option (String, Float)), wvPendingMapOverview: Cell (Option MapOverview), wvMapSwitchRemMs: Cell Float,
 }
-
 pub data HeroSheets {
-    hsStats: Cell PlayerStatsInfo,
-    hsStatsSyncedAtMs: Cell Float,
-    hsBusySyncedAtMs: Cell Float,
-    hsMoney: Cell Int,
-    hsInventory: Cell (List InvItem),
-    hsArts: Cell (List ArtInfo),
-    hsQuests: Cell (List QuestItem),
-    hsLastSavedAtMs: Cell Float,
-    hsSaveNotice: Cell (Option String),
+    hsStats: Cell PlayerStatsInfo, hsStatsSyncedAtMs: Cell Float, hsBusySyncedAtMs: Cell Float,
+    hsMoney: Cell Int, hsInventory: Cell (List InvItem), hsArts: Cell (List ArtInfo), hsQuests: Cell (List QuestItem),
+    hsLastSavedAtMs: Cell Float, hsSaveNotice: Cell (Option String),
 }
-
-pub data CameraState {
-    camX: Cell Float, camY: Cell Float,
-    targetCamX: Cell Float, targetCamY: Cell Float,
-    panX: Cell Float, panY: Cell Float,
-    mapZoom: Cell Float,
-}
-
+pub data CameraState { camX: Cell Float, camY: Cell Float, targetCamX: Cell Float, targetCamY: Cell Float, panX: Cell Float, panY: Cell Float, mapZoom: Cell Float }
 pub data BattleStateView {
-    btInBattle: Cell Bool,
-    btSnap: Cell (Option BattleSnap),
-    btCooldownSyncedMs: Cell Float,
-    btActionLockUntilMs: Cell Float,
-    btPresentation: Cell (Option PresentationState),
-    btPreEventSnap: Cell (Option PresentationState),
-    btActiveTimeline: Cell (Option ResolvedTimeline),
-    btTimelineElapsedMs: Cell Float,
-    btAppliedHits: Cell Int,
-    btNextTimelineId: Cell Int,
-    btQueue: Cell (List QueuedBattle),
+    btInBattle: Cell Bool, btSnap: Cell (Option BattleSnap), btCooldownSyncedMs: Cell Float, btActionLockUntilMs: Cell Float,
+    btPresentation: Cell (Option PresentationState), btPreEventSnap: Cell (Option PresentationState),
+    btActiveTimeline: Cell (Option ResolvedTimeline), btTimelineElapsedMs: Cell Float, btAppliedHits: Cell Int,
+    btNextTimelineId: Cell Int, btQueue: Cell (List QueuedBattle),
 }
-
 pub data BattleFxState {
-    fxPlayerHpTrail: Cell Float,
-    fxEnemyHpTrail: Cell Float,
-    fxPlayerApAnim: Cell Float,
-    fxEnemyApAnim: Cell Float,
-    fxPlayerHitFlashMs: Cell Float,
-    fxEnemyHitFlashMs: Cell Float,
-    fxParticles: Cell (List InkParticle),
-    fxShockPos: Cell (Float, Float),
-    fxShockAge: Cell Float,
-    fxShockPower: Cell Float,
+    fxPlayerHpTrail: Cell Float, fxEnemyHpTrail: Cell Float, fxPlayerApAnim: Cell Float, fxEnemyApAnim: Cell Float,
+    fxPlayerHitFlashMs: Cell Float, fxEnemyHitFlashMs: Cell Float, fxParticles: Cell (List InkParticle),
+    fxShockPos: Cell (Float, Float), fxShockAge: Cell Float, fxShockPower: Cell Float,
 }
-
 pub data LabControls {
-    labPaused: Cell Bool,
-    labSpeed: Cell Float,
-    labActionIdx: Cell Int,
-    labOutcomeIdx: Cell Int,
-    labSideIdx: Cell Int,
-    labPlayerWeaponIdx: Cell Int,
-    labEnemyWeaponIdx: Cell Int,
+    labPaused: Cell Bool, labSpeed: Cell Float, labActionIdx: Cell Int, labOutcomeIdx: Cell Int,
+    labSideIdx: Cell Int, labPlayerWeaponIdx: Cell Int, labEnemyWeaponIdx: Cell Int,
 }
-
 pub data UiChrome {
-    uiLogs: Cell (List LogLine),
-    uiNextLogId: Cell Int,
-    uiUnreadLogs: Cell Int,
-    uiDesktopDrawer: Cell String,
-    uiCharSubTab: Cell String,
-    uiMobileTab: Cell String,
-    uiSelectedNpc: Cell (Option String),
-    uiSayDraft: Cell String,
-    uiDirty: Cell Bool,
-    uiLogChannel: Cell String,
-    uiLogExpanded: Cell Bool,
-    uiUnreadChat: Cell Bool,
+    uiLogs: Cell (List LogLine), uiNextLogId: Cell Int, uiUnreadLogs: Cell Int, uiDesktopDrawer: Cell String,
+    uiCharSubTab: Cell String, uiMobileTab: Cell String, uiSelectedNpc: Cell (Option String), uiSayDraft: Cell String,
+    uiDirty: Cell Bool, uiLogChannel: Cell String, uiLogExpanded: Cell Bool, uiUnreadChat: Cell Bool,
 }
-
 pub data ClientModel {
-    cmPoseLib: PoseLibrary,
-    cmCatalog: ActionCatalog,
-    cmVp: ViewportState,
-    cmAuth: AuthState,
-    cmWorld: WorldView,
-    cmHero: HeroSheets,
-    cmCam: CameraState,
-    cmBattle: BattleStateView,
-    cmFx: BattleFxState,
-    cmLab: LabControls,
-    cmUi: UiChrome,
+    cmPoseLib: PoseLibrary, cmCatalog: ActionCatalog, cmVp: ViewportState, cmAuth: AuthState, cmWorld: WorldView,
+    cmHero: HeroSheets, cmCam: CameraState, cmBattle: BattleStateView, cmFx: BattleFxState, cmLab: LabControls, cmUi: UiChrome,
 }
 
 pub def markDirty(m: ClientModel): Void = cellSet(m.cmUi.uiDirty, true)
 pub def clearDirty(m: ClientModel): Void = cellSet(m.cmUi.uiDirty, false)
 
-// ============================================================================
-// Model Initialization & Constants
-// ============================================================================
-
 def apBaselineAgility(): Float = 19.0
 def apGainPerAgilitySecond(): Float = 100.0 / (2.0 * apBaselineAgility())
-def gridScaleX(): Float = 178.0
-def gridScaleY(): Float = 128.0
+pub def worldPosFromGrid(pos: (Int, Int)): (Float, Float) = match pos { (gx, gy) -> (intToFloat(gx) * 178.0, intToFloat(-gy) * 128.0) }
 
-pub def worldPosFromGrid(pos: (Int, Int)): (Float, Float) = match pos {
-    (gx, gy) -> (intToFloat(gx) * gridScaleX(), intToFloat(-gy) * gridScaleY()),
-}
-
-def defaultStats(): PlayerStatsInfo = MkPlayerStatsInfo {
+def defaultStats(): PlayerStatsInfo = PlayerStatsInfo {
     psHp: 100, psMaxHp: 100, psQi: 100, psMaxQi: 100, psJing: 120, psMaxJing: 120,
-    psAp: 0, psStatus: "normal", psGender: "female", psAppearance: 6,
-    psAppearanceText: "", psPortraitKey: "beauty-score-06",
-    psStrength: 18, psAgility: 18, psVitality: 18, psPotential: 0,
-    psCombatExp: 0, psInjuredSeconds: 0, psCombatInsight: 0, psBusy: None,
+    psAp: 0, psStatus: "normal", psGender: "female", psAppearance: 6, psAppearanceText: "",
+    psPortraitKey: "beauty-score-06", psStrength: 18, psAgility: 18, psVitality: 18,
+    psPotential: 0, psCombatExp: 0, psInjuredSeconds: 0, psCombatInsight: 0, psBusy: None,
 }
 
-pub def initClientModel(
-    page: AppPage, lib: PoseLibrary, cat: ActionCatalog, w: Float, h: Float, reduced: Bool
-): ClientModel = ClientModel {
+pub def initClientModel(page: AppPage, lib: PoseLibrary, cat: ActionCatalog, w: Float, h: Float, reduced: Bool): ClientModel = ClientModel {
     cmPoseLib: lib, cmCatalog: cat,
     cmVp: ViewportState {
-        vpPage: page, vpLocale: cellNew(Zh), vpReducedMotion: cellNew(reduced),
-        vpDocHidden: cellNew(false), vpSoundOn: cellNew(false), vpLookStyle: cellNew(LookMaiden),
-        vpWidth: cellNew(maxFloat(320.0, w)), vpHeight: cellNew(maxFloat(220.0, h)),
-        vpClockMs: cellNew(0.0), vpLastSyncTickMs: cellNew(0.0),
+        vpPage: page, vpLocale: cellNew(Zh), vpReducedMotion: cellNew(reduced), vpDocHidden: cellNew(false),
+        vpSoundOn: cellNew(false), vpLookStyle: cellNew(LookMaiden), vpWidth: cellNew(maxFloat(320.0, w)),
+        vpHeight: cellNew(maxFloat(220.0, h)), vpClockMs: cellNew(0.0), vpLastSyncTickMs: cellNew(0.0),
     },
     cmAuth: AuthState {
-        auConnected: cellNew(!pageEq(page, PageGame)), auConnecting: cellNew(false),
-        auUsername: cellNew(""), auPassword: cellNew(""), auRememberMe: cellNew(true),
-        auSessionToken: cellNew(""), auAuthMode: cellNew(""), auSessionReplaced: cellNew(false),
-        auLastError: cellNew(None), auLoginMode: cellNew("login"), auCreateStep: cellNew(0),
-        auCreationCfg: cellNew(None),
-        auCreateChoice: cellNew(MkCreationChoice { ccGender: "female", ccOrigin: "", ccChildhood1: "", ccChildhood2: "" }),
+        auConnected: cellNew(!pageEq(page, PageGame)), auConnecting: cellNew(false), auUsername: cellNew(""),
+        auPassword: cellNew(""), auRememberMe: cellNew(true), auSessionToken: cellNew(""), auAuthMode: cellNew(""),
+        auSessionReplaced: cellNew(false), auLastError: cellNew(None), auLoginMode: cellNew("login"), auCreateStep: cellNew(0),
+        auCreationCfg: cellNew(None), auCreateChoice: cellNew(CreationChoice { ccGender: "female", ccOrigin: "", ccChildhood1: "", ccChildhood2: "" }),
         auDevReset: cellNew(false),
     },
     cmWorld: WorldView {
-        wvRoomName: cellNew(""), wvRoomDesc: cellNew(""), wvRoomChars: cellNew(Nil),
-        wvRoomExits: cellNew(Nil), wvMapOverview: cellNew(None), wvMapCache: mapNew(),
-        wvRequestedInit: cellNew(false), wvStoryActive: cellNew(false), wvStoryQueue: cellNew(Nil),
-        wvStoryDelayRemMs: cellNew(0.0), wvTransitionBanner: cellNew(None),
+        wvRoomName: cellNew(""), wvRoomDesc: cellNew(""), wvRoomChars: cellNew(Nil), wvRoomExits: cellNew(Nil),
+        wvMapOverview: cellNew(None), wvMapCache: mapNew(), wvRequestedInit: cellNew(false), wvStoryActive: cellNew(false),
+        wvStoryQueue: cellNew(Nil), wvStoryDelayRemMs: cellNew(0.0), wvTransitionBanner: cellNew(None),
         wvPendingMapOverview: cellNew(None), wvMapSwitchRemMs: cellNew(0.0),
     },
     cmHero: HeroSheets {
@@ -267,98 +147,61 @@ pub def initClientModel(
         panX: cellNew(0.0), panY: cellNew(0.0), mapZoom: cellNew(1.0),
     },
     cmBattle: BattleStateView {
-        btInBattle: cellNew(false), btSnap: cellNew(None), btCooldownSyncedMs: cellNew(0.0),
-        btActionLockUntilMs: cellNew(0.0), btPresentation: cellNew(None), btPreEventSnap: cellNew(None),
-        btActiveTimeline: cellNew(None), btTimelineElapsedMs: cellNew(0.0), btAppliedHits: cellNew(0),
-        btNextTimelineId: cellNew(1), btQueue: cellNew(Nil),
+        btInBattle: cellNew(false), btSnap: cellNew(None), btCooldownSyncedMs: cellNew(0.0), btActionLockUntilMs: cellNew(0.0),
+        btPresentation: cellNew(None), btPreEventSnap: cellNew(None), btActiveTimeline: cellNew(None),
+        btTimelineElapsedMs: cellNew(0.0), btAppliedHits: cellNew(0), btNextTimelineId: cellNew(1), btQueue: cellNew(Nil),
     },
     cmFx: BattleFxState {
-        fxPlayerHpTrail: cellNew(1.0), fxEnemyHpTrail: cellNew(1.0),
-        fxPlayerApAnim: cellNew(0.0), fxEnemyApAnim: cellNew(0.0),
-        fxPlayerHitFlashMs: cellNew(0.0), fxEnemyHitFlashMs: cellNew(0.0),
-        fxParticles: cellNew(Nil), fxShockPos: cellNew((0.5, 0.5)),
-        fxShockAge: cellNew(99.0), fxShockPower: cellNew(0.0),
+        fxPlayerHpTrail: cellNew(1.0), fxEnemyHpTrail: cellNew(1.0), fxPlayerApAnim: cellNew(0.0), fxEnemyApAnim: cellNew(0.0),
+        fxPlayerHitFlashMs: cellNew(0.0), fxEnemyHitFlashMs: cellNew(0.0), fxParticles: cellNew(Nil),
+        fxShockPos: cellNew((0.5, 0.5)), fxShockAge: cellNew(99.0), fxShockPower: cellNew(0.0),
     },
     cmLab: LabControls {
-        labPaused: cellNew(false), labSpeed: cellNew(1.0), labActionIdx: cellNew(0),
-        labOutcomeIdx: cellNew(0), labSideIdx: cellNew(0),
-        labPlayerWeaponIdx: cellNew(0), labEnemyWeaponIdx: cellNew(3),
+        labPaused: cellNew(false), labSpeed: cellNew(1.0), labActionIdx: cellNew(0), labOutcomeIdx: cellNew(0),
+        labSideIdx: cellNew(0), labPlayerWeaponIdx: cellNew(0), labEnemyWeaponIdx: cellNew(3),
     },
     cmUi: UiChrome {
-        uiLogs: cellNew(Nil), uiNextLogId: cellNew(1), uiUnreadLogs: cellNew(0),
-        uiDesktopDrawer: cellNew(""), uiCharSubTab: cellNew("status"), uiMobileTab: cellNew("world"),
-        uiSelectedNpc: cellNew(None), uiSayDraft: cellNew(""), uiDirty: cellNew(true),
-        uiLogChannel: cellNew("all"), uiLogExpanded: cellNew(false), uiUnreadChat: cellNew(false),
+        uiLogs: cellNew(Nil), uiNextLogId: cellNew(1), uiUnreadLogs: cellNew(0), uiDesktopDrawer: cellNew(""),
+        uiCharSubTab: cellNew("status"), uiMobileTab: cellNew("world"), uiSelectedNpc: cellNew(None), uiSayDraft: cellNew(""),
+        uiDirty: cellNew(true), uiLogChannel: cellNew("all"), uiLogExpanded: cellNew(false), uiUnreadChat: cellNew(false),
     },
 }
 
-// ============================================================================
 // Logging, Camera Target Inference & Combat Presentation Queue
-// ============================================================================
-
 pub def pushLog(kind: String, txt: String, m: ClientModel): Void =
     if (strLen(utf8Trim(txt)) == 0) ()
     else {
-        let u = m.cmUi;
-        let lid = cellGet(u.uiNextLogId);
+        let u = m.cmUi; let lid = cellGet(u.uiNextLogId); let prev = cellGet(u.uiLogs); let nPrev = listLen(prev);
         let entry = LogLine { llId: lid, llKind: kind, llText: txt };
-        let prev = cellGet(u.uiLogs);
-        let nPrev = listLen(prev);
-        let nextLogs =
-            if (nPrev >= 80) listAppend(listDrop(prev, nPrev - 79), [entry])
-            else listAppend(prev, [entry]);
-        let mTab = cellGet(u.uiMobileTab);
-        let unread =
-            if (mTab == "world" || mTab == "log" || !cellGet(m.cmAuth.auConnected)) 0
-            else minInt(99, cellGet(u.uiUnreadLogs) + 1);
-        cellSet(u.uiLogs, nextLogs);
+        cellSet(u.uiLogs, listAppend(if (nPrev >= 80) listDrop(prev, nPrev - 79) else prev, [entry]));
         cellSet(u.uiNextLogId, lid + 1);
-        cellSet(u.uiUnreadLogs, unread);
+        let mTab = cellGet(u.uiMobileTab);
+        cellSet(u.uiUnreadLogs, if (mTab == "world" || mTab == "log" || !cellGet(m.cmAuth.auConnected)) 0 else minInt(99, cellGet(u.uiUnreadLogs) + 1));
         if (kind == "say" && cellGet(u.uiLogChannel) == "story") cellSet(u.uiUnreadChat, true) else ();
         cellSet(u.uiDirty, true)
     }
 
-def inferCurrentGrid(exits: List RoomExit): Option (Int, Int) =
-    listHead(listFilterMap(exits, (ex) -> match ex.rePos {
-        Some((px, py)) -> {
-            let (dx, dy) = directionGridDelta(ex.reDirection);
-            Some((px - dx, py - dy))
-        },
-        None -> None,
-    }))
-
+def inferCurrentGrid(exits: List RoomExit): Option (Int, Int) = listHead(listFilterMap(exits, (ex) -> match ex.rePos {
+    Some((px, py)) -> { let (dx, dy) = directionGridDelta(ex.reDirection); Some((px - dx, py - dy)) },
+    None -> None,
+}))
 def updateCameraTarget(m: ClientModel): Void = {
-    let mGrid = match cellGet(m.cmWorld.wvMapOverview) {
-        Some(mo) -> Some(mo.moCurrentPos),
-        None -> inferCurrentGrid(cellGet(m.cmWorld.wvRoomExits)),
-    };
-    let (tx, ty) = match mGrid {
-        Some(g) -> worldPosFromGrid(g),
-        None -> (0.0, 0.0),
-    };
-    cellSet(m.cmCam.targetCamX, tx);
-    cellSet(m.cmCam.targetCamY, ty)
+    let mGrid = match cellGet(m.cmWorld.wvMapOverview) { Some(mo) -> Some(mo.moCurrentPos), None -> inferCurrentGrid(cellGet(m.cmWorld.wvRoomExits)) };
+    let (tx, ty) = match mGrid { Some(g) -> worldPosFromGrid(g), None -> (0.0, 0.0) };
+    cellSet(m.cmCam.targetCamX, tx); cellSet(m.cmCam.targetCamY, ty)
 }
-
-def snapCamToTarget(m: ClientModel): Void = {
-    cellSet(m.cmCam.camX, cellGet(m.cmCam.targetCamX));
-    cellSet(m.cmCam.camY, cellGet(m.cmCam.targetCamY))
-}
+def snapCamToTarget(m: ClientModel): Void = { cellSet(m.cmCam.camX, cellGet(m.cmCam.targetCamX)); cellSet(m.cmCam.camY, cellGet(m.cmCam.targetCamY)) }
 
 def currentStylesAndProfiles(m: ClientModel): (CombatStyle, CombatStyle, WeaponVisual, WeaponVisual, VisualProfile, VisualProfile, String, String) =
     match cellGet(m.cmBattle.btSnap) {
         Some(bs) -> {
-            let p = bs.bsPlayer;
-            let e = bs.bsEnemy;
-            let pSt = parseCombatStyle(p.cbStyle);
-            let eSt = parseCombatStyle(e.cbStyle);
+            let p = bs.bsPlayer; let e = bs.bsEnemy; let pSt = parseCombatStyle(p.cbStyle); let eSt = parseCombatStyle(e.cbStyle);
             (pSt, eSt, parseWeaponVisual(p.cbWeaponVisual, pSt), parseWeaponVisual(e.cbWeaponVisual, eSt),
              parseVisualProfile(p.cbGender), parseVisualProfile(e.cbGender), p.cbName, e.cbName)
         },
         None -> {
             let u = cellGet(m.cmAuth.auUsername);
-            (StyleFist, StyleSword, WeaponUnarmed, WeaponJian,
-             parseVisualProfile(cellGet(m.cmHero.hsStats).psGender), ProfileMale,
+            (StyleFist, StyleSword, WeaponUnarmed, WeaponJian, parseVisualProfile(cellGet(m.cmHero.hsStats).psGender), ProfileMale,
              if (strLen(u) == 0) "行者" else u, "对手")
         },
     }
@@ -366,112 +209,81 @@ def currentStylesAndProfiles(m: ClientModel): (CombatStyle, CombatStyle, WeaponV
 def formatCombatLogText(loc: Locale, ev: CombatEvt): String =
     if (ev.ceMsgKind == "effect_tick") {
         let amt = intToStr(ev.ceEffectAmount);
-        if (ev.ceEffectKind == "hot")
-            ev.ceText + (if (isZh(loc)) "回复 " + amt + " 点气血" else " +" + amt + " HP")
-        else
-            ev.ceText + (if (isZh(loc)) "造成 " + amt + " 点伤害" else " -" + amt + " HP")
+        ev.ceText + (if (ev.ceEffectKind == "hot") (if (isZh(loc)) "回复 " + amt + " 点气血" else " +" + amt + " HP")
+            else (if (isZh(loc)) "造成 " + amt + " 点伤害" else " -" + amt + " HP"))
     } else if (strLen(utf8Trim(ev.ceText)) > 0) {
         let base = utf8Trim(ev.ceText);
-        let suffix = match (ev.ceResult, ev.ceDamage, ev.ceHeal) {
+        base + match (ev.ceResult, ev.ceDamage, ev.ceHeal) {
             (ResHit, Some(d), _) if (d > 0) -> "（-" + intToStr(d) + " " + tr(loc, "resource.hp") + "）",
             (_, _, Some(h)) if (h > 0) -> "（+" + intToStr(h) + " " + tr(loc, "resource.hp") + "）",
             (ResDodge, _, _) -> if (strContains(base, "闪")) "" else "（闪避）",
             (ResParry, _, _) -> if (strContains(base, "架")) "" else "（招架）",
             _ -> "",
-        };
-        base + suffix
+        }
     } else ev.ceActorName + " → " + ev.ceTargetName
 
 def snapToPresentation(bs: BattleSnap): PresentationState = PresentationState {
-    prPlayerHp: bs.bsPlayer.cbHp, prEnemyHp: bs.bsEnemy.cbHp,
-    prPlayerQi: bs.bsPlayer.cbQi, prEnemyQi: bs.bsEnemy.cbQi,
-    prPlayerEffects: bs.bsPlayer.cbEffects, prEnemyEffects: bs.bsEnemy.cbEffects,
+    prPlayerHp: bs.bsPlayer.cbHp, prEnemyHp: bs.bsEnemy.cbHp, prPlayerQi: bs.bsPlayer.cbQi,
+    prEnemyQi: bs.bsEnemy.cbQi, prPlayerEffects: bs.bsPlayer.cbEffects, prEnemyEffects: bs.bsEnemy.cbEffects,
+}
+
+def finishSettlement(m: ClientModel, cmds: Vec ClientCmd): Void = {
+    let bt = m.cmBattle;
+    cellSet(bt.btInBattle, false); cellSet(bt.btSnap, None); cellSet(bt.btPresentation, None);
+    cellSet(bt.btActiveTimeline, None); cellSet(bt.btTimelineElapsedMs, 0.0); markDirty(m);
+    if (pageEq(m.cmVp.vpPage, PageGame)) vecPush(cmds, CmdSendWs(encodePlayerAction(ActOther("view")))) else ()
 }
 
 def commitHitsUpTo(elapsed: Float, m: ClientModel, cmds: Vec ClientCmd): Void = {
     let bt = m.cmBattle;
     match cellGet(bt.btActiveTimeline) {
-        None -> (),
-        Some(tl) ->
-            if (tl.tlKind == "settlement") ()
-            else {
-                let hits = tl.tlHits;
-                let nHits = listLen(hits);
-                let already = cellGet(bt.btAppliedHits);
-                let fallbackHit = MkResolvedHit {
-                    rhAtMs: 999999.0, rhHitStopMs: 0.0, rhDamage: None, rhHeal: None,
-                    rhFloatText: "", rhResult: ResHit, rhReaction: catalog.ReactNone,
-                    rhTargetVisual: tl.tlTarget.rtVisual, rhStaging: tl.tlStaging,
-                };
-                let dueIdx = listFilter(intRange(0, nHits - 1), (i) -> i >= already && elapsed >= listNthOr(hits, i, fallbackHit).rhAtMs);
-                if (listIsEmpty(dueIdx)) ()
-                else {
-                    let mSnap = cellGet(bt.btSnap);
-                    let pMax = match mSnap { Some(bs) -> bs.bsPlayer.cbMaxHp, None -> cellGet(m.cmHero.hsStats).psMaxHp };
-                    let eMax = match mSnap { Some(bs) -> bs.bsEnemy.cbMaxHp, None -> 180 };
-                    let pr0 = optOr(cellGet(bt.btPresentation), PresentationState {
-                        prPlayerHp: 100, prEnemyHp: 100, prPlayerQi: 100, prEnemyQi: 100,
-                        prPlayerEffects: Nil, prEnemyEffects: Nil,
-                    });
-                    let defH = optOr(listHead(hits), fallbackHit);
-                    let pr1 = listFold(dueIdx, pr0, (pr, idx) -> {
-                        let h = listNthOr(hits, idx, defH);
-                        let dmg = if (combatResEq(h.rhResult, ResHit)) optOr(h.rhDamage, 0) else 0;
-                        let delta = -dmg + optOr(h.rhHeal, 0);
-                        if (sideEq(tl.tlTargetSide, SidePlayer)) PresentationState {
-                            prPlayerHp: clampInt(0, pMax, pr.prPlayerHp + delta), prEnemyHp: pr.prEnemyHp,
-                            prPlayerQi: pr.prPlayerQi, prEnemyQi: pr.prEnemyQi,
-                            prPlayerEffects: pr.prPlayerEffects, prEnemyEffects: pr.prEnemyEffects,
-                        } else PresentationState {
-                            prPlayerHp: pr.prPlayerHp, prEnemyHp: clampInt(0, eMax, pr.prEnemyHp + delta),
-                            prPlayerQi: pr.prPlayerQi, prEnemyQi: pr.prEnemyQi,
-                            prPlayerEffects: pr.prPlayerEffects, prEnemyEffects: pr.prEnemyEffects,
-                        }
-                    });
-                    let lastIdx = optOr(listLast(dueIdx), already);
-                    let lastHit = listNthOr(hits, lastIdx, defH);
-                    let prFinal =
-                        if (lastIdx + 1 >= nHits && listIsEmpty(cellGet(bt.btQueue))) {
-                            match mSnap {
-                                Some(bs) -> PresentationState {
-                                    prPlayerHp: pr1.prPlayerHp, prEnemyHp: pr1.prEnemyHp,
-                                    prPlayerQi: bs.bsPlayer.cbQi, prEnemyQi: bs.bsEnemy.cbQi,
-                                    prPlayerEffects: bs.bsPlayer.cbEffects, prEnemyEffects: bs.bsEnemy.cbEffects,
-                                },
-                                None -> pr1,
-                            }
-                        } else pr1;
-
-                    let fx = m.cmFx;
-                    if (sideEq(tl.tlTargetSide, SidePlayer) && combatResEq(lastHit.rhResult, ResHit))
-                        cellSet(fx.fxPlayerHitFlashMs, 220.0)
-                    else if (sideEq(tl.tlTargetSide, SideEnemy) && combatResEq(lastHit.rhResult, ResHit))
-                        cellSet(fx.fxEnemyHitFlashMs, 220.0)
-                    else ();
-
-                    let reduced = cellGet(m.cmVp.vpReducedMotion);
-                    let sc = sampleBattleScene(Some(tl), elapsed, tl.tlActor.raVisual, tl.tlTarget.rtVisual, reduced);
-                    let (wx, wy) = sc.scContact;
-                    let showImpact = !reduced && !combatResEq(lastHit.rhResult, ResDodge);
-                    if (showImpact) {
-                        let newParts = spawnHitParticles((wx, wy), tl.tlActorSide, lastHit.rhResult, lastHit.rhStaging.spForce, roundInt(cellGet(m.cmVp.vpClockMs)) + lastIdx * 31);
-                        cellSet(fx.fxParticles, listAppend(cellGet(fx.fxParticles), newParts))
-                    } else ();
-                    cellSet(fx.fxShockPos, (wx, wy));
-                    cellSet(fx.fxShockAge, 0.0);
-                    cellSet(fx.fxShockPower, if (showImpact) lastHit.rhStaging.spForce else 0.0);
-                    cellSet(bt.btPresentation, Some(prFinal));
-                    cellSet(bt.btAppliedHits, lastIdx + 1);
-                    markDirty(m);
-                    if (cellGet(m.cmVp.vpSoundOn)) {
-                        let kind =
-                            if (combatResEq(lastHit.rhResult, ResParry)) "parry"
-                            else if (combatResEq(lastHit.rhResult, ResHit)) "impact"
-                            else "whoosh";
-                        vecPush(cmds, CmdPlaySfx(kind))
-                    } else ()
-                }
-            },
+        Some(tl) if (tl.tlKind != "settlement") -> {
+            let hits = tl.tlHits; let nHits = listLen(hits); let already = cellGet(bt.btAppliedHits);
+            let fallbackHit = ResolvedHit {
+                rhAtMs: 999999.0, rhHitStopMs: 0.0, rhDamage: None, rhHeal: None, rhFloatText: "",
+                rhResult: ResHit, rhReaction: catalog.ReactNone, rhTargetVisual: tl.tlTarget.rtVisual, rhStaging: tl.tlStaging,
+            };
+            let dueIdx = listFilter(intRange(0, nHits - 1), (i) -> i >= already && elapsed >= listNthOr(hits, i, fallbackHit).rhAtMs);
+            if (!listIsEmpty(dueIdx)) {
+                let mSnap = cellGet(bt.btSnap);
+                let pMax = match mSnap { Some(bs) -> bs.bsPlayer.cbMaxHp, None -> cellGet(m.cmHero.hsStats).psMaxHp };
+                let eMax = match mSnap { Some(bs) -> bs.bsEnemy.cbMaxHp, None -> 180 };
+                let pr0 = optOr(cellGet(bt.btPresentation), PresentationState { prPlayerHp: 100, prEnemyHp: 100, prPlayerQi: 100, prEnemyQi: 100, prPlayerEffects: Nil, prEnemyEffects: Nil });
+                let defH = optOr(listHead(hits), fallbackHit);
+                let pr1 = listFold(dueIdx, pr0, (pr, idx) -> {
+                    let h = listNthOr(hits, idx, defH);
+                    let delta = -(if (combatResEq(h.rhResult, ResHit)) optOr(h.rhDamage, 0) else 0) + optOr(h.rhHeal, 0);
+                    let isP = sideEq(tl.tlTargetSide, SidePlayer);
+                    PresentationState {
+                        prPlayerHp: if (isP) clampInt(0, pMax, pr.prPlayerHp + delta) else pr.prPlayerHp,
+                        prEnemyHp: if (isP) pr.prEnemyHp else clampInt(0, eMax, pr.prEnemyHp + delta),
+                        prPlayerQi: pr.prPlayerQi, prEnemyQi: pr.prEnemyQi, prPlayerEffects: pr.prPlayerEffects, prEnemyEffects: pr.prEnemyEffects,
+                    }
+                });
+                let lastIdx = optOr(listLast(dueIdx), already); let lastHit = listNthOr(hits, lastIdx, defH);
+                let prFinal = if (lastIdx + 1 >= nHits && listIsEmpty(cellGet(bt.btQueue))) match mSnap {
+                    Some(bs) -> PresentationState {
+                        prPlayerHp: pr1.prPlayerHp, prEnemyHp: pr1.prEnemyHp, prPlayerQi: bs.bsPlayer.cbQi,
+                        prEnemyQi: bs.bsEnemy.cbQi, prPlayerEffects: bs.bsPlayer.cbEffects, prEnemyEffects: bs.bsEnemy.cbEffects,
+                    },
+                    None -> pr1,
+                } else pr1;
+                let fx = m.cmFx;
+                if (combatResEq(lastHit.rhResult, ResHit))
+                    cellSet(if (sideEq(tl.tlTargetSide, SidePlayer)) fx.fxPlayerHitFlashMs else fx.fxEnemyHitFlashMs, 220.0) else ();
+                let reduced = cellGet(m.cmVp.vpReducedMotion);
+                let (wx, wy) = sampleBattleScene(Some(tl), elapsed, tl.tlActor.raVisual, tl.tlTarget.rtVisual, reduced).scContact;
+                let showImpact = !reduced && !combatResEq(lastHit.rhResult, ResDodge);
+                if (showImpact) cellSet(fx.fxParticles, listAppend(cellGet(fx.fxParticles),
+                    spawnHitParticles((wx, wy), tl.tlActorSide, lastHit.rhResult, lastHit.rhStaging.spForce, roundInt(cellGet(m.cmVp.vpClockMs)) + lastIdx * 31))) else ();
+                cellSet(fx.fxShockPos, (wx, wy)); cellSet(fx.fxShockAge, 0.0);
+                cellSet(fx.fxShockPower, if (showImpact) lastHit.rhStaging.spForce else 0.0);
+                cellSet(bt.btPresentation, Some(prFinal)); cellSet(bt.btAppliedHits, lastIdx + 1); markDirty(m);
+                if (cellGet(m.cmVp.vpSoundOn)) vecPush(cmds, CmdPlaySfx(
+                    if (combatResEq(lastHit.rhResult, ResParry)) "parry" else if (combatResEq(lastHit.rhResult, ResHit)) "impact" else "whoosh")) else ()
+            } else ()
+        },
+        _ -> (),
     }
 }
 
@@ -479,85 +291,46 @@ def startNextBattleItem(m: ClientModel, cmds: Vec ClientCmd): Void = {
     let bt = m.cmBattle;
     match cellGet(bt.btQueue) {
         Nil -> {
-            match cellGet(bt.btSnap) {
-                Some(bs) -> cellSet(bt.btPresentation, Some(snapToPresentation(bs))),
-                None -> (),
-            };
-            cellSet(bt.btActiveTimeline, None);
-            cellSet(bt.btTimelineElapsedMs, 0.0);
-            cellSet(bt.btAppliedHits, 0);
-            markDirty(m)
+            match cellGet(bt.btSnap) { Some(bs) -> cellSet(bt.btPresentation, Some(snapToPresentation(bs))), None -> () };
+            cellSet(bt.btActiveTimeline, None); cellSet(bt.btTimelineElapsedMs, 0.0); cellSet(bt.btAppliedHits, 0); markDirty(m)
         },
         Cons(item, rest) -> {
             let (pStyle, eStyle, pWeapon, eWeapon, pProf, eProf, pName, eName) = currentStylesAndProfiles(m);
             let tid = cellGet(bt.btNextTimelineId);
-            cellSet(bt.btNextTimelineId, tid + 1);
-            cellSet(bt.btQueue, rest);
-            cellSet(bt.btTimelineElapsedMs, 0.0);
+            cellSet(bt.btNextTimelineId, tid + 1); cellSet(bt.btQueue, rest); cellSet(bt.btTimelineElapsedMs, 0.0);
             match item {
                 QCombat(ev, mPreSnap) -> {
                     let actorSide = if (ev.ceActorName == eName && ev.ceActorName != pName) SideEnemy else SidePlayer;
-                    let targetSide =
-                        if (ev.ceTargetName == pName) SidePlayer
-                        else if (ev.ceTargetName == eName) SideEnemy
-                        else if (sideEq(actorSide, SidePlayer)) SideEnemy
-                        else SidePlayer;
+                    let targetSide = if (ev.ceTargetName == pName) SidePlayer else if (ev.ceTargetName == eName) SideEnemy
+                        else if (sideEq(actorSide, SidePlayer)) SideEnemy else SidePlayer;
                     let logTxt = formatCombatLogText(cellGet(m.cmVp.vpLocale), ev);
-                    let tl = resolveCombatTimeline(
-                        m.cmCatalog, ev, tid, actorSide, targetSide, logTxt,
-                        if (sideEq(actorSide, SidePlayer)) pProf else eProf,
-                        if (sideEq(targetSide, SidePlayer)) pProf else eProf,
-                        if (sideEq(actorSide, SidePlayer)) pStyle else eStyle,
-                        if (sideEq(targetSide, SidePlayer)) pStyle else eStyle,
-                        if (sideEq(actorSide, SidePlayer)) pWeapon else eWeapon,
-                        if (sideEq(targetSide, SidePlayer)) pWeapon else eWeapon
-                    );
+                    let aIsP = sideEq(actorSide, SidePlayer); let tIsP = sideEq(targetSide, SidePlayer);
+                    let tl = resolveCombatTimeline(m.cmCatalog, ev, tid, actorSide, targetSide, logTxt,
+                        if (aIsP) pProf else eProf, if (tIsP) pProf else eProf, if (aIsP) pStyle else eStyle,
+                        if (tIsP) pStyle else eStyle, if (aIsP) pWeapon else eWeapon, if (tIsP) pWeapon else eWeapon);
                     let mSnap = cellGet(bt.btSnap);
                     let pres0 = match (cellGet(bt.btPresentation), mPreSnap) {
-                        (Some(pr), _) -> pr,
-                        (None, Some(pr)) -> pr,
+                        (Some(pr), _) -> pr, (None, Some(pr)) -> pr,
                         (None, None) -> match mSnap {
                             Some(bs) -> snapToPresentation(bs),
-                            None -> {
-                                let st = cellGet(m.cmHero.hsStats);
-                                PresentationState {
-                                    prPlayerHp: st.psHp, prEnemyHp: 100, prPlayerQi: st.psQi, prEnemyQi: 100,
-                                    prPlayerEffects: Nil, prEnemyEffects: Nil,
-                                }
-                            },
+                            None -> { let st = cellGet(m.cmHero.hsStats); PresentationState { prPlayerHp: st.psHp, prEnemyHp: 100, prPlayerQi: st.psQi, prEnemyQi: 100, prPlayerEffects: Nil, prEnemyEffects: Nil } },
                         },
                     };
                     match mSnap {
-                        Some(bs) -> {
-                            if (sideEq(actorSide, SidePlayer)) cellSet(m.cmFx.fxPlayerApAnim, bs.bsPlayer.cbApProgress) else ();
-                            if (sideEq(actorSide, SideEnemy)) cellSet(m.cmFx.fxEnemyApAnim, bs.bsEnemy.cbApProgress) else ()
-                        },
+                        Some(bs) -> cellSet(if (aIsP) m.cmFx.fxPlayerApAnim else m.cmFx.fxEnemyApAnim, if (aIsP) bs.bsPlayer.cbApProgress else bs.bsEnemy.cbApProgress),
                         None -> (),
                     };
-                    cellSet(bt.btInBattle, true);
-                    cellSet(bt.btPresentation, Some(pres0));
-                    cellSet(bt.btActiveTimeline, Some(tl));
-                    cellSet(bt.btAppliedHits, 0);
-                    pushLog("combat", logTxt, m);
-                    if (cellGet(m.cmVp.vpDocHidden)) {
-                        commitHitsUpTo(tl.tlDurationMs + 1.0, m, cmds);
-                        drainImmediately(m, cmds)
-                    } else {
-                        if (cellGet(m.cmVp.vpSoundOn) && tl.tlKind != "effect_tick") vecPush(cmds, CmdPlaySfx("whoosh")) else ();
-                        commitHitsUpTo(0.0, m, cmds)
-                    }
+                    cellSet(bt.btInBattle, true); cellSet(bt.btPresentation, Some(pres0)); cellSet(bt.btActiveTimeline, Some(tl));
+                    cellSet(bt.btAppliedHits, 0); pushLog("combat", logTxt, m);
+                    if (cellGet(m.cmVp.vpDocHidden)) { commitHitsUpTo(tl.tlDurationMs + 1.0, m, cmds); drainImmediately(m, cmds) }
+                    else { if (cellGet(m.cmVp.vpSoundOn) && tl.tlKind != "effect_tick") vecPush(cmds, CmdPlaySfx("whoosh")) else (); commitHitsUpTo(0.0, m, cmds) }
                 },
                 QSettlement(atk, dfd, win) -> {
-                    let actorSide = if (win) SidePlayer else SideEnemy;
-                    let targetSide = if (win) SideEnemy else SidePlayer;
                     let enemyName = if (atk == cellGet(m.cmAuth.auUsername)) dfd else atk;
-                    let txt =
-                        if (isZh(cellGet(m.cmVp.vpLocale))) (if (win) "胜。与" else "败。与") + enemyName + "的交锋已分胜负。"
+                    let txt = if (isZh(cellGet(m.cmVp.vpLocale))) (if (win) "胜。与" else "败。与") + enemyName + "的交锋已分胜负。"
                         else (if (win) "Victory against " else "Defeat against ") + enemyName + ".";
-                    let tl = resolveSettlementTimeline(m.cmCatalog, tid, actorSide, targetSide, txt, pProf, eProf, pStyle, eStyle, pWeapon, eWeapon);
-                    cellSet(bt.btActiveTimeline, Some(tl));
-                    cellSet(bt.btAppliedHits, 1);
-                    pushLog("combat", txt, m);
+                    let tl = resolveSettlementTimeline(m.cmCatalog, tid, if (win) SidePlayer else SideEnemy, if (win) SideEnemy else SidePlayer, txt, pProf, eProf, pStyle, eStyle, pWeapon, eWeapon);
+                    cellSet(bt.btActiveTimeline, Some(tl)); cellSet(bt.btAppliedHits, 1); pushLog("combat", txt, m);
                     if (cellGet(m.cmVp.vpDocHidden)) drainImmediately(m, cmds) else ()
                 },
             }
@@ -568,106 +341,57 @@ def startNextBattleItem(m: ClientModel, cmds: Vec ClientCmd): Void = {
 def drainImmediately(m: ClientModel, cmds: Vec ClientCmd): Void = {
     let bt = m.cmBattle;
     match cellGet(bt.btActiveTimeline) {
-        None ->
-            if (listIsEmpty(cellGet(bt.btQueue))) ()
-            else { startNextBattleItem(m, cmds); drainImmediately(m, cmds) },
+        None -> if (!listIsEmpty(cellGet(bt.btQueue))) { startNextBattleItem(m, cmds); drainImmediately(m, cmds) } else (),
         Some(tl) -> {
             commitHitsUpTo(tl.tlDurationMs + 1.0, m, cmds);
-            if (tl.tlKind == "settlement") {
-                cellSet(bt.btInBattle, false);
-                cellSet(bt.btSnap, None);
-                cellSet(bt.btPresentation, None);
-                cellSet(bt.btActiveTimeline, None);
-                cellSet(bt.btTimelineElapsedMs, 0.0);
-                markDirty(m);
-                if (pageEq(m.cmVp.vpPage, PageGame))
-                    vecPush(cmds, CmdSendWs(encodePlayerAction(ActOther("view"))))
-                else ()
-            } else {
-                cellSet(bt.btActiveTimeline, None);
-                cellSet(bt.btTimelineElapsedMs, 0.0);
-                markDirty(m)
-            };
-            if (listIsEmpty(cellGet(bt.btQueue))) ()
-            else { startNextBattleItem(m, cmds); drainImmediately(m, cmds) }
+            if (tl.tlKind == "settlement") finishSettlement(m, cmds)
+            else { cellSet(bt.btActiveTimeline, None); cellSet(bt.btTimelineElapsedMs, 0.0); markDirty(m) };
+            if (!listIsEmpty(cellGet(bt.btQueue))) { startNextBattleItem(m, cmds); drainImmediately(m, cmds) } else ()
         },
     }
 }
 
-// ============================================================================
 // Story Sequencing & Server Message Application
-// ============================================================================
-
 def isStorySequencedMsg(msg: ServerMsg): Bool = match msg {
-    SmStory(_, _) -> true, SmDialogue(_, _) -> true, SmStoryTransition(_, _) -> true,
-    SmStorySequence(_) -> true, SmStoryDelay(_) -> true, SmMove(_) -> true,
-    SmView(_, _, _, _) -> true, SmMapOverview(_) -> true, SmReward(_) -> true,
-    _ -> false,
+    SmStory(_, _) -> true, SmDialogue(_, _) -> true, SmStoryTransition(_, _) -> true, SmStorySequence(_) -> true,
+    SmStoryDelay(_) -> true, SmMove(_) -> true, SmView(_, _, _, _) -> true, SmMapOverview(_) -> true, SmReward(_) -> true, _ -> false,
 }
-
-def findPortalEdgePos(mo: MapOverview, destRoomName: String): Option (Int, Int) = {
-    let curP = mo.moCurrentPos;
-    let isCrossFromCur = (e: MapEdge) -> e.meFrom == curP && strLen(e.meToMapId) > 0 && e.meToMapId != mo.moMapId;
-    match listFind(mo.moEdges, (e) -> isCrossFromCur(e) && e.meToRoomName == destRoomName) {
-        Some(e) -> Some(e.meTo),
-        None -> None,
+def findPortalEdgePos(mo: MapOverview, destRoomName: String): Option (Int, Int) =
+    match listFind(mo.moEdges, (e) -> e.meFrom == mo.moCurrentPos && strLen(e.meToMapId) > 0 && e.meToMapId != mo.moMapId && e.meToRoomName == destRoomName) {
+        Some(e) -> Some(e.meTo), None -> None,
     }
-}
-
 def enqueueBattle(inBattle: Bool, item: QueuedBattle, m: ClientModel, cmds: Vec ClientCmd): Void = {
-    let bt = m.cmBattle;
-    cellSet(bt.btInBattle, inBattle);
-    cellSet(bt.btQueue, listAppend(cellGet(bt.btQueue), [item]));
+    let bt = m.cmBattle; cellSet(bt.btInBattle, inBattle); cellSet(bt.btQueue, listAppend(cellGet(bt.btQueue), [item]));
     if (cellGet(m.cmVp.vpDocHidden)) drainImmediately(m, cmds)
-    else if (optIsSome(cellGet(bt.btActiveTimeline))) markDirty(m)
-    else startNextBattleItem(m, cmds)
+    else if (optIsSome(cellGet(bt.btActiveTimeline))) markDirty(m) else startNextBattleItem(m, cmds)
 }
 
 def applyServerMessageNow(msg: ServerMsg, m: ClientModel, cmds: Vec ClientCmd): Void = {
-    let vp = m.cmVp;
-    let au = m.cmAuth;
-    let wv = m.cmWorld;
-    let hs = m.cmHero;
-    let bt = m.cmBattle;
-    let fx = m.cmFx;
-    let ui = m.cmUi;
+    let vp = m.cmVp; let au = m.cmAuth; let wv = m.cmWorld; let hs = m.cmHero; let bt = m.cmBattle; let fx = m.cmFx; let ui = m.cmUi;
     match msg {
         SmCreationConfig(cfg) -> {
-            let defGender = match listHead(cfg.cfgGenders) { Some((g, _)) -> g, None -> "female" };
-            let defOrig = match listHead(cfg.cfgOrigins) { Some(o) -> o.coId, None -> "" };
-            let defC1 = match listHead(cfg.cfgChildhood1) { Some(o) -> o.coId, None -> "" };
-            let defC2 = match listHead(cfg.cfgChildhood2) { Some(o) -> o.coId, None -> "" };
             cellSet(au.auCreationCfg, Some(cfg));
-            cellSet(au.auCreateChoice, MkCreationChoice {
-                ccGender: defGender, ccOrigin: defOrig, ccChildhood1: defC1, ccChildhood2: defC2,
+            cellSet(au.auCreateChoice, CreationChoice {
+                ccGender: match listHead(cfg.cfgGenders) { Some((g, _)) -> g, None -> "female" },
+                ccOrigin: match listHead(cfg.cfgOrigins) { Some(o) -> o.coId, None -> "" },
+                ccChildhood1: match listHead(cfg.cfgChildhood1) { Some(o) -> o.coId, None -> "" },
+                ccChildhood2: match listHead(cfg.cfgChildhood2) { Some(o) -> o.coId, None -> "" },
             });
             markDirty(m)
         },
         SmMove(dst) -> {
-            let txt = if (isZh(cellGet(vp.vpLocale))) "你进入了【" + dst + "】。" else "Entered [" + dst + "].";
-            cellSet(m.cmCam.panX, 0.0);
-            cellSet(m.cmCam.panY, 0.0);
-            pushLog("move", txt, m)
+            cellSet(m.cmCam.panX, 0.0); cellSet(m.cmCam.panY, 0.0);
+            pushLog("move", if (isZh(cellGet(vp.vpLocale))) "你进入了【" + dst + "】。" else "Entered [" + dst + "].", m)
         },
         SmView(rName, rDesc, chars, exits) -> {
             let inferredPos = inferCurrentGrid(exits);
             let findInMo = (mo: MapOverview) -> {
                 let byPos = match inferredPos {
-                    Some((px, py)) -> listFind(mo.moRooms, (r) -> {
-                        let (rx, ry) = r.mrPos;
-                        rx == px && ry == py && r.mrRoomName == rName
-                    }),
+                    Some((px, py)) -> listFind(mo.moRooms, (r) -> { let (rx, ry) = r.mrPos; rx == px && ry == py && r.mrRoomName == rName }),
                     None -> None,
                 };
-                let matched = match byPos {
-                    Some(r) -> Some(r),
-                    None -> listFind(mo.moRooms, (r) -> r.mrRoomName == rName),
-                };
-                match matched {
-                    Some(r) -> Some(MkMapOverview {
-                        moMapId: mo.moMapId, moMapName: mo.moMapName,
-                        moCurrentPos: r.mrPos, moRooms: mo.moRooms, moEdges: mo.moEdges,
-                    }),
+                match match byPos { Some(r) -> Some(r), None -> listFind(mo.moRooms, (r) -> r.mrRoomName == rName) } {
+                    Some(r) -> Some(MapOverview { moMapId: mo.moMapId, moMapName: mo.moMapName, moCurrentPos: r.mrPos, moRooms: mo.moRooms, moEdges: mo.moEdges }),
                     None -> None,
                 }
             };
@@ -681,210 +405,128 @@ def applyServerMessageNow(msg: ServerMsg, m: ClientModel, cmds: Vec ClientCmd): 
                 None -> match searchCache() { Some(mo2) -> (Some(mo2), true), None -> (None, false) },
             };
             let portalGlidePos = match prevMo {
-                Some(oldMo) if (!cellGet(vp.vpReducedMotion)) ->
-                    if (switchedMap || optIsNone(findInMo(oldMo))) findPortalEdgePos(oldMo, rName) else None,
+                Some(oldMo) if (!cellGet(vp.vpReducedMotion) && (switchedMap || optIsNone(findInMo(oldMo)))) -> findPortalEdgePos(oldMo, rName),
                 _ -> None,
             };
             let (dispMo, pendMo, switchRemMs, snapImmediate) = match (prevMo, portalGlidePos) {
                 (Some(oldMo), Some(pPos)) -> (
-                    Some(MkMapOverview {
-                        moMapId: oldMo.moMapId, moMapName: oldMo.moMapName,
-                        moCurrentPos: pPos, moRooms: oldMo.moRooms, moEdges: oldMo.moEdges,
-                    }),
-                    if (switchedMap) nextMo else None, 260.0, false
-                ),
+                    Some(MapOverview { moMapId: oldMo.moMapId, moMapName: oldMo.moMapName, moCurrentPos: pPos, moRooms: oldMo.moRooms, moEdges: oldMo.moEdges }),
+                    if (switchedMap) nextMo else None, 260.0, false),
                 _ -> (nextMo, None, 0.0, switchedMap),
             };
             let hadInit = cellGet(wv.wvRequestedInit);
-            cellSet(wv.wvRoomName, rName);
-            cellSet(wv.wvRoomDesc, rDesc);
-            cellSet(wv.wvRoomChars, chars);
-            cellSet(wv.wvRoomExits, exits);
-            cellSet(wv.wvMapOverview, dispMo);
-            cellSet(wv.wvRequestedInit, true);
-            cellSet(wv.wvPendingMapOverview, pendMo);
-            cellSet(wv.wvMapSwitchRemMs, switchRemMs);
-            cellSet(au.auConnected, true);
-            cellSet(au.auConnecting, false);
-            cellSet(au.auSessionReplaced, false);
-            cellSet(au.auLastError, None);
-            cellSet(ui.uiSelectedNpc, None);
-            markDirty(m);
-            updateCameraTarget(m);
+            cellSet(wv.wvRoomName, rName); cellSet(wv.wvRoomDesc, rDesc); cellSet(wv.wvRoomChars, chars); cellSet(wv.wvRoomExits, exits);
+            cellSet(wv.wvMapOverview, dispMo); cellSet(wv.wvRequestedInit, true); cellSet(wv.wvPendingMapOverview, pendMo); cellSet(wv.wvMapSwitchRemMs, switchRemMs);
+            cellSet(au.auConnected, true); cellSet(au.auConnecting, false); cellSet(au.auSessionReplaced, false); cellSet(au.auLastError, None);
+            cellSet(ui.uiSelectedNpc, None); markDirty(m); updateCameraTarget(m);
             if (snapImmediate) snapCamToTarget(m) else ();
             if (!hadInit) {
-                vecPush(cmds, CmdSendWs(encodePlayerAction(ActOther("map"))));
-                vecPush(cmds, CmdSendWs(encodePlayerAction(ActOther("quests"))));
-                vecPush(cmds, CmdSendWs(encodePlayerAction(ActOther("inventory"))));
-                vecPush(cmds, CmdSendWs(encodePlayerAction(ActOther("arts"))))
+                vecPush(cmds, CmdSendWs(encodePlayerAction(ActOther("map")))); vecPush(cmds, CmdSendWs(encodePlayerAction(ActOther("quests"))));
+                vecPush(cmds, CmdSendWs(encodePlayerAction(ActOther("inventory")))); vecPush(cmds, CmdSendWs(encodePlayerAction(ActOther("arts"))))
             } else {
                 let prevMapId = match prevMo { Some(mo) -> mo.moMapId, None -> "" };
                 let nextMapId = match nextMo { Some(mo) -> mo.moMapId, None -> "" };
-                let foundRoom = match nextMo { Some(mo) -> optIsSome(findInMo(mo)), None -> false };
-                if (switchedMap || nextMapId != prevMapId || !foundRoom)
-                    vecPush(cmds, CmdSendWs(encodePlayerAction(ActOther("map"))))
-                else ()
+                if (switchedMap || nextMapId != prevMapId || !match nextMo { Some(mo) -> optIsSome(findInMo(mo)), None -> false })
+                    vecPush(cmds, CmdSendWs(encodePlayerAction(ActOther("map")))) else ()
             }
         },
         SmMapOverview(mo) -> {
             let prevMo = cellGet(wv.wvMapOverview);
-            let prevId = match prevMo { Some(old) -> old.moMapId, None -> "" };
-            let mapChanged = optIsNone(prevMo) || prevId != mo.moMapId;
+            let mapChanged = optIsNone(prevMo) || match prevMo { Some(old) -> old.moMapId != mo.moMapId, None -> true };
             mapInsert(wv.wvMapCache, mo.moMapId, mo);
-            if (mapChanged && cellGet(wv.wvMapSwitchRemMs) > 0.0) {
-                cellSet(wv.wvPendingMapOverview, Some(mo))
-            } else {
-                cellSet(wv.wvMapOverview, Some(mo));
-                cellSet(wv.wvPendingMapOverview, None);
-                cellSet(wv.wvMapSwitchRemMs, 0.0);
-                markDirty(m);
-                updateCameraTarget(m);
-                if (mapChanged) snapCamToTarget(m) else ()
+            if (mapChanged && cellGet(wv.wvMapSwitchRemMs) > 0.0) cellSet(wv.wvPendingMapOverview, Some(mo))
+            else {
+                cellSet(wv.wvMapOverview, Some(mo)); cellSet(wv.wvPendingMapOverview, None); cellSet(wv.wvMapSwitchRemMs, 0.0);
+                markDirty(m); updateCameraTarget(m); if (mapChanged) snapCamToTarget(m) else ()
             }
         },
         SmAttack(atk, dfd) -> {
-            let txt = atk + (if (isZh(cellGet(vp.vpLocale))) " 对 " else " attacks ") + dfd + "！";
-            cellSet(bt.btInBattle, true);
-            cellSet(ui.uiDesktopDrawer, "");
-            cellSet(ui.uiMobileTab, "world");
-            cellSet(ui.uiSelectedNpc, None);
-            pushLog("combat", txt, m)
+            cellSet(bt.btInBattle, true); cellSet(ui.uiDesktopDrawer, ""); cellSet(ui.uiMobileTab, "world"); cellSet(ui.uiSelectedNpc, None);
+            pushLog("combat", atk + (if (isZh(cellGet(vp.vpLocale))) " 对 " else " attacks ") + dfd + "！", m)
         },
         SmBattleState(bs) -> {
-            let p = bs.bsPlayer;
-            let e = bs.bsEnemy;
-            let idleQueue = optIsNone(cellGet(bt.btActiveTimeline)) && listIsEmpty(cellGet(bt.btQueue));
-            let fullPres = snapToPresentation(bs);
-            let nextPres =
-                if (idleQueue) Some(fullPres)
+            let p = bs.bsPlayer; let e = bs.bsEnemy; let fullPres = snapToPresentation(bs);
+            let nextPres = if (optIsNone(cellGet(bt.btActiveTimeline)) && listIsEmpty(cellGet(bt.btQueue))) Some(fullPres)
                 else match cellGet(bt.btPresentation) { Some(pr) -> Some(pr), None -> Some(fullPres) };
-            let curPHp = match nextPres { Some(pr) -> pr.prPlayerHp, None -> p.cbHp };
-            let curEHp = match nextPres { Some(pr) -> pr.prEnemyHp, None -> e.cbHp };
-            let pRatio = intToFloat(curPHp) / intToFloat(maxInt(1, p.cbMaxHp));
-            let eRatio = intToFloat(curEHp) / intToFloat(maxInt(1, e.cbMaxHp));
+            let pRatio = intToFloat(match nextPres { Some(pr) -> pr.prPlayerHp, None -> p.cbHp }) / intToFloat(maxInt(1, p.cbMaxHp));
+            let eRatio = intToFloat(match nextPres { Some(pr) -> pr.prEnemyHp, None -> e.cbHp }) / intToFloat(maxInt(1, e.cbMaxHp));
             let clock = cellGet(vp.vpClockMs);
-            cellSet(bt.btInBattle, true);
-            cellSet(bt.btSnap, Some(bs));
-            cellSet(bt.btCooldownSyncedMs, clock);
+            cellSet(bt.btInBattle, true); cellSet(bt.btSnap, Some(bs)); cellSet(bt.btCooldownSyncedMs, clock);
             cellSet(bt.btActionLockUntilMs, clock + maxFloat(0.0, bs.bsActionLock) * 1000.0);
-            cellSet(bt.btPresentation, nextPres);
-            cellSet(bt.btPreEventSnap, Some(fullPres));
+            cellSet(bt.btPresentation, nextPres); cellSet(bt.btPreEventSnap, Some(fullPres));
             cellSet(fx.fxPlayerHpTrail, maxFloat(cellGet(fx.fxPlayerHpTrail), pRatio));
             cellSet(fx.fxEnemyHpTrail, maxFloat(cellGet(fx.fxEnemyHpTrail), eRatio));
-            cellSet(fx.fxPlayerApAnim, p.cbApProgress);
-            cellSet(fx.fxEnemyApAnim, e.cbApProgress);
-            markDirty(m)
+            cellSet(fx.fxPlayerApAnim, p.cbApProgress); cellSet(fx.fxEnemyApAnim, e.cbApProgress); markDirty(m)
         },
         SmCombatEvent(ev) -> enqueueBattle(true, QCombat(ev, cellGet(bt.btPreEventSnap)), m, cmds),
         SmCombatSettlement(atk, dfd, win) -> enqueueBattle(cellGet(bt.btInBattle), QSettlement(atk, dfd, win), m, cmds),
         SmActiveSkillFailure(reason) -> {
-            let loc = cellGet(vp.vpLocale);
-            let txt = match reason {
-                FailNeedAp(req, cur) ->
-                    if (isZh(loc)) "行动不足：需要 " + intToStr(req) + "，当前 " + intToStr(cur) + "。"
-                    else "Need " + intToStr(req) + " AP.",
-                FailNeedQi(req, cur) ->
-                    trParams(loc, "error.not_enough_qi", [("required", intToStr(req)), ("current", intToStr(cur))]),
-                FailCooldown(s) ->
-                    if (isZh(loc)) "招式仍在冷却，还需 " + intToStr(s) + " 秒。"
-                    else "On cooldown: " + intToStr(s) + "s.",
+            let loc = cellGet(vp.vpLocale); let zh = isZh(loc);
+            pushLog("error", match reason {
+                FailNeedAp(req, cur) -> if (zh) "行动不足：需要 " + intToStr(req) + "，当前 " + intToStr(cur) + "。" else "Need " + intToStr(req) + " AP.",
+                FailNeedQi(req, cur) -> trParams(loc, "error.not_enough_qi", [("required", intToStr(req)), ("current", intToStr(cur))]),
+                FailCooldown(s) -> if (zh) "招式仍在冷却，还需 " + intToStr(s) + " 秒。" else "On cooldown: " + intToStr(s) + "s.",
                 FailMissingStatus(sts) -> {
                     let skills = match cellGet(bt.btSnap) { Some(bs) -> bs.bsActiveSkills, None -> Nil };
                     let resolveName = (sid: String) -> optOr(listHead(listFilterMap(skills, (sk) ->
-                        match listFindIndex(sk.asReqStatus, (r) -> r == sid) {
-                            Some(idx) -> Some(listNthOr(sk.asReqStatusNames, idx, sid)),
-                            None -> None,
-                        }
-                    )), sid);
-                    (if (isZh(loc)) "缺少前置状态：" else "Missing status: ") + strJoin(listMap(sts, resolveName), "、")
+                        match listFindIndex(sk.asReqStatus, (r) -> r == sid) { Some(idx) -> Some(listNthOr(sk.asReqStatusNames, idx, sid)), None -> None })), sid);
+                    (if (zh) "缺少前置状态：" else "Missing status: ") + strJoin(listMap(sts, resolveName), "、")
                 },
-                FailUnavailable(sid) -> (if (isZh(loc)) "当前无法施展：" else "Unavailable: ") + sid,
-            };
-            pushLog("error", txt, m)
+                FailUnavailable(sid) -> (if (zh) "当前无法施展：" else "Unavailable: ") + sid,
+            }, m)
         },
         SmDialogue(who, txt) -> pushLog("dialogue", who + "：「" + txt + "」", m),
         SmStory(speaker, txt) -> pushLog("story", (if (strLen(speaker) == 0) "" else "【" + speaker + "】") + txt, m),
         SmStorySequence(active) -> { cellSet(wv.wvStoryActive, active); markDirty(m) },
-        SmStoryDelay(ms) ->
-            if (cellGet(vp.vpDocHidden) || ms <= 0) ()
-            else cellSet(wv.wvStoryDelayRemMs, intToFloat(ms)),
-        SmStoryTransition(txt, durMs) -> {
-            cellSet(wv.wvTransitionBanner, Some((txt, intToFloat(maxInt(800, durMs)))));
-            pushLog("story", "—— " + txt + " ——", m)
-        },
+        SmStoryDelay(ms) -> if (!cellGet(vp.vpDocHidden) && ms > 0) cellSet(wv.wvStoryDelayRemMs, intToFloat(ms)) else (),
+        SmStoryTransition(txt, durMs) -> { cellSet(wv.wvTransitionBanner, Some((txt, intToFloat(maxInt(800, durMs))))); pushLog("story", "—— " + txt + " ——", m) },
         SmSay(who, txt) -> pushLog("say", who + "：「" + txt + "」", m),
         SmUseItem(_, txt) -> pushLog("reward", txt, m),
         SmPlayerStats(st) -> {
-            let shouldExitBattle =
-                st.psStatus != "in_battle"
-                    && pageEq(vp.vpPage, PageGame)
-                    && optIsNone(cellGet(bt.btActiveTimeline))
-                    && listIsEmpty(cellGet(bt.btQueue));
             let nowClock = cellGet(vp.vpClockMs);
             let (mergedBusy, nextBusySyncMs) = match (cellGet(hs.hsStats).psBusy, st.psBusy) {
-                (Some(prevBi), Some(newBi))
-                    if (prevBi.biAction == newBi.biAction && prevBi.biTarget == newBi.biTarget && prevBi.biCompleted == newBi.biCompleted) -> {
-                    let bestName = if (strLen(newBi.biTargetName) > 0) newBi.biTargetName else prevBi.biTargetName;
-                    (Some(MkBusyInfo {
-                        biAction: newBi.biAction, biTarget: newBi.biTarget, biTargetName: bestName,
-                        biCompleted: newBi.biCompleted, biRemaining: newBi.biRemaining,
-                        biSeconds: prevBi.biSeconds, biStepSeconds: newBi.biStepSeconds,
-                    }), cellGet(hs.hsBusySyncedAtMs))
-                },
+                (Some(prevBi), Some(newBi)) if (prevBi.biAction == newBi.biAction && prevBi.biTarget == newBi.biTarget && prevBi.biCompleted == newBi.biCompleted) ->
+                    (Some(BusyInfo {
+                        biAction: newBi.biAction, biTarget: newBi.biTarget,
+                        biTargetName: if (strLen(newBi.biTargetName) > 0) newBi.biTargetName else prevBi.biTargetName,
+                        biCompleted: newBi.biCompleted, biRemaining: newBi.biRemaining, biSeconds: prevBi.biSeconds, biStepSeconds: newBi.biStepSeconds,
+                    }), cellGet(hs.hsBusySyncedAtMs)),
                 (_, Some(newBi)) -> {
                     let stepSec = maxFloat(0.2, newBi.biStepSeconds);
-                    let startSec = if (newBi.biSeconds >= stepSec - 0.18) stepSec else newBi.biSeconds;
-                    (Some(MkBusyInfo {
+                    (Some(BusyInfo {
                         biAction: newBi.biAction, biTarget: newBi.biTarget, biTargetName: newBi.biTargetName,
                         biCompleted: newBi.biCompleted, biRemaining: newBi.biRemaining,
-                        biSeconds: startSec, biStepSeconds: stepSec,
+                        biSeconds: if (newBi.biSeconds >= stepSec - 0.18) stepSec else newBi.biSeconds, biStepSeconds: stepSec,
                     }), nowClock)
                 },
                 (_, None) -> (None, nowClock),
             };
-            let mergedStats = MkPlayerStatsInfo {
-                psHp: st.psHp, psMaxHp: st.psMaxHp, psQi: st.psQi, psMaxQi: st.psMaxQi,
-                psJing: st.psJing, psMaxJing: st.psMaxJing, psAp: st.psAp,
-                psStatus: st.psStatus, psGender: st.psGender, psAppearance: st.psAppearance,
-                psAppearanceText: st.psAppearanceText, psPortraitKey: st.psPortraitKey,
-                psStrength: st.psStrength, psAgility: st.psAgility, psVitality: st.psVitality,
-                psPotential: st.psPotential, psCombatExp: st.psCombatExp,
-                psInjuredSeconds: st.psInjuredSeconds, psCombatInsight: st.psCombatInsight,
-                psBusy: mergedBusy,
-            };
-            cellSet(hs.hsStats, mergedStats);
-            cellSet(hs.hsStatsSyncedAtMs, nowClock);
-            cellSet(hs.hsBusySyncedAtMs, nextBusySyncMs);
-            cellSet(au.auConnected, true);
-            cellSet(au.auConnecting, false);
-            cellSet(au.auSessionReplaced, false);
-            if (shouldExitBattle) cellSet(bt.btInBattle, false) else ();
+            cellSet(hs.hsStats, PlayerStatsInfo {
+                psHp: st.psHp, psMaxHp: st.psMaxHp, psQi: st.psQi, psMaxQi: st.psMaxQi, psJing: st.psJing, psMaxJing: st.psMaxJing,
+                psAp: st.psAp, psStatus: st.psStatus, psGender: st.psGender, psAppearance: st.psAppearance,
+                psAppearanceText: st.psAppearanceText, psPortraitKey: st.psPortraitKey, psStrength: st.psStrength,
+                psAgility: st.psAgility, psVitality: st.psVitality, psPotential: st.psPotential, psCombatExp: st.psCombatExp,
+                psInjuredSeconds: st.psInjuredSeconds, psCombatInsight: st.psCombatInsight, psBusy: mergedBusy,
+            });
+            cellSet(hs.hsStatsSyncedAtMs, nowClock); cellSet(hs.hsBusySyncedAtMs, nextBusySyncMs);
+            cellSet(au.auConnected, true); cellSet(au.auConnecting, false); cellSet(au.auSessionReplaced, false);
+            if (st.psStatus != "in_battle" && pageEq(vp.vpPage, PageGame) && optIsNone(cellGet(bt.btActiveTimeline)) && listIsEmpty(cellGet(bt.btQueue)))
+                cellSet(bt.btInBattle, false) else ();
             markDirty(m)
         },
         SmInventory(money, items) -> { cellSet(hs.hsMoney, money); cellSet(hs.hsInventory, items); markDirty(m) },
         SmArts(arts) -> { cellSet(hs.hsArts, arts); markDirty(m) },
         SmQuests(qs) -> { cellSet(hs.hsQuests, qs); markDirty(m) },
-        SmReward(rs) -> {
-            let parts = listMap(rs, (r) -> r.rwName + " ×" + intToStr(r.rwAmount));
-            pushLog("reward", (if (isZh(cellGet(vp.vpLocale))) "获得奖励：" else "Reward: ") + strJoin(parts, "、"), m)
-        },
+        SmReward(rs) -> pushLog("reward", (if (isZh(cellGet(vp.vpLocale))) "获得奖励：" else "Reward: ") + strJoin(listMap(rs, (r) -> r.rwName + " ×" + intToStr(r.rwAmount)), "、"), m),
         SmAuthSession(user, tok, _) -> {
-            let remMe = cellGet(au.auRememberMe);
-            let effUser = if (strLen(user) > 0) user else cellGet(au.auUsername);
-            cellSet(au.auUsername, effUser);
-            cellSet(au.auPassword, "");
-            cellSet(au.auSessionToken, if (remMe) tok else "");
-            cellSet(au.auSessionReplaced, false);
-            cellSet(au.auLastError, None);
-            markDirty(m);
-            if (remMe && strLen(tok) > 0) {
-                vecPush(cmds, CmdSaveLocal("tingfeng.sessionUser", effUser));
-                vecPush(cmds, CmdSaveLocal("tingfeng.sessionToken", tok))
-            } else vecPush(cmds, CmdSaveLocal("tingfeng.sessionToken", ""))
+            let remMe = cellGet(au.auRememberMe); let effUser = if (strLen(user) > 0) user else cellGet(au.auUsername);
+            cellSet(au.auUsername, effUser); cellSet(au.auPassword, ""); cellSet(au.auSessionToken, if (remMe) tok else "");
+            cellSet(au.auSessionReplaced, false); cellSet(au.auLastError, None); markDirty(m);
+            if (remMe && strLen(tok) > 0) { vecPush(cmds, CmdSaveLocal("tingfeng.sessionUser", effUser)); vecPush(cmds, CmdSaveLocal("tingfeng.sessionToken", tok)) }
+            else vecPush(cmds, CmdSaveLocal("tingfeng.sessionToken", ""))
         },
         SmSaveSync(tsMs, msgKeyOpt) -> {
-            let zh = isZh(cellGet(vp.vpLocale));
-            if (tsMs > 0.0) cellSet(hs.hsLastSavedAtMs, tsMs) else ();
+            let zh = isZh(cellGet(vp.vpLocale)); if (tsMs > 0.0) cellSet(hs.hsLastSavedAtMs, tsMs) else ();
             match msgKeyOpt {
                 Some("save_success") -> {
                     cellSet(hs.hsSaveNotice, Some(if (zh) "角色状态已存档。" else "Character state saved."));
@@ -894,730 +536,395 @@ def applyServerMessageNow(msg: ServerMsg, m: ClientModel, cmds: Vec ClientCmd): 
             }
         },
         SmSessionReplaced -> {
-            let zh = isZh(cellGet(vp.vpLocale));
-            let msgTxt = if (zh) "账号已在别处登录，当前连接已断开。" else "Account signed in elsewhere. Disconnected.";
-            cellSet(au.auConnected, false);
-            cellSet(au.auConnecting, false);
-            cellSet(au.auPassword, "");
-            cellSet(au.auSessionToken, "");
-            cellSet(au.auAuthMode, "login");
-            cellSet(au.auSessionReplaced, true);
-            cellSet(au.auLastError, Some(msgTxt));
-            pushLog("error", msgTxt, m)
+            let msgTxt = if (isZh(cellGet(vp.vpLocale))) "账号已在别处登录，当前连接已断开。" else "Account signed in elsewhere. Disconnected.";
+            cellSet(au.auConnected, false); cellSet(au.auConnecting, false); cellSet(au.auPassword, ""); cellSet(au.auSessionToken, "");
+            cellSet(au.auAuthMode, "login"); cellSet(au.auSessionReplaced, true); cellSet(au.auLastError, Some(msgTxt)); pushLog("error", msgTxt, m)
         },
         SmSystem(code, params) -> pushLog("system", formatSystemMsg(cellGet(vp.vpLocale), code, params), m),
         SmError(code, params) -> {
-            let txt = formatErrorMsg(cellGet(vp.vpLocale), code, params);
-            let expired = code == "session_expired";
+            let txt = formatErrorMsg(cellGet(vp.vpLocale), code, params); let expired = code == "session_expired";
             cellSet(au.auConnecting, false);
             if (expired) { cellSet(au.auSessionToken, ""); cellSet(au.auAuthMode, "login") } else ();
-            cellSet(au.auLastError, Some(txt));
-            pushLog("error", txt, m);
+            cellSet(au.auLastError, Some(txt)); pushLog("error", txt, m);
             if (expired) vecPush(cmds, CmdSaveLocal("tingfeng.sessionToken", "")) else ()
         },
         SmIgnored(_) -> (),
     }
 }
 
-def drainStoryQueue(m: ClientModel, cmds: Vec ClientCmd): Void = {
-    let wv = m.cmWorld;
-    match cellGet(wv.wvStoryQueue) {
-        Nil -> cellSet(wv.wvStoryDelayRemMs, 0.0),
-        Cons(sm, rest) -> {
-            cellSet(wv.wvStoryQueue, rest);
-            cellSet(wv.wvStoryDelayRemMs, 0.0);
-            match sm { SmStoryDelay(_) -> (), _ -> applyServerMessageNow(sm, m, cmds) };
-            drainStoryQueue(m, cmds)
-        },
-    }
+def drainStoryQueue(m: ClientModel, cmds: Vec ClientCmd): Void = match cellGet(m.cmWorld.wvStoryQueue) {
+    Nil -> cellSet(m.cmWorld.wvStoryDelayRemMs, 0.0),
+    Cons(sm, rest) -> {
+        cellSet(m.cmWorld.wvStoryQueue, rest); cellSet(m.cmWorld.wvStoryDelayRemMs, 0.0);
+        match sm { SmStoryDelay(_) -> (), _ -> applyServerMessageNow(sm, m, cmds) }; drainStoryQueue(m, cmds)
+    },
 }
-
-def popStoryQueueLoop(m: ClientModel, cmds: Vec ClientCmd): Void = {
-    let wv = m.cmWorld;
-    match cellGet(wv.wvStoryQueue) {
-        Nil -> (),
-        Cons(SmStoryDelay(ms), rest) -> {
-            cellSet(wv.wvStoryQueue, rest);
-            if (ms > 0) cellSet(wv.wvStoryDelayRemMs, intToFloat(ms))
-            else { cellSet(wv.wvStoryDelayRemMs, 0.0); popStoryQueueLoop(m, cmds) }
-        },
-        Cons(sm, rest) -> {
-            cellSet(wv.wvStoryQueue, rest);
-            cellSet(wv.wvStoryDelayRemMs, 0.0);
-            applyServerMessageNow(sm, m, cmds);
-            if (cellGet(wv.wvStoryDelayRemMs) > 0.0) () else popStoryQueueLoop(m, cmds)
-        },
-    }
+def popStoryQueueLoop(m: ClientModel, cmds: Vec ClientCmd): Void = match cellGet(m.cmWorld.wvStoryQueue) {
+    Nil -> (),
+    Cons(SmStoryDelay(ms), rest) -> {
+        cellSet(m.cmWorld.wvStoryQueue, rest);
+        if (ms > 0) cellSet(m.cmWorld.wvStoryDelayRemMs, intToFloat(ms)) else { cellSet(m.cmWorld.wvStoryDelayRemMs, 0.0); popStoryQueueLoop(m, cmds) }
+    },
+    Cons(sm, rest) -> {
+        cellSet(m.cmWorld.wvStoryQueue, rest); cellSet(m.cmWorld.wvStoryDelayRemMs, 0.0); applyServerMessageNow(sm, m, cmds);
+        if (cellGet(m.cmWorld.wvStoryDelayRemMs) <= 0.0) popStoryQueueLoop(m, cmds) else ()
+    },
 }
-
 def stepStoryQueue(dtMs: Float, m: ClientModel, cmds: Vec ClientCmd): Void = {
-    let wv = m.cmWorld;
-    let rem = cellGet(wv.wvStoryDelayRemMs);
-    if (rem <= 0.0 && listIsEmpty(cellGet(wv.wvStoryQueue))) ()
-    else if (rem > dtMs) cellSet(wv.wvStoryDelayRemMs, rem - dtMs)
-    else { cellSet(wv.wvStoryDelayRemMs, 0.0); popStoryQueueLoop(m, cmds) }
+    let rem = cellGet(m.cmWorld.wvStoryDelayRemMs);
+    if (rem <= 0.0 && listIsEmpty(cellGet(m.cmWorld.wvStoryQueue))) ()
+    else if (rem > dtMs) cellSet(m.cmWorld.wvStoryDelayRemMs, rem - dtMs)
+    else { cellSet(m.cmWorld.wvStoryDelayRemMs, 0.0); popStoryQueueLoop(m, cmds) }
 }
 
 pub def applyServerMessage(msg: ServerMsg, m: ClientModel): List ClientCmd = {
     let wv = m.cmWorld;
-    if (!cellGet(m.cmVp.vpDocHidden)
-        && isStorySequencedMsg(msg)
-        && (cellGet(wv.wvStoryDelayRemMs) > 0.0 || !listIsEmpty(cellGet(wv.wvStoryQueue)))) {
-        cellSet(wv.wvStoryQueue, listAppend(cellGet(wv.wvStoryQueue), [msg]));
-        Nil
-    } else {
-        let cmds: Vec ClientCmd = vecNew();
-        applyServerMessageNow(msg, m, cmds);
-        vecToList(cmds)
-    }
+    if (!cellGet(m.cmVp.vpDocHidden) && isStorySequencedMsg(msg) && (cellGet(wv.wvStoryDelayRemMs) > 0.0 || !listIsEmpty(cellGet(wv.wvStoryQueue)))) {
+        cellSet(wv.wvStoryQueue, listAppend(cellGet(wv.wvStoryQueue), [msg])); Nil
+    } else { let cmds: Vec ClientCmd = vecNew(); applyServerMessageNow(msg, m, cmds); vecToList(cmds) }
 }
-
 pub def setDocumentHidden(hidden: Bool, m: ClientModel): List ClientCmd = {
-    cellSet(m.cmVp.vpDocHidden, hidden);
-    markDirty(m);
-    if (hidden) {
-        let cmds: Vec ClientCmd = vecNew();
-        drainStoryQueue(m, cmds);
-        drainImmediately(m, cmds);
-        vecToList(cmds)
-    } else Nil
+    cellSet(m.cmVp.vpDocHidden, hidden); markDirty(m);
+    if (hidden) { let cmds: Vec ClientCmd = vecNew(); drainStoryQueue(m, cmds); drainImmediately(m, cmds); vecToList(cmds) } else Nil
 }
 
-// ============================================================================
 // Per-Frame Simulation Step (`stepClientFrame`) — 0-alloc idle fast path
-// ============================================================================
-
 def stepBattleTimeline(stepMs: Float, m: ClientModel, cmds: Vec ClientCmd): Void = {
     let bt = m.cmBattle;
     match cellGet(bt.btActiveTimeline) {
         None -> (),
         Some(tl) -> {
-            let nextElapsed = cellGet(bt.btTimelineElapsedMs) + stepMs;
-            let clamped = minFloat(tl.tlDurationMs, nextElapsed);
-            cellSet(bt.btTimelineElapsedMs, clamped);
-            commitHitsUpTo(clamped, m, cmds);
+            let nextElapsed = cellGet(bt.btTimelineElapsedMs) + stepMs; let clamped = minFloat(tl.tlDurationMs, nextElapsed);
+            cellSet(bt.btTimelineElapsedMs, clamped); commitHitsUpTo(clamped, m, cmds);
             if (nextElapsed < tl.tlDurationMs) ()
-            else if (tl.tlKind == "settlement") {
-                cellSet(bt.btInBattle, false);
-                cellSet(bt.btSnap, None);
-                cellSet(bt.btPresentation, None);
-                cellSet(bt.btActiveTimeline, None);
-                cellSet(bt.btTimelineElapsedMs, 0.0);
-                markDirty(m);
-                if (pageEq(m.cmVp.vpPage, PageGame))
-                    vecPush(cmds, CmdSendWs(encodePlayerAction(ActOther("view"))))
-                else ()
-            } else {
-                cellSet(bt.btActiveTimeline, None);
-                cellSet(bt.btTimelineElapsedMs, 0.0);
-                startNextBattleItem(m, cmds)
-            }
+            else if (tl.tlKind == "settlement") finishSettlement(m, cmds)
+            else { cellSet(bt.btActiveTimeline, None); cellSet(bt.btTimelineElapsedMs, 0.0); startNextBattleItem(m, cmds) }
         },
     }
 }
-
 def snapHasActiveCooldown(mSnap: Option BattleSnap, nowMs: Float, syncedMs: Float): Bool = match mSnap {
     None -> false,
-    Some(bs) -> {
-        let ageSec = maxFloat(0.0, (nowMs - syncedMs) / 1000.0);
-        optIsSome(listFind(vecToList(mapValues(bs.bsCooldowns)), (rem) -> rem - ageSec > 0.0))
-    },
+    Some(bs) -> { let ageSec = maxFloat(0.0, (nowMs - syncedMs) / 1000.0); optIsSome(listFind(vecToList(mapValues(bs.bsCooldowns)), (rem) -> rem - ageSec > 0.0)) },
+}
+def hpRatiosOf(mPres: Option PresentationState, mSnap: Option BattleSnap, stats: PlayerStatsInfo): (Float, Float) = match (mPres, mSnap) {
+    (Some(pr), Some(bs)) -> (intToFloat(pr.prPlayerHp) / intToFloat(maxInt(1, bs.bsPlayer.cbMaxHp)), intToFloat(pr.prEnemyHp) / intToFloat(maxInt(1, bs.bsEnemy.cbMaxHp))),
+    _ -> (intToFloat(stats.psHp) / intToFloat(maxInt(1, stats.psMaxHp)), 1.0),
 }
 
 pub def stepClientFrame(rawDtMs: Float, rawW: Float, rawH: Float, m: ClientModel): List ClientCmd = {
-    let dtSec = clampFloat(0.001, 0.25, rawDtMs / 1000.0);
-    let dtMs = dtSec * 1000.0;
-    let w = maxFloat(320.0, rawW);
-    let h = maxFloat(220.0, rawH);
-    let vp = m.cmVp;
-    let wv = m.cmWorld;
-    let bt = m.cmBattle;
-    let fx = m.cmFx;
-    let cam = m.cmCam;
-    let hs = m.cmHero;
-    let nowMs = cellGet(vp.vpClockMs) + dtMs;
-    let stats0 = cellGet(hs.hsStats);
-
-    let pRatio0 = match (cellGet(bt.btPresentation), cellGet(bt.btSnap)) {
-        (Some(pr), Some(bs)) -> intToFloat(pr.prPlayerHp) / intToFloat(maxInt(1, bs.bsPlayer.cbMaxHp)),
-        _ -> intToFloat(stats0.psHp) / intToFloat(maxInt(1, stats0.psMaxHp)),
-    };
-    let eRatio0 = match (cellGet(bt.btPresentation), cellGet(bt.btSnap)) {
-        (Some(pr), Some(bs)) -> intToFloat(pr.prEnemyHp) / intToFloat(maxInt(1, bs.bsEnemy.cbMaxHp)),
-        _ -> 1.0,
-    };
-    let idleFast =
-        cellGet(vp.vpWidth) == w && cellGet(vp.vpHeight) == h
-            && !cellGet(wv.wvStoryActive)
-            && listIsEmpty(cellGet(wv.wvStoryQueue))
-            && optIsNone(cellGet(wv.wvTransitionBanner))
-            && !cellGet(bt.btInBattle)
-            && listIsEmpty(cellGet(bt.btQueue))
-            && optIsNone(cellGet(bt.btActiveTimeline))
-            && cellGet(fx.fxPlayerHpTrail) == pRatio0
-            && cellGet(fx.fxEnemyHpTrail) == eRatio0
-            && cellGet(fx.fxPlayerHitFlashMs) <= 0.0
-            && cellGet(fx.fxEnemyHitFlashMs) <= 0.0
-            && listIsEmpty(cellGet(fx.fxParticles))
-            && !(cellGet(fx.fxShockPower) > 0.05 && cellGet(fx.fxShockAge) < 0.44)
-            && absFloat(cellGet(cam.targetCamX) - cellGet(cam.camX)) <= 0.05
-            && absFloat(cellGet(cam.targetCamY) - cellGet(cam.camY)) <= 0.05
-            && cellGet(wv.wvMapSwitchRemMs) <= 0.0
-            && optIsNone(cellGet(wv.wvPendingMapOverview))
-            && optIsNone(stats0.psBusy)
-            && stats0.psInjuredSeconds <= 0;
-    if (idleFast) {
-        cellSet(vp.vpClockMs, nowMs);
-        Nil
-    } else {
+    let dtSec = clampFloat(0.001, 0.25, rawDtMs / 1000.0); let dtMs = dtSec * 1000.0;
+    let w = maxFloat(320.0, rawW); let h = maxFloat(220.0, rawH);
+    let vp = m.cmVp; let wv = m.cmWorld; let bt = m.cmBattle; let fx = m.cmFx; let cam = m.cmCam; let hs = m.cmHero;
+    let nowMs = cellGet(vp.vpClockMs) + dtMs; let stats0 = cellGet(hs.hsStats);
+    let (pRatio0, eRatio0) = hpRatiosOf(cellGet(bt.btPresentation), cellGet(bt.btSnap), stats0);
+    let idleFast = cellGet(vp.vpWidth) == w && cellGet(vp.vpHeight) == h && !cellGet(wv.wvStoryActive)
+        && listIsEmpty(cellGet(wv.wvStoryQueue)) && optIsNone(cellGet(wv.wvTransitionBanner))
+        && !cellGet(bt.btInBattle) && listIsEmpty(cellGet(bt.btQueue)) && optIsNone(cellGet(bt.btActiveTimeline))
+        && cellGet(fx.fxPlayerHpTrail) == pRatio0 && cellGet(fx.fxEnemyHpTrail) == eRatio0
+        && cellGet(fx.fxPlayerHitFlashMs) <= 0.0 && cellGet(fx.fxEnemyHitFlashMs) <= 0.0
+        && listIsEmpty(cellGet(fx.fxParticles)) && !(cellGet(fx.fxShockPower) > 0.05 && cellGet(fx.fxShockAge) < 0.44)
+        && absFloat(cellGet(cam.targetCamX) - cellGet(cam.camX)) <= 0.05 && absFloat(cellGet(cam.targetCamY) - cellGet(cam.camY)) <= 0.05
+        && cellGet(wv.wvMapSwitchRemMs) <= 0.0 && optIsNone(cellGet(wv.wvPendingMapOverview))
+        && optIsNone(stats0.psBusy) && stats0.psInjuredSeconds <= 0;
+    if (idleFast) { cellSet(vp.vpClockMs, nowMs); Nil }
+    else {
         let camAlpha = if (cellGet(vp.vpReducedMotion)) 1.0 else 1.0 - exp(-14.0 * dtSec);
-        cellSet(vp.vpWidth, w);
-        cellSet(vp.vpHeight, h);
-        cellSet(vp.vpClockMs, nowMs);
-
+        cellSet(vp.vpWidth, w); cellSet(vp.vpHeight, h); cellSet(vp.vpClockMs, nowMs);
         let cmds: Vec ClientCmd = vecNew();
-        let effDtMs = if (cellGet(m.cmLab.labPaused)) 0.0 else dtMs * cellGet(m.cmLab.labSpeed);
         stepStoryQueue(dtMs, m, cmds);
-        stepBattleTimeline(effDtMs, m, cmds);
+        stepBattleTimeline(if (cellGet(m.cmLab.labPaused)) 0.0 else dtMs * cellGet(m.cmLab.labSpeed), m, cmds);
 
-        let statsA = cellGet(hs.hsStats);
-        let mPres = cellGet(bt.btPresentation);
-        let mSnap = cellGet(bt.btSnap);
-        let pCurRatio = match (mPres, mSnap) {
-            (Some(pr), Some(bs)) -> intToFloat(pr.prPlayerHp) / intToFloat(maxInt(1, bs.bsPlayer.cbMaxHp)),
-            _ -> intToFloat(statsA.psHp) / intToFloat(maxInt(1, statsA.psMaxHp)),
-        };
-        let eCurRatio = match (mPres, mSnap) {
-            (Some(pr), Some(bs)) -> intToFloat(pr.prEnemyHp) / intToFloat(maxInt(1, bs.bsEnemy.cbMaxHp)),
-            _ -> 1.0,
-        };
+        let statsA = cellGet(hs.hsStats); let mSnap = cellGet(bt.btSnap);
+        let (pCurRatio, eCurRatio) = hpRatiosOf(cellGet(bt.btPresentation), mSnap, statsA);
         let stepTrail = (cur: Float, tgt: Float) -> if (cur > tgt) maxFloat(tgt, cur - dtSec * 0.42) else tgt;
-        let pTrail0 = cellGet(fx.fxPlayerHpTrail);
-        let eTrail0 = cellGet(fx.fxEnemyHpTrail);
-        let pTrail1 = stepTrail(pTrail0, pCurRatio);
-        let eTrail1 = stepTrail(eTrail0, eCurRatio);
+        let pTrail0 = cellGet(fx.fxPlayerHpTrail); let eTrail0 = cellGet(fx.fxEnemyHpTrail);
+        let pTrail1 = stepTrail(pTrail0, pCurRatio); let eTrail1 = stepTrail(eTrail0, eCurRatio);
 
-        let (pAgi, eAgi) = match mSnap {
-            Some(bs) -> (intToFloat(bs.bsPlayer.cbAgility), intToFloat(bs.bsEnemy.cbAgility)),
-            None -> (intToFloat(statsA.psAgility), apBaselineAgility()),
-        };
-        let inBattle = cellGet(bt.btInBattle);
-        let labPaused = cellGet(m.cmLab.labPaused);
-        let mTl = cellGet(bt.btActiveTimeline);
+        let (pAgi, eAgi) = match mSnap { Some(bs) -> (intToFloat(bs.bsPlayer.cbAgility), intToFloat(bs.bsEnemy.cbAgility)), None -> (intToFloat(statsA.psAgility), apBaselineAgility()) };
+        let inBattle = cellGet(bt.btInBattle); let labPaused = cellGet(m.cmLab.labPaused); let mTl = cellGet(bt.btActiveTimeline);
         let canGrowAp = inBattle && !labPaused && optIsNone(mTl) && nowMs >= cellGet(bt.btActionLockUntilMs);
-        let stepAp = (cur: Float, agi: Float) ->
-            if (canGrowAp) {
-                if (cur >= 99.9) 100.0
-                else minFloat(99.0, cur + maxFloat(1.0, agi) * apGainPerAgilitySecond() * dtSec)
-            } else cur;
-        let pAp0 = cellGet(fx.fxPlayerApAnim);
-        let eAp0 = cellGet(fx.fxEnemyApAnim);
-        let pAp1 = stepAp(pAp0, pAgi);
-        let eAp1 = stepAp(eAp0, eAgi);
+        let stepAp = (cur: Float, agi: Float) -> if (canGrowAp) (if (cur >= 99.9) 100.0 else minFloat(99.0, cur + maxFloat(1.0, agi) * apGainPerAgilitySecond() * dtSec)) else cur;
+        let pAp0 = cellGet(fx.fxPlayerApAnim); let eAp0 = cellGet(fx.fxEnemyApAnim);
+        let pAp1 = stepAp(pAp0, pAgi); let eAp1 = stepAp(eAp0, eAgi);
 
-        let pFlash0 = cellGet(fx.fxPlayerHitFlashMs);
-        let eFlash0 = cellGet(fx.fxEnemyHitFlashMs);
-        let pFlash1 = maxFloat(0.0, pFlash0 - dtMs);
-        let eFlash1 = maxFloat(0.0, eFlash0 - dtMs);
-        let flashEnded = (pFlash0 > 0.0 && pFlash1 <= 0.0) || (eFlash0 > 0.0 && eFlash1 <= 0.0);
-
+        let pFlash0 = cellGet(fx.fxPlayerHitFlashMs); let eFlash0 = cellGet(fx.fxEnemyHitFlashMs);
+        let pFlash1 = maxFloat(0.0, pFlash0 - dtMs); let eFlash1 = maxFloat(0.0, eFlash0 - dtMs);
         let prevBanner = cellGet(wv.wvTransitionBanner);
-        let nextBanner = match prevBanner {
-            None -> None,
-            Some((txt, remMs)) -> { let rNext = remMs - dtMs; if (rNext <= 0.0) None else Some((txt, rNext)) },
-        };
-        let bannerChanged = optIsSome(prevBanner) != optIsSome(nextBanner);
-
+        let nextBanner = match prevBanner { None -> None, Some((txt, remMs)) -> if (remMs - dtMs <= 0.0) None else Some((txt, remMs - dtMs)) };
         let prevParts = cellGet(fx.fxParticles);
-        let liveParts = listFilter(
-            listMap(prevParts, (p) -> MkInkParticle {
-                ipX: p.ipX + p.ipVx * dtSec, ipY: p.ipY + p.ipVy * dtSec,
-                ipVx: p.ipVx * (1.0 - 3.2 * dtSec), ipVy: p.ipVy + 340.0 * dtSec,
-                ipRadius: p.ipRadius, ipLife: p.ipLife + dtSec, ipMaxLife: p.ipMaxLife, ipColor: p.ipColor,
-            }),
-            (p) -> p.ipLife < p.ipMaxLife
-        );
+        let liveParts = listFilter(listMap(prevParts, (p) -> InkParticle {
+            ipX: p.ipX + p.ipVx * dtSec, ipY: p.ipY + p.ipVy * dtSec, ipVx: p.ipVx * (1.0 - 3.2 * dtSec),
+            ipVy: p.ipVy + 340.0 * dtSec, ipRadius: p.ipRadius, ipLife: p.ipLife + dtSec, ipMaxLife: p.ipMaxLife, ipColor: p.ipColor,
+        }), (p) -> p.ipLife < p.ipMaxLife);
 
-        let busyActive = match statsA.psBusy {
-            Some(bi) -> bi.biSeconds * 1000.0 - (nowMs - cellGet(hs.hsBusySyncedAtMs)) > -100.0,
-            None -> false,
-        };
-        let injuredActive =
-            statsA.psInjuredSeconds > 0
-                && intToFloat(statsA.psInjuredSeconds) * 1000.0 - (nowMs - cellGet(hs.hsStatsSyncedAtMs)) > -100.0;
-        let battleTimerActive =
-            inBattle && !labPaused
-                && (nowMs < cellGet(bt.btActionLockUntilMs) || snapHasActiveCooldown(mSnap, nowMs, cellGet(bt.btCooldownSyncedMs)));
-        let hasLiveTimers = battleTimerActive || busyActive || injuredActive;
-        let syncIntervalMs =
-            if (busyActive) { if (strLen(cellGet(m.cmUi.uiDesktopDrawer)) > 0) 90.0 else 250.0 }
-            else if (battleTimerActive) 100.0 else 300.0;
-        let tickSyncDue = hasLiveTimers && (nowMs - cellGet(vp.vpLastSyncTickMs) >= syncIntervalMs);
+        let busyActive = match statsA.psBusy { Some(bi) -> bi.biSeconds * 1000.0 - (nowMs - cellGet(hs.hsBusySyncedAtMs)) > -100.0, None -> false };
+        let injuredActive = statsA.psInjuredSeconds > 0 && intToFloat(statsA.psInjuredSeconds) * 1000.0 - (nowMs - cellGet(hs.hsStatsSyncedAtMs)) > -100.0;
+        let battleTimerActive = inBattle && !labPaused && (nowMs < cellGet(bt.btActionLockUntilMs) || snapHasActiveCooldown(mSnap, nowMs, cellGet(bt.btCooldownSyncedMs)));
+        let syncIntervalMs = if (busyActive) (if (strLen(cellGet(m.cmUi.uiDesktopDrawer)) > 0) 90.0 else 250.0) else if (battleTimerActive) 100.0 else 300.0;
+        let tickSyncDue = (battleTimerActive || busyActive || injuredActive) && (nowMs - cellGet(vp.vpLastSyncTickMs) >= syncIntervalMs);
         if (tickSyncDue) cellSet(vp.vpLastSyncTickMs, nowMs) else ();
 
-        let cx0 = cellGet(cam.camX);
-        let cy0 = cellGet(cam.camY);
-        let tx0 = cellGet(cam.targetCamX);
-        let ty0 = cellGet(cam.targetCamY);
-        let cx1 = cx0 + (tx0 - cx0) * camAlpha;
-        let cy1 = cy0 + (ty0 - cy0) * camAlpha;
+        let tx0 = cellGet(cam.targetCamX); let ty0 = cellGet(cam.targetCamY);
+        let cx1 = cellGet(cam.camX) + (tx0 - cellGet(cam.camX)) * camAlpha;
+        let cy1 = cellGet(cam.camY) + (ty0 - cellGet(cam.camY)) * camAlpha;
         let camMoving = absFloat(tx0 - cx1) > 0.05 || absFloat(ty0 - cy1) > 0.05;
         let prevSwitchRem = cellGet(wv.wvMapSwitchRemMs);
         let switchRem1 = if (prevSwitchRem > 0.0) maxFloat(0.0, prevSwitchRem - dtMs) else 0.0;
-        let switchReady = prevSwitchRem > 0.0 && (switchRem1 <= 0.0 || !camMoving);
-        let mapSwitchedNow = match (switchReady, cellGet(wv.wvPendingMapOverview)) {
+        let mapSwitchedNow = match (prevSwitchRem > 0.0 && (switchRem1 <= 0.0 || !camMoving), cellGet(wv.wvPendingMapOverview)) {
             (true, Some(pendMo)) -> {
                 let (nx, ny) = worldPosFromGrid(pendMo.moCurrentPos);
-                cellSet(wv.wvMapOverview, Some(pendMo));
-                cellSet(wv.wvPendingMapOverview, None);
-                cellSet(wv.wvMapSwitchRemMs, 0.0);
-                cellSet(cam.camX, nx); cellSet(cam.camY, ny);
-                cellSet(cam.targetCamX, nx); cellSet(cam.targetCamY, ny);
-                true
+                cellSet(wv.wvMapOverview, Some(pendMo)); cellSet(wv.wvPendingMapOverview, None); cellSet(wv.wvMapSwitchRemMs, 0.0);
+                cellSet(cam.camX, nx); cellSet(cam.camY, ny); cellSet(cam.targetCamX, nx); cellSet(cam.targetCamY, ny); true
             },
-            (true, None) -> {
-                cellSet(wv.wvMapSwitchRemMs, 0.0);
-                cellSet(cam.camX, cx1); cellSet(cam.camY, cy1);
-                false
-            },
-            _ -> {
-                cellSet(wv.wvMapSwitchRemMs, switchRem1);
-                cellSet(cam.camX, cx1); cellSet(cam.camY, cy1);
-                false
-            },
+            (true, None) -> { cellSet(wv.wvMapSwitchRemMs, 0.0); cellSet(cam.camX, cx1); cellSet(cam.camY, cy1); false },
+            _ -> { cellSet(wv.wvMapSwitchRemMs, switchRem1); cellSet(cam.camX, cx1); cellSet(cam.camY, cy1); false },
         };
-        let shockAge0 = cellGet(fx.fxShockAge);
-        let shockPower0 = cellGet(fx.fxShockPower);
-        cellSet(wv.wvTransitionBanner, nextBanner);
-        cellSet(fx.fxPlayerHpTrail, pTrail1);
-        cellSet(fx.fxEnemyHpTrail, eTrail1);
-        cellSet(fx.fxPlayerApAnim, pAp1);
-        cellSet(fx.fxEnemyApAnim, eAp1);
-        cellSet(fx.fxPlayerHitFlashMs, pFlash1);
-        cellSet(fx.fxEnemyHitFlashMs, eFlash1);
-        cellSet(fx.fxParticles, liveParts);
-        cellSet(fx.fxShockAge, minFloat(99.0, shockAge0 + dtSec));
+        let shockAge0 = cellGet(fx.fxShockAge); let shockPower0 = cellGet(fx.fxShockPower);
+        cellSet(wv.wvTransitionBanner, nextBanner); cellSet(fx.fxPlayerHpTrail, pTrail1); cellSet(fx.fxEnemyHpTrail, eTrail1);
+        cellSet(fx.fxPlayerApAnim, pAp1); cellSet(fx.fxEnemyApAnim, eAp1); cellSet(fx.fxPlayerHitFlashMs, pFlash1);
+        cellSet(fx.fxEnemyHitFlashMs, eFlash1); cellSet(fx.fxParticles, liveParts); cellSet(fx.fxShockAge, minFloat(99.0, shockAge0 + dtSec));
 
-        let frameAnim =
-            (optIsSome(mTl) && !labPaused)
-                || (pTrail1 != pTrail0 || eTrail1 != eTrail0)
-                || (pAp1 != pAp0 || eAp1 != eAp0)
-                || (pFlash0 > 0.0 || eFlash0 > 0.0 || flashEnded)
-                || (optIsSome(prevBanner) || bannerChanged)
-                || (!listIsEmpty(prevParts) || !listIsEmpty(liveParts))
-                || (shockPower0 > 0.05 && shockAge0 < 0.44)
-                || tickSyncDue || camMoving || prevSwitchRem > 0.0 || mapSwitchedNow;
-        if (frameAnim) markDirty(m) else ();
+        if ((optIsSome(mTl) && !labPaused) || pTrail1 != pTrail0 || eTrail1 != eTrail0 || pAp1 != pAp0 || eAp1 != eAp0
+            || pFlash0 > 0.0 || eFlash0 > 0.0 || optIsSome(prevBanner) || !listIsEmpty(prevParts) || !listIsEmpty(liveParts)
+            || (shockPower0 > 0.05 && shockAge0 < 0.44) || tickSyncDue || camMoving || prevSwitchRem > 0.0 || mapSwitchedNow)
+            markDirty(m) else ();
         vecToList(cmds)
     }
 }
 
-// ============================================================================
 // Pointer, Scroll, IME, Keyboard & Camera Controls
-// ============================================================================
-
 pub def isCameraPanned(m: ClientModel): Bool =
-    absFloat(cellGet(m.cmCam.panX)) > 6.0
-        || absFloat(cellGet(m.cmCam.panY)) > 6.0
-        || absFloat(cellGet(m.cmCam.mapZoom) - 1.0) > 0.04
+    absFloat(cellGet(m.cmCam.panX)) > 6.0 || absFloat(cellGet(m.cmCam.panY)) > 6.0 || absFloat(cellGet(m.cmCam.mapZoom) - 1.0) > 0.04
 
 pub def panCameraBy(dx: Float, dy: Float, m: ClientModel): Void =
-    if (cellGet(m.cmBattle.btInBattle) || !pageEq(m.cmVp.vpPage, PageGame)) ()
-    else {
+    if (!cellGet(m.cmBattle.btInBattle) && pageEq(m.cmVp.vpPage, PageGame)) {
         let wasPanned = isCameraPanned(m);
         cellSet(m.cmCam.panX, clampFloat(-900.0, 900.0, cellGet(m.cmCam.panX) + dx));
         cellSet(m.cmCam.panY, clampFloat(-700.0, 700.0, cellGet(m.cmCam.panY) + dy));
         if (isCameraPanned(m) != wasPanned) markDirty(m) else ()
-    }
+    } else ()
 
 pub def zoomCameraBy(factor: Float, m: ClientModel): Void =
-    if (cellGet(m.cmBattle.btInBattle) || !pageEq(m.cmVp.vpPage, PageGame)) ()
-    else {
+    if (!cellGet(m.cmBattle.btInBattle) && pageEq(m.cmVp.vpPage, PageGame)) {
         let wasPanned = isCameraPanned(m);
         cellSet(m.cmCam.mapZoom, clampFloat(0.58, 1.75, cellGet(m.cmCam.mapZoom) * factor));
         if (isCameraPanned(m) != wasPanned) markDirty(m) else ()
-    }
+    } else ()
 
-pub def resetCameraPan(m: ClientModel): Void = {
-    cellSet(m.cmCam.panX, 0.0);
-    cellSet(m.cmCam.panY, 0.0);
-    cellSet(m.cmCam.mapZoom, 1.0);
-    markDirty(m)
-}
-
-def optStrEq(a: Option String, b: Option String): Bool = match (a, b) {
-    (None, None) -> true,
-    (Some(x), Some(y)) -> x == y,
-    _ -> false,
-}
+pub def resetCameraPan(m: ClientModel): Void = { cellSet(m.cmCam.panX, 0.0); cellSet(m.cmCam.panY, 0.0); cellSet(m.cmCam.mapZoom, 1.0); markDirty(m) }
+def optStrEq(a: Option String, b: Option String): Bool = match (a, b) { (None, None) -> true, (Some(x), Some(y)) -> x == y, _ -> false }
+def sendAct(act: PlayerAction): List ClientCmd = [CmdSendWs(encodePlayerAction(act))]
 
 pub def handleTextInput(inpId: String, val: String, m: ClientModel): Void =
     if (inpId == "login") cellSet(m.cmAuth.auUsername, val)
     else if (inpId == "password") cellSet(m.cmAuth.auPassword, val)
-    else if (inpId == "say") cellSet(m.cmUi.uiSayDraft, val)
-    else ()
+    else if (inpId == "say") cellSet(m.cmUi.uiSayDraft, val) else ()
 
 pub def handleTextSubmit(inpId: String, m: ClientModel): List ClientCmd =
-    if (inpId == "login" || inpId == "password") {
-        let cs =
-            if (cellGet(m.cmAuth.auLoginMode) == "create") handleUiAction("create_step", "1", "", m)
-            else handleUiAction("login_submit", cellGet(m.cmAuth.auUsername), if (cellGet(m.cmAuth.auDevReset)) "reset" else "auth", m);
-        Cons(CmdBlurInput, cs)
-    } else if (inpId == "say") {
-        let txt = utf8Trim(cellGet(m.cmUi.uiSayDraft));
-        cellSet(m.cmUi.uiSayDraft, "");
-        if (strLen(txt) == 0) [CmdBlurInput]
-        else [CmdBlurInput, CmdSendWs(encodePlayerAction(ActSay(txt)))]
+    if (inpId == "login" || inpId == "password") Cons(CmdBlurInput,
+        if (cellGet(m.cmAuth.auLoginMode) == "create") handleUiAction("create_step", "1", "", m)
+        else handleUiAction("login_submit", cellGet(m.cmAuth.auUsername), if (cellGet(m.cmAuth.auDevReset)) "reset" else "auth", m))
+    else if (inpId == "say") {
+        let txt = utf8Trim(cellGet(m.cmUi.uiSayDraft)); cellSet(m.cmUi.uiSayDraft, "");
+        if (strLen(txt) == 0) [CmdBlurInput] else [CmdBlurInput, CmdSendWs(encodePlayerAction(ActSay(txt)))]
     } else Nil
 
 pub def handleKeyDown(key: String, m: ClientModel): List ClientCmd =
-    if (key == "Escape") {
-        cellSet(m.cmUi.uiDesktopDrawer, "");
-        cellSet(m.cmUi.uiSelectedNpc, None);
-        markDirty(m);
-        Nil
-    } else if (cellGet(m.cmBattle.btInBattle)) {
-        match key {
-            "1" -> handleUiAction("perform_index", "0", "", m),
-            "2" -> handleUiAction("perform_index", "1", "", m),
-            "3" -> handleUiAction("perform_index", "2", "", m),
-            "4" -> handleUiAction("perform_index", "3", "", m),
-            "5" -> handleUiAction("perform_index", "4", "", m),
-            "6" -> handleUiAction("perform_index", "5", "", m),
+    if (key == "Escape") { cellSet(m.cmUi.uiDesktopDrawer, ""); cellSet(m.cmUi.uiSelectedNpc, None); markDirty(m); Nil }
+    else if (cellGet(m.cmBattle.btInBattle)) match key {
+        "1" -> handleUiAction("perform_index", "0", "", m), "2" -> handleUiAction("perform_index", "1", "", m),
+        "3" -> handleUiAction("perform_index", "2", "", m), "4" -> handleUiAction("perform_index", "3", "", m),
+        "5" -> handleUiAction("perform_index", "4", "", m), "6" -> handleUiAction("perform_index", "5", "", m), _ -> Nil,
+    } else if (cellGet(m.cmAuth.auConnected) && !cellGet(m.cmWorld.wvStoryActive) && strLen(cellGet(m.cmUi.uiDesktopDrawer)) == 0 && optIsNone(cellGet(m.cmUi.uiSelectedNpc))) {
+        match match key {
+            "ArrowUp" -> Some(North), "w" -> Some(North), "W" -> Some(North), "ArrowDown" -> Some(South), "s" -> Some(South), "S" -> Some(South),
+            "ArrowLeft" -> Some(West), "a" -> Some(West), "A" -> Some(West), "ArrowRight" -> Some(East), "d" -> Some(East), "D" -> Some(East), _ -> None,
+        } {
+            Some(dir) if (optIsSome(listFind(cellGet(m.cmWorld.wvRoomExits), (ex) -> dirEq(ex.reDirection, dir)))) -> sendAct(ActGo(dir)),
             _ -> Nil,
-        }
-    } else if (cellGet(m.cmAuth.auConnected)
-               && !cellGet(m.cmWorld.wvStoryActive)
-               && strLen(cellGet(m.cmUi.uiDesktopDrawer)) == 0
-               && optIsNone(cellGet(m.cmUi.uiSelectedNpc))) {
-        let mDir = match key {
-            "ArrowUp" -> Some(North), "w" -> Some(North), "W" -> Some(North),
-            "ArrowDown" -> Some(South), "s" -> Some(South), "S" -> Some(South),
-            "ArrowLeft" -> Some(West), "a" -> Some(West), "A" -> Some(West),
-            "ArrowRight" -> Some(East), "d" -> Some(East), "D" -> Some(East),
-            _ -> None,
-        };
-        match mDir {
-            Some(dir) ->
-                if (optIsSome(listFind(cellGet(m.cmWorld.wvRoomExits), (ex) -> dirEq(ex.reDirection, dir))))
-                    [CmdSendWs(encodePlayerAction(ActGo(dir)))]
-                else Nil,
-            None -> Nil,
         }
     } else Nil
 
-// ============================================================================
 // UI Action Dispatcher & BattleLab / Playwright Fixtures
-// ============================================================================
-
-pub def labActionOrder(m: ClientModel): List String =
-    listFilter(m.cmCatalog.acOrder, (aid) ->
-        match mapGet(m.cmCatalog.acActions, aid) {
-            Some(act) -> isTravelMotion(act.adActorMotion) || act.adActorMotion == "focus" || strStartsWith(aid, "rig.effect."),
-            None -> false,
-        }
-    )
-
+pub def labActionOrder(m: ClientModel): List String = listFilter(m.cmCatalog.acOrder, (aid) -> match mapGet(m.cmCatalog.acActions, aid) {
+    Some(act) -> isTravelMotion(act.adActorMotion) || act.adActorMotion == "focus" || strStartsWith(aid, "rig.effect."), None -> false,
+})
 def cycleLabWeapon(isPlayer: Bool, m: ClientModel): List ClientCmd = {
-    let ws = allWeaponVisuals();
-    let wn = maxInt(1, listLen(ws));
-    let cell = if (isPlayer) m.cmLab.labPlayerWeaponIdx else m.cmLab.labEnemyWeaponIdx;
-    let nextIdx = floorMod(cellGet(cell) + 1, wn);
-    cellSet(cell, nextIdx);
+    let ws = allWeaponVisuals(); let cell = if (isPlayer) m.cmLab.labPlayerWeaponIdx else m.cmLab.labEnemyWeaponIdx;
+    let nextIdx = floorMod(cellGet(cell) + 1, maxInt(1, listLen(ws))); cellSet(cell, nextIdx);
     let wv = listNthOr(ws, nextIdx, if (isPlayer) WeaponUnarmed else WeaponJian);
     handleLabCommand("weapon", if (isPlayer) "player" else "enemy", weaponVisualText(wv), "", 0.0, m)
 }
-
 def submitAuth(isCreate: Bool, a1: String, a2: String, m: ClientModel): List ClientCmd = {
-    let u = utf8Trim(a1);
-    let isReset = a2 == "reset";
-    let isLegacy = !isCreate && a2 == "legacy";
-    let au = m.cmAuth;
+    let u = utf8Trim(a1); let isReset = a2 == "reset"; let isLegacy = !isCreate && a2 == "legacy";
+    let au = m.cmAuth; let loc = cellGet(m.cmVp.vpLocale);
     let pass = if (isReset) "__dev_reset" else if (isLegacy) "" else cellGet(au.auPassword);
-    let modeStr = if (isReset || isLegacy) "" else if (isCreate) "register" else "login";
-    let loc = cellGet(m.cmVp.vpLocale);
-    if (strLen(u) == 0) {
-        cellSet(au.auLastError, Some(tr(loc, "error.username_required")));
-        if (isCreate) cellSet(au.auCreateStep, 0) else ();
-        markDirty(m);
-        Nil
-    } else if (!isReset && !isLegacy && strLen(pass) < 4) {
-        cellSet(au.auUsername, u);
-        cellSet(au.auLastError, Some(tr(loc, "error.password_too_short")));
-        if (isCreate) cellSet(au.auCreateStep, 0) else ();
-        markDirty(m);
-        Nil
-    } else {
-        cellSet(au.auConnecting, true);
-        cellSet(au.auUsername, u);
-        cellSet(au.auAuthMode, modeStr);
-        cellSet(au.auSessionReplaced, false);
-        cellSet(au.auLastError, None);
-        cellSet(m.cmWorld.wvRequestedInit, false);
-        markDirty(m);
-        let mChoice = if (isCreate) Some(cellGet(au.auCreateChoice)) else None;
-        [CmdSaveLocal("tingfeng.lastUsername", u), CmdConnectWs(u, pass, mChoice)]
+    if (strLen(u) == 0) { cellSet(au.auLastError, Some(tr(loc, "error.username_required"))); if (isCreate) cellSet(au.auCreateStep, 0) else (); markDirty(m); Nil }
+    else if (!isReset && !isLegacy && strLen(pass) < 4) { cellSet(au.auUsername, u); cellSet(au.auLastError, Some(tr(loc, "error.password_too_short"))); if (isCreate) cellSet(au.auCreateStep, 0) else (); markDirty(m); Nil }
+    else {
+        cellSet(au.auConnecting, true); cellSet(au.auUsername, u); cellSet(au.auAuthMode, if (isReset || isLegacy) "" else if (isCreate) "register" else "login");
+        cellSet(au.auSessionReplaced, false); cellSet(au.auLastError, None); cellSet(m.cmWorld.wvRequestedInit, false); markDirty(m);
+        [CmdSaveLocal("tingfeng.lastUsername", u), CmdConnectWs(u, pass, if (isCreate) Some(cellGet(au.auCreateChoice)) else None)]
     }
 }
-
-def clearNpcAndSend(act: PlayerAction, m: ClientModel): List ClientCmd = {
-    cellSet(m.cmUi.uiSelectedNpc, None);
-    markDirty(m);
-    [CmdSendWs(encodePlayerAction(act))]
-}
+def clearNpcAndSend(act: PlayerAction, m: ClientModel): List ClientCmd = { cellSet(m.cmUi.uiSelectedNpc, None); markDirty(m); sendAct(act) }
 
 pub def handleUiAction(kind: String, a1: String, a2: String, m: ClientModel): List ClientCmd = {
-    let vp = m.cmVp;
-    let au = m.cmAuth;
-    let lb = m.cmLab;
-    let ui = m.cmUi;
+    let vp = m.cmVp; let au = m.cmAuth; let lb = m.cmLab; let ui = m.cmUi;
     match kind {
-        "reset_cam" -> { resetCameraPan(m); Nil },
-        "zoom_in" -> { zoomCameraBy(1.18, m); Nil },
-        "zoom_out" -> { zoomCameraBy(0.85, m); Nil },
+        "reset_cam" -> { resetCameraPan(m); Nil }, "zoom_in" -> { zoomCameraBy(1.18, m); Nil }, "zoom_out" -> { zoomCameraBy(0.85, m); Nil },
         "close_all" -> { cellSet(ui.uiDesktopDrawer, ""); cellSet(ui.uiSelectedNpc, None); markDirty(m); Nil },
         "toggle_dev_reset" -> { cellSet(au.auDevReset, !cellGet(au.auDevReset)); markDirty(m); Nil },
         "toggle_remember_me" -> { cellSet(au.auRememberMe, !cellGet(au.auRememberMe)); markDirty(m); Nil },
         "token_login" -> {
-            let u = utf8Trim(a1);
-            let tok = utf8Trim(a2);
+            let u = utf8Trim(a1); let tok = utf8Trim(a2);
             if (strLen(u) == 0 || strLen(tok) == 0) Nil
             else {
-                cellSet(au.auConnected, false); cellSet(au.auConnecting, true);
-                cellSet(au.auUsername, u); cellSet(au.auPassword, "");
-                cellSet(au.auRememberMe, true); cellSet(au.auSessionToken, tok);
-                cellSet(au.auAuthMode, "token"); cellSet(au.auSessionReplaced, false);
-                cellSet(au.auLastError, None); cellSet(au.auLoginMode, "login");
-                cellSet(au.auDevReset, false);
-                markDirty(m);
-                [CmdConnectWs(u, "", None)]
+                cellSet(au.auConnected, false); cellSet(au.auConnecting, true); cellSet(au.auUsername, u); cellSet(au.auPassword, "");
+                cellSet(au.auRememberMe, true); cellSet(au.auSessionToken, tok); cellSet(au.auAuthMode, "token");
+                cellSet(au.auSessionReplaced, false); cellSet(au.auLastError, None); cellSet(au.auLoginMode, "login");
+                cellSet(au.auDevReset, false); markDirty(m); [CmdConnectWs(u, "", None)]
             }
         },
-        "save_now" -> if (cellGet(au.auConnected)) [CmdSendWs(encodePlayerAction(ActOther("save")))] else Nil,
+        "save_now" -> if (cellGet(au.auConnected)) sendAct(ActOther("save")) else Nil,
         "logout" -> {
-            cellSet(au.auConnected, false); cellSet(au.auConnecting, false);
-            cellSet(au.auPassword, ""); cellSet(au.auSessionToken, "");
-            cellSet(au.auAuthMode, "login"); cellSet(au.auSessionReplaced, false);
-            cellSet(au.auLastError, None); cellSet(au.auLoginMode, "login");
-            cellSet(au.auCreateStep, 0); cellSet(au.auDevReset, false);
-            cellSet(ui.uiDesktopDrawer, ""); cellSet(ui.uiSelectedNpc, None); cellSet(ui.uiSayDraft, "");
-            markDirty(m);
-            [CmdSendWs(encodeLogout()), CmdSaveLocal("tingfeng.sessionToken", ""), CmdCloseWs]
+            cellSet(au.auConnected, false); cellSet(au.auConnecting, false); cellSet(au.auPassword, ""); cellSet(au.auSessionToken, "");
+            cellSet(au.auAuthMode, "login"); cellSet(au.auSessionReplaced, false); cellSet(au.auLastError, None); cellSet(au.auLoginMode, "login");
+            cellSet(au.auCreateStep, 0); cellSet(au.auDevReset, false); cellSet(ui.uiDesktopDrawer, ""); cellSet(ui.uiSelectedNpc, None); cellSet(ui.uiSayDraft, "");
+            markDirty(m); [CmdSendWs(encodeLogout()), CmdSaveLocal("tingfeng.sessionToken", ""), CmdCloseWs]
         },
-        "scroll_log_bottom" -> Nil,
-        "send_say_draft" -> handleTextSubmit("say", m),
-        "lab_cycle_action" -> {
-            let n = maxInt(1, listLen(labActionOrder(m)));
-            let step = if (a1 == "prev") -1 else 1;
-            cellSet(lb.labActionIdx, floorMod(cellGet(lb.labActionIdx) + step + n, n));
-            Nil
-        },
+        "scroll_log_bottom" -> Nil, "portrait_loaded" -> Nil, "send_say_draft" -> handleTextSubmit("say", m),
+        "lab_cycle_action" -> { let n = maxInt(1, listLen(labActionOrder(m))); cellSet(lb.labActionIdx, floorMod(cellGet(lb.labActionIdx) + (if (a1 == "prev") -1 else 1) + n, n)); Nil },
         "lab_cycle_outcome" -> { cellSet(lb.labOutcomeIdx, floorMod(cellGet(lb.labOutcomeIdx) + 1, 4)); Nil },
         "lab_cycle_side" -> { cellSet(lb.labSideIdx, floorMod(cellGet(lb.labSideIdx) + 1, 2)); Nil },
-        "lab_cycle_p_weapon" -> cycleLabWeapon(true, m),
-        "lab_cycle_e_weapon" -> cycleLabWeapon(false, m),
+        "lab_cycle_p_weapon" -> cycleLabWeapon(true, m), "lab_cycle_e_weapon" -> cycleLabWeapon(false, m),
         "lab_play_selected" -> {
             let acts = labActionOrder(m);
             let aid = if (listIsEmpty(acts)) "rig.fist.punch_a" else listNthOr(acts, floorMod(cellGet(lb.labActionIdx), listLen(acts)), "rig.fist.punch_a");
             let out = listNthOr(["hit", "dodge", "parry", "effect"], floorMod(cellGet(lb.labOutcomeIdx), 4), "hit");
             let side = listNthOr(["player", "enemy"], floorMod(cellGet(lb.labSideIdx), 2), "player");
-            let c1 = handleLabCommand("seed", "female", "male", "", 0.0, m);
-            let c2 = handleLabCommand("submit", aid, out, side, 18.0, m);
-            listAppend(c1, c2)
+            listAppend(handleLabCommand("seed", "female", "male", "", 0.0, m), handleLabCommand("submit", aid, out, side, 18.0, m))
         },
-        "toggle_look" -> {
-            cellSet(vp.vpLookStyle, if (lookEq(cellGet(vp.vpLookStyle), LookMaiden)) LookPonytail else LookMaiden);
-            markDirty(m); Nil
-        },
+        "toggle_look" -> { cellSet(vp.vpLookStyle, if (lookEq(cellGet(vp.vpLookStyle), LookMaiden)) LookPonytail else LookMaiden); markDirty(m); Nil },
         "request_creation_cfg" -> [CmdOpenConfigWs],
-        "portrait_loaded" -> Nil,
         "set_locale" -> { cellSet(vp.vpLocale, parseLocale(a1)); markDirty(m); Nil },
         "toggle_locale" -> { cellSet(vp.vpLocale, if (isZh(cellGet(vp.vpLocale))) En else Zh); markDirty(m); Nil },
         "toggle_sound" -> { cellSet(vp.vpSoundOn, !cellGet(vp.vpSoundOn)); markDirty(m); Nil },
         "set_look" -> { cellSet(vp.vpLookStyle, if (a1 == "ponytail") LookPonytail else LookMaiden); markDirty(m); Nil },
         "login_mode" -> {
             let cmds = if (a1 == "create" && optIsNone(cellGet(au.auCreationCfg))) [CmdOpenConfigWs] else Nil;
-            cellSet(au.auLastError, None);
-            cellSet(au.auLoginMode, a1);
-            markDirty(m); cmds
+            cellSet(au.auLastError, None); cellSet(au.auLoginMode, a1); markDirty(m); cmds
         },
         "set_username" -> { cellSet(au.auUsername, a1); markDirty(m); Nil },
         "random_name" -> {
-            let cc = cellGet(au.auCreateChoice);
-            let step = cellGet(au.auCreateStep);
-            let style =
-                if (a1 == "male" || a1 == "female" || a1 == "unisex") a1
-                else if (step >= 1 && (cc.ccGender == "male" || cc.ccGender == "female")) cc.ccGender
-                else "any";
-            let seed = floorInt(cellGet(vp.vpClockMs) * 17.0) + step * 31 + 97;
-            cellSet(au.auUsername, rollWuxiaName(style, seed, cellGet(au.auUsername)));
+            let cc = cellGet(au.auCreateChoice); let step = cellGet(au.auCreateStep);
+            let style = if (a1 == "male" || a1 == "female" || a1 == "unisex") a1 else if (step >= 1 && (cc.ccGender == "male" || cc.ccGender == "female")) cc.ccGender else "any";
+            cellSet(au.auUsername, rollWuxiaName(style, floorInt(cellGet(vp.vpClockMs) * 17.0) + step * 31 + 97, cellGet(au.auUsername)));
             cellSet(au.auLastError, None);
-            if (a1 == "male" || a1 == "female") {
-                cellSet(au.auCreateChoice, MkCreationChoice {
-                    ccGender: a1, ccOrigin: cc.ccOrigin, ccChildhood1: cc.ccChildhood1, ccChildhood2: cc.ccChildhood2,
-                })
-            } else ();
-            markDirty(m);
-            [CmdBlurInput]
+            if (a1 == "male" || a1 == "female") cellSet(au.auCreateChoice, CreationChoice { ccGender: a1, ccOrigin: cc.ccOrigin, ccChildhood1: cc.ccChildhood1, ccChildhood2: cc.ccChildhood2 }) else ();
+            markDirty(m); [CmdBlurInput]
         },
         "create_step" -> { cellSet(au.auCreateStep, clampInt(0, 5, parseIntOr(a1, 0))); markDirty(m); Nil },
         "create_pick" -> {
             let cc = cellGet(au.auCreateChoice);
-            let ccNext = match a1 {
-                "gender" -> MkCreationChoice { ccGender: a2, ccOrigin: cc.ccOrigin, ccChildhood1: cc.ccChildhood1, ccChildhood2: cc.ccChildhood2 },
-                "origin" -> MkCreationChoice { ccGender: cc.ccGender, ccOrigin: a2, ccChildhood1: cc.ccChildhood1, ccChildhood2: cc.ccChildhood2 },
-                "childhood1" -> MkCreationChoice { ccGender: cc.ccGender, ccOrigin: cc.ccOrigin, ccChildhood1: a2, ccChildhood2: cc.ccChildhood2 },
-                "childhood2" -> MkCreationChoice { ccGender: cc.ccGender, ccOrigin: cc.ccOrigin, ccChildhood1: cc.ccChildhood1, ccChildhood2: a2 },
+            cellSet(au.auCreateChoice, match a1 {
+                "gender" -> CreationChoice { ccGender: a2, ccOrigin: cc.ccOrigin, ccChildhood1: cc.ccChildhood1, ccChildhood2: cc.ccChildhood2 },
+                "origin" -> CreationChoice { ccGender: cc.ccGender, ccOrigin: a2, ccChildhood1: cc.ccChildhood1, ccChildhood2: cc.ccChildhood2 },
+                "childhood1" -> CreationChoice { ccGender: cc.ccGender, ccOrigin: cc.ccOrigin, ccChildhood1: a2, ccChildhood2: cc.ccChildhood2 },
+                "childhood2" -> CreationChoice { ccGender: cc.ccGender, ccOrigin: cc.ccOrigin, ccChildhood1: cc.ccChildhood1, ccChildhood2: a2 },
                 _ -> cc,
-            };
-            cellSet(au.auCreateChoice, ccNext);
-            cellSet(au.auCreateStep, minInt(5, cellGet(au.auCreateStep) + 1));
-            markDirty(m); Nil
+            });
+            cellSet(au.auCreateStep, minInt(5, cellGet(au.auCreateStep) + 1)); markDirty(m); Nil
         },
-        "login_submit" -> submitAuth(false, a1, a2, m),
-        "create_submit" -> submitAuth(true, a1, a2, m),
-        "desktop_drawer" -> {
-            cellSet(ui.uiDesktopDrawer, if (cellGet(ui.uiDesktopDrawer) == a1) "" else a1);
-            markDirty(m); Nil
-        },
+        "login_submit" -> submitAuth(false, a1, a2, m), "create_submit" -> submitAuth(true, a1, a2, m),
+        "desktop_drawer" -> { cellSet(ui.uiDesktopDrawer, if (cellGet(ui.uiDesktopDrawer) == a1) "" else a1); markDirty(m); Nil },
         "char_subtab" -> { cellSet(ui.uiCharSubTab, a1); markDirty(m); Nil },
-        "mobile_tab" -> {
-            if (a1 == "log") cellSet(ui.uiUnreadLogs, 0) else ();
-            cellSet(ui.uiMobileTab, a1); markDirty(m); Nil
-        },
-        "log_channel" -> {
-            if (a1 == "chat" || a1 == "all") cellSet(ui.uiUnreadChat, false) else ();
-            cellSet(ui.uiLogChannel, a1); markDirty(m); Nil
-        },
+        "mobile_tab" -> { if (a1 == "log") cellSet(ui.uiUnreadLogs, 0) else (); cellSet(ui.uiMobileTab, a1); markDirty(m); Nil },
+        "log_channel" -> { if (a1 == "chat" || a1 == "all") cellSet(ui.uiUnreadChat, false) else (); cellSet(ui.uiLogChannel, a1); markDirty(m); Nil },
         "toggle_log_expand" -> { cellSet(ui.uiLogExpanded, !cellGet(ui.uiLogExpanded)); markDirty(m); Nil },
-        "select_npc" -> {
-            let next = if (strLen(a1) == 0 || optStrEq(cellGet(ui.uiSelectedNpc), Some(a1))) None else Some(a1);
-            cellSet(ui.uiSelectedNpc, next); markDirty(m); Nil
-        },
-        "go" -> match parseDirection(a1) { Some(d) -> [CmdSendWs(encodePlayerAction(ActGo(d)))], None -> Nil },
-        "talk" -> clearNpcAndSend(ActTalk(a1), m),
-        "attack" -> clearNpcAndSend(ActAttack(a1), m),
-        "learn" -> match strSplitChar(a1, ':') {
-            Cons(tid, Cons(aid, Nil)) -> [CmdSendWs(encodePlayerAction(ActLearn(tid, aid, parseIntOr(a2, 1))))],
-            _ -> Nil,
-        },
+        "select_npc" -> { cellSet(ui.uiSelectedNpc, if (strLen(a1) == 0 || optStrEq(cellGet(ui.uiSelectedNpc), Some(a1))) None else Some(a1)); markDirty(m); Nil },
+        "go" -> match parseDirection(a1) { Some(d) -> sendAct(ActGo(d)), None -> Nil },
+        "talk" -> clearNpcAndSend(ActTalk(a1), m), "attack" -> clearNpcAndSend(ActAttack(a1), m),
+        "learn" -> match strSplitChar(a1, ':') { Cons(tid, Cons(aid, Nil)) -> sendAct(ActLearn(tid, aid, parseIntOr(a2, 1))), _ -> Nil },
         "buy" -> match strSplitChar(a1, ':') {
-            Cons(merch, Cons(iid, Nil)) ->
-                [CmdSendWs(encodePlayerAction(ActBuy(if (strLen(merch) == 0) None else Some(merch), iid)))],
-            _ -> [CmdSendWs(encodePlayerAction(ActBuy(None, a1)))],
+            Cons(merch, Cons(iid, Nil)) -> sendAct(ActBuy(if (strLen(merch) == 0) None else Some(merch), iid)),
+            _ -> sendAct(ActBuy(None, a1)),
         },
-        "perform" -> [CmdSendWs(encodePlayerAction(ActPerform(a1)))],
+        "perform" -> sendAct(ActPerform(a1)),
         "perform_index" -> {
             let idx = parseIntOr(a1, -1);
             let skills = match cellGet(m.cmBattle.btSnap) { Some(bs) -> bs.bsActiveSkills, None -> Nil };
-            if (idx >= 0 && idx < listLen(skills)) {
-                match std.list.listNth(skills, idx) {
-                    Some(sk) -> [CmdSendWs(encodePlayerAction(ActPerform(sk.asId)))],
-                    None -> Nil,
-                }
-            } else Nil
+            if (idx >= 0 && idx < listLen(skills)) match std.list.listNth(skills, idx) { Some(sk) -> sendAct(ActPerform(sk.asId)), None -> Nil } else Nil
         },
-        "practice" -> [CmdSendWs(encodePlayerAction(ActPractice(a1, parseIntOr(a2, 1))))],
-        "research" -> [CmdSendWs(encodePlayerAction(ActResearch(a1, 1)))],
-        "enable" -> [CmdSendWs(encodePlayerAction(ActEnable(a1, a2)))],
-        "meditate" -> [CmdSendWs(encodePlayerAction(ActMeditate(20, 10)))],
-        "halt" -> [CmdSendWs(encodePlayerAction(ActOther("halt")))],
-        "use" -> [CmdSendWs(encodePlayerAction(ActUse(a1)))],
-        "study" -> [CmdSendWs(encodePlayerAction(ActStudy(a1, 10)))],
-        "refresh" -> [
-            CmdSendWs(encodePlayerAction(ActOther("view"))),
-            CmdSendWs(encodePlayerAction(ActOther("quests"))),
-            CmdSendWs(encodePlayerAction(ActOther("inventory"))),
-            CmdSendWs(encodePlayerAction(ActOther("arts")))
-        ],
-        "say" -> {
-            let s = utf8Trim(a1);
-            if (strLen(s) == 0) Nil else [CmdSendWs(encodePlayerAction(ActSay(s)))]
-        },
-        "clear_logs" -> {
-            cellSet(ui.uiLogs, Nil); cellSet(ui.uiUnreadLogs, 0);
-            cellSet(ui.uiUnreadChat, false); markDirty(m); Nil
-        },
+        "practice" -> sendAct(ActPractice(a1, parseIntOr(a2, 1))), "research" -> sendAct(ActResearch(a1, 1)),
+        "enable" -> sendAct(ActEnable(a1, a2)), "meditate" -> sendAct(ActMeditate(20, 10)), "halt" -> sendAct(ActOther("halt")),
+        "use" -> sendAct(ActUse(a1)), "study" -> sendAct(ActStudy(a1, 10)),
+        "refresh" -> [CmdSendWs(encodePlayerAction(ActOther("view"))), CmdSendWs(encodePlayerAction(ActOther("quests"))),
+                      CmdSendWs(encodePlayerAction(ActOther("inventory"))), CmdSendWs(encodePlayerAction(ActOther("arts")))],
+        "say" -> { let s = utf8Trim(a1); if (strLen(s) == 0) Nil else sendAct(ActSay(s)) },
+        "clear_logs" -> { cellSet(ui.uiLogs, Nil); cellSet(ui.uiUnreadLogs, 0); cellSet(ui.uiUnreadChat, false); markDirty(m); Nil },
         "set_reduced_motion" -> { cellSet(vp.vpReducedMotion, a1 == "1"); markDirty(m); Nil },
         _ -> Nil,
     }
 }
 
-def labCombatant(name: String, style: String, weaponVisual: String, gender: String): CombatantInfo = MkCombatantInfo {
+def labCombatant(name: String, style: String, weaponVisual: String, gender: String): CombatantInfo = CombatantInfo {
     cbId: name, cbName: name, cbGender: gender, cbStyle: style, cbWeaponVisual: weaponVisual,
-    cbHp: 180, cbMaxHp: 180, cbQi: 100, cbMaxQi: 100,
-    cbAp: 100, cbApProgress: 100.0, cbAgility: 18, cbEffects: Nil,
+    cbHp: 180, cbMaxHp: 180, cbQi: 100, cbMaxQi: 100, cbAp: 100, cbApProgress: 100.0, cbAgility: 18, cbEffects: Nil,
 }
-
-def withCombatantWeapon(cb: CombatantInfo, wv: WeaponVisual): CombatantInfo = MkCombatantInfo {
-    cbId: cb.cbId, cbName: cb.cbName, cbGender: cb.cbGender,
-    cbStyle: combatStyleText(weaponRigStyle(wv)), cbWeaponVisual: weaponVisualText(wv),
-    cbHp: cb.cbHp, cbMaxHp: cb.cbMaxHp, cbQi: cb.cbQi, cbMaxQi: cb.cbMaxQi,
-    cbAp: cb.cbAp, cbApProgress: cb.cbApProgress, cbAgility: cb.cbAgility, cbEffects: cb.cbEffects,
+def defaultLabSnap(): BattleSnap = BattleSnap {
+    bsPlayer: labCombatant("行者", "fist", "unarmed", "female"), bsEnemy: labCombatant("守擂人", "sword", "jian", "male"),
+    bsCooldowns: mapNew(), bsActiveSkills: Nil, bsActionLock: 0.0, bsPendingSkillId: None,
 }
-
-def withCombatantHpDelta(cb: CombatantInfo, delta: Int): CombatantInfo = MkCombatantInfo {
+def withCombatantWeapon(cb: CombatantInfo, wv: WeaponVisual): CombatantInfo = CombatantInfo {
+    cbId: cb.cbId, cbName: cb.cbName, cbGender: cb.cbGender, cbStyle: combatStyleText(weaponRigStyle(wv)), cbWeaponVisual: weaponVisualText(wv),
+    cbHp: cb.cbHp, cbMaxHp: cb.cbMaxHp, cbQi: cb.cbQi, cbMaxQi: cb.cbMaxQi, cbAp: cb.cbAp, cbApProgress: cb.cbApProgress, cbAgility: cb.cbAgility, cbEffects: cb.cbEffects,
+}
+def withCombatantHpDelta(cb: CombatantInfo, delta: Int): CombatantInfo = CombatantInfo {
     cbId: cb.cbId, cbName: cb.cbName, cbGender: cb.cbGender, cbStyle: cb.cbStyle, cbWeaponVisual: cb.cbWeaponVisual,
-    cbHp: clampInt(0, cb.cbMaxHp, cb.cbHp + delta),
-    cbMaxHp: cb.cbMaxHp, cbQi: cb.cbQi, cbMaxQi: cb.cbMaxQi,
+    cbHp: clampInt(0, cb.cbMaxHp, cb.cbHp + delta), cbMaxHp: cb.cbMaxHp, cbQi: cb.cbQi, cbMaxQi: cb.cbMaxQi,
     cbAp: cb.cbAp, cbApProgress: cb.cbApProgress, cbAgility: cb.cbAgility, cbEffects: cb.cbEffects,
 }
 
 pub def handleLabCommand(cmd: String, a1: String, a2: String, a3: String, numArg: Float, m: ClientModel): List ClientCmd = {
-    let bt = m.cmBattle;
-    let lb = m.cmLab;
+    let bt = m.cmBattle; let lb = m.cmLab;
     match cmd {
         "seed" -> {
-            let pGender = if (strLen(a1) == 0) "female" else a1;
-            let eGender = if (strLen(a2) == 0) "male" else a2;
-            let ws = allWeaponVisuals();
-            let wn = maxInt(1, listLen(ws));
+            let pGender = if (strLen(a1) == 0) "female" else a1; let eGender = if (strLen(a2) == 0) "male" else a2;
+            let ws = allWeaponVisuals(); let wn = maxInt(1, listLen(ws));
             let pWv = listNthOr(ws, floorMod(cellGet(lb.labPlayerWeaponIdx), wn), WeaponUnarmed);
             let eWv = listNthOr(ws, floorMod(cellGet(lb.labEnemyWeaponIdx), wn), WeaponJian);
-            let snap = MkBattleSnap {
+            let snap = BattleSnap {
                 bsPlayer: labCombatant("行者", combatStyleText(weaponRigStyle(pWv)), weaponVisualText(pWv), pGender),
                 bsEnemy: labCombatant("守擂人", combatStyleText(weaponRigStyle(eWv)), weaponVisualText(eWv), eGender),
                 bsCooldowns: mapNew(), bsActiveSkills: Nil, bsActionLock: 0.0, bsPendingSkillId: None,
             };
             let st = cellGet(m.cmHero.hsStats);
-            cellSet(m.cmAuth.auConnected, true);
-            cellSet(m.cmAuth.auUsername, "行者");
-            cellSet(m.cmHero.hsStats, MkPlayerStatsInfo {
-                psHp: 180, psMaxHp: 180, psQi: st.psQi, psMaxQi: st.psMaxQi,
-                psJing: st.psJing, psMaxJing: st.psMaxJing, psAp: st.psAp,
-                psStatus: st.psStatus, psGender: pGender, psAppearance: st.psAppearance,
-                psAppearanceText: st.psAppearanceText, psPortraitKey: st.psPortraitKey,
-                psStrength: st.psStrength, psAgility: st.psAgility, psVitality: st.psVitality,
-                psPotential: st.psPotential, psCombatExp: st.psCombatExp,
-                psInjuredSeconds: st.psInjuredSeconds, psCombatInsight: st.psCombatInsight,
-                psBusy: st.psBusy,
+            cellSet(m.cmAuth.auConnected, true); cellSet(m.cmAuth.auUsername, "行者");
+            cellSet(m.cmHero.hsStats, PlayerStatsInfo {
+                psHp: 180, psMaxHp: 180, psQi: st.psQi, psMaxQi: st.psMaxQi, psJing: st.psJing, psMaxJing: st.psMaxJing,
+                psAp: st.psAp, psStatus: st.psStatus, psGender: pGender, psAppearance: st.psAppearance,
+                psAppearanceText: st.psAppearanceText, psPortraitKey: st.psPortraitKey, psStrength: st.psStrength,
+                psAgility: st.psAgility, psVitality: st.psVitality, psPotential: st.psPotential, psCombatExp: st.psCombatExp,
+                psInjuredSeconds: st.psInjuredSeconds, psCombatInsight: st.psCombatInsight, psBusy: st.psBusy,
             });
             cellSet(m.cmWorld.wvRoomName, "竹间试招");
-            cellSet(bt.btPresentation, None); cellSet(bt.btPreEventSnap, None);
-            cellSet(bt.btActiveTimeline, None); cellSet(bt.btTimelineElapsedMs, 0.0);
-            cellSet(bt.btAppliedHits, 0); cellSet(bt.btQueue, Nil);
-            cellSet(lb.labPaused, false); cellSet(lb.labSpeed, 1.0);
-            cellSet(m.cmUi.uiLogs, Nil);
-            markDirty(m);
+            cellSet(bt.btPresentation, None); cellSet(bt.btPreEventSnap, None); cellSet(bt.btActiveTimeline, None);
+            cellSet(bt.btTimelineElapsedMs, 0.0); cellSet(bt.btAppliedHits, 0); cellSet(bt.btQueue, Nil);
+            cellSet(lb.labPaused, false); cellSet(lb.labSpeed, 1.0); cellSet(m.cmUi.uiLogs, Nil); markDirty(m);
             applyServerMessage(SmBattleState(snap), m)
         },
         "weapon" -> {
             let side = parseBattleSide(if (strLen(a1) == 0) "player" else a1);
             let wv = parseWeaponVisual(a2, if (sideEq(side, SidePlayer)) StyleFist else StyleSword);
-            let bs0 = optOr(cellGet(bt.btSnap), MkBattleSnap {
-                bsPlayer: labCombatant("行者", "fist", "unarmed", "female"),
-                bsEnemy: labCombatant("守擂人", "sword", "jian", "male"),
-                bsCooldowns: mapNew(), bsActiveSkills: Nil, bsActionLock: 0.0, bsPendingSkillId: None,
-            });
-            let nextSnap = MkBattleSnap {
+            let bs0 = optOr(cellGet(bt.btSnap), defaultLabSnap());
+            let wIdx = optOr(listFindIndex(allWeaponVisuals(), (item) -> weaponVisualText(item) == weaponVisualText(wv)), 0);
+            cellSet(if (sideEq(side, SidePlayer)) lb.labPlayerWeaponIdx else lb.labEnemyWeaponIdx, wIdx);
+            applyServerMessage(SmBattleState(BattleSnap {
                 bsPlayer: if (sideEq(side, SidePlayer)) withCombatantWeapon(bs0.bsPlayer, wv) else bs0.bsPlayer,
                 bsEnemy: if (sideEq(side, SideEnemy)) withCombatantWeapon(bs0.bsEnemy, wv) else bs0.bsEnemy,
-                bsCooldowns: bs0.bsCooldowns, bsActiveSkills: bs0.bsActiveSkills,
-                bsActionLock: bs0.bsActionLock, bsPendingSkillId: bs0.bsPendingSkillId,
-            };
-            let wIdx = optOr(listFindIndex(allWeaponVisuals(), (item) -> weaponVisualText(item) == weaponVisualText(wv)), 0);
-            if (sideEq(side, SidePlayer)) cellSet(lb.labPlayerWeaponIdx, wIdx) else cellSet(lb.labEnemyWeaponIdx, wIdx);
-            applyServerMessage(SmBattleState(nextSnap), m)
+                bsCooldowns: bs0.bsCooldowns, bsActiveSkills: bs0.bsActiveSkills, bsActionLock: bs0.bsActionLock, bsPendingSkillId: bs0.bsPendingSkillId,
+            }), m)
         },
         "submit" -> {
             let aid = if (strLen(a1) == 0) "rig.fist.punch_a" else a1;
@@ -1625,59 +932,42 @@ pub def handleLabCommand(cmd: String, a1: String, a2: String, a3: String, numArg
             let side = parseBattleSide(if (strLen(a3) == 0) "player" else a3);
             let dmg = if (numArg <= 0.0) 18 else roundInt(numArg);
             let act = battleActionFor(m.cmCatalog, aid, StyleFist);
-            let bs0 = optOr(cellGet(bt.btSnap), MkBattleSnap {
-                bsPlayer: labCombatant("行者", "fist", "unarmed", "female"),
-                bsEnemy: labCombatant("守擂人", "sword", "jian", "male"),
-                bsCooldowns: mapNew(), bsActiveSkills: Nil, bsActionLock: 0.0, bsPendingSkillId: None,
-            });
-            let isSelf = act.adActorMotion == "focus";
-            let isEff = strStartsWith(aid, "rig.effect.");
-            let pl0 = bs0.bsPlayer;
-            let en0 = bs0.bsEnemy;
+            let bs0 = optOr(cellGet(bt.btSnap), defaultLabSnap());
+            let isSelf = act.adActorMotion == "focus"; let pl0 = bs0.bsPlayer; let en0 = bs0.bsEnemy;
             let actorC = if (sideEq(side, SidePlayer)) pl0 else en0;
             let targetIsPlayer = if (isSelf) sideEq(side, SidePlayer) else sideEq(side, SideEnemy);
-            let targetC = if (targetIsPlayer) pl0 else en0;
-            let snapBefore = MkBattleSnap {
+            let snapBefore = BattleSnap {
                 bsPlayer: pl0, bsEnemy: en0, bsCooldowns: bs0.bsCooldowns, bsActiveSkills: bs0.bsActiveSkills,
                 bsActionLock: act.adDurationMs / 1000.0, bsPendingSkillId: bs0.bsPendingSkillId,
             };
             let mHeal = if (strContains(aid, "healing") || strEndsWith(aid, "hot")) Some(22) else None;
             let mDmg = if (combatResEq(res, ResHit) && optIsNone(mHeal)) Some(dmg) else None;
-            let evKind = if (isEff) "effect_tick" else if (isSelf) "active_skill" else "normal";
-            let evRes = if (isSelf || optIsSome(mHeal)) ResEffect else res;
-            let ev = MkCombatEvt {
-                ceKind: evKind, ceActorName: actorC.cbName, ceTargetName: targetC.cbName,
-                ceMsgKind: "script", ceText: act.adLabel, ceEffectKind: "", ceEffectAmount: 0,
-                ceDamage: mDmg, ceHeal: mHeal, ceResult: evRes, ceHits: Nil,
-                ceActionId: aid, ceTags: act.adTags, ceLabel: None,
-                ceDurationMs: Some(act.adDurationMs), ceStagingOverride: None,
+            let ev = CombatEvt {
+                ceKind: if (strStartsWith(aid, "rig.effect.")) "effect_tick" else if (isSelf) "active_skill" else "normal",
+                ceActorName: actorC.cbName, ceTargetName: (if (targetIsPlayer) pl0 else en0).cbName,
+                ceMsgKind: "script", ceText: act.adLabel, ceEffectKind: "", ceEffectAmount: 0, ceDamage: mDmg, ceHeal: mHeal,
+                ceResult: if (isSelf || optIsSome(mHeal)) ResEffect else res, ceHits: Nil, ceActionId: aid,
+                ceTags: act.adTags, ceLabel: None, ceDurationMs: Some(act.adDurationMs), ceStagingOverride: None,
             };
             let hpDelta = -optOr(mDmg, 0) + optOr(mHeal, 0);
-            let snapAfter = MkBattleSnap {
+            let snapAfter = BattleSnap {
                 bsPlayer: if (targetIsPlayer) withCombatantHpDelta(pl0, hpDelta) else pl0,
                 bsEnemy: if (targetIsPlayer) en0 else withCombatantHpDelta(en0, hpDelta),
                 bsCooldowns: snapBefore.bsCooldowns, bsActiveSkills: snapBefore.bsActiveSkills,
                 bsActionLock: snapBefore.bsActionLock, bsPendingSkillId: snapBefore.bsPendingSkillId,
             };
-            let c1 = applyServerMessage(SmBattleState(snapBefore), m);
-            let c2 = applyServerMessage(SmCombatEvent(ev), m);
-            let c3 = applyServerMessage(SmBattleState(snapAfter), m);
-            listAppend(c1, listAppend(c2, c3))
+            listAppend(applyServerMessage(SmBattleState(snapBefore), m),
+                listAppend(applyServerMessage(SmCombatEvent(ev), m), applyServerMessage(SmBattleState(snapAfter), m)))
         },
         "demo" -> {
             let steps = [
-                ("rig.fist.punch_a", "hit", "player", 18.0),
-                ("rig.fist.punch_a", "hit", "player", 18.0),
-                ("rig.sword.thrust_a", "parry", "enemy", 18.0),
-                ("rig.fist.kick_a", "dodge", "player", 18.0),
-                ("rig.sword.cut_a", "hit", "enemy", 26.0),
-                ("rig.fist.heavy_a", "hit", "player", 35.0),
-                ("rig.fist.healing_palm", "effect", "player", 0.0),
-                ("rig.sword.rising_cut_a", "dodge", "enemy", 18.0),
-                ("rig.fist.heavy_a", "hit", "player", 109.0)
+                ("rig.fist.punch_a", "hit", "player", 18.0), ("rig.fist.punch_a", "hit", "player", 18.0),
+                ("rig.sword.thrust_a", "parry", "enemy", 18.0), ("rig.fist.kick_a", "dodge", "player", 18.0),
+                ("rig.sword.cut_a", "hit", "enemy", 26.0), ("rig.fist.heavy_a", "hit", "player", 35.0),
+                ("rig.fist.healing_palm", "effect", "player", 0.0), ("rig.sword.rising_cut_a", "dodge", "enemy", 18.0),
+                ("rig.fist.heavy_a", "hit", "player", 109.0),
             ];
-            let c0 = handleLabCommand("seed", "female", "male", "", 0.0, m);
-            let cMid = listFold(steps, c0, (accC, step) -> match step {
+            let cMid = listFold(steps, handleLabCommand("seed", "female", "male", "", 0.0, m), (accC, step) -> match step {
                 (aid, r, s, d) -> listAppend(accC, handleLabCommand("submit", aid, r, s, d, m)),
             });
             listAppend(cMid, applyServerMessage(SmCombatSettlement("行者", "守擂人", true), m))
@@ -1688,21 +978,15 @@ pub def handleLabCommand(cmd: String, a1: String, a2: String, a3: String, numArg
             None -> Nil,
             Some(tl) -> {
                 let clamped = clampFloat(0.0, tl.tlDurationMs, numArg);
-                cellSet(bt.btTimelineElapsedMs, clamped);
-                markDirty(m);
-                let cmds: Vec ClientCmd = vecNew();
-                commitHitsUpTo(clamped, m, cmds);
-                vecToList(cmds)
+                cellSet(bt.btTimelineElapsedMs, clamped); markDirty(m);
+                let cmds: Vec ClientCmd = vecNew(); commitHitsUpTo(clamped, m, cmds); vecToList(cmds)
             },
         },
         _ -> Nil,
     }
 }
 
-// ============================================================================
 // Shared HUD Evaluation, Portrait Hash & Playwright Lab State JSON
-// ============================================================================
-
 pub def liveEffectsOf(m: ClientModel, isPlayer: Bool): List (EffectInfo, Float) = {
     let cdAgeSec = maxFloat(0.0, (cellGet(m.cmVp.vpClockMs) - cellGet(m.cmBattle.btCooldownSyncedMs)) / 1000.0);
     let raw = match (cellGet(m.cmBattle.btPresentation), cellGet(m.cmBattle.btSnap)) {
@@ -1710,47 +994,34 @@ pub def liveEffectsOf(m: ClientModel, isPlayer: Bool): List (EffectInfo, Float) 
         (None, Some(bs)) -> if (isPlayer) bs.bsPlayer.cbEffects else bs.bsEnemy.cbEffects,
         _ -> Nil,
     };
-    listFilterMap(raw, (ef) -> {
-        let remS = maxFloat(0.0, ef.efRemaining - cdAgeSec);
-        if (remS > 0.05) Some((ef, remS)) else None
-    })
+    listFilterMap(raw, (ef) -> { let remS = maxFloat(0.0, ef.efRemaining - cdAgeSec); if (remS > 0.05) Some((ef, remS)) else None })
 }
 
-pub data SkillEval {
-    seSkill: ActiveSkillInfo, seCdRem: Float, seCdTotal: Float,
-    seReady: Bool, seQueued: Bool, seUltimate: Bool, seReason: String,
-}
+pub data SkillEval { seSkill: ActiveSkillInfo, seCdRem: Float, seCdTotal: Float, seReady: Bool, seQueued: Bool, seUltimate: Bool, seReason: String }
 
 pub def evalSkillState(m: ClientModel): List SkillEval = match cellGet(m.cmBattle.btSnap) {
     None -> Nil,
     Some(bs) -> {
         let zh = isZh(cellGet(m.cmVp.vpLocale));
         let cdAgeSec = maxFloat(0.0, (cellGet(m.cmVp.vpClockMs) - cellGet(m.cmBattle.btCooldownSyncedMs)) / 1000.0);
-        let cds = bs.bsCooldowns;
         let pEffs = liveEffectsOf(m, true);
         let presQi = match cellGet(m.cmBattle.btPresentation) { Some(pr) -> pr.prPlayerQi, None -> bs.bsPlayer.cbQi };
         listMap(bs.bsActiveSkills, (sk) -> {
-            let cdRem = maxFloat(0.0, optOr(mapGet(cds, sk.asId), 0.0) - cdAgeSec);
-            let nReqs = listLen(sk.asReqStatus);
-            let missingReqs = listFilterMap(intRange(0, nReqs - 1), (idx) -> {
+            let cdRem = maxFloat(0.0, optOr(mapGet(bs.bsCooldowns, sk.asId), 0.0) - cdAgeSec);
+            let missingReqs = listFilterMap(intRange(0, listLen(sk.asReqStatus) - 1), (idx) -> {
                 let reqId = listNthOr(sk.asReqStatus, idx, "");
-                let reqNm = listNthOr(sk.asReqStatusNames, idx, "");
-                let present = optIsSome(listFind(pEffs, (p) -> match p { (ef, _) -> ef.efId == reqId }));
-                if (!present) Some(reqNm) else None
+                if (!optIsSome(listFind(pEffs, (p) -> match p { (ef, _) -> ef.efId == reqId }))) Some(listNthOr(sk.asReqStatusNames, idx, "")) else None
             });
-            let hasReqs = listIsEmpty(missingReqs);
-            let ready = cdRem <= 0.05 && presQi >= sk.asCost && hasReqs;
-            let queued = optStrEq(bs.bsPendingSkillId, Some(sk.asId));
-            let reasonTxt =
-                if (queued) { if (zh) "蓄势待发" else "Queued" }
-                else if (cdRem > 0.05) (if (zh) "冷却 " else "CD ") + intToStr(ceilInt(cdRem)) + "s"
-                else if (!hasReqs) (if (zh) "需「" else "Need ") + strJoin(listFilter(missingReqs, (s) -> strLen(s) > 0), "、") + (if (zh) "」" else "")
-                else if (presQi < sk.asCost) (if (zh) "需气 " else "Qi ") + intToStr(sk.asCost)
-                else if (sk.asCost > 0) (if (zh) "气 " else "Qi ") + intToStr(sk.asCost)
-                else if (zh) "可施展" else "Ready";
+            let hasReqs = listIsEmpty(missingReqs); let queued = optStrEq(bs.bsPendingSkillId, Some(sk.asId));
             SkillEval {
                 seSkill: sk, seCdRem: cdRem, seCdTotal: maxFloat(1.0, sk.asCooldown),
-                seReady: ready, seQueued: queued, seUltimate: optOr(sk.asDamage, 0) >= 100, seReason: reasonTxt,
+                seReady: cdRem <= 0.05 && presQi >= sk.asCost && hasReqs, seQueued: queued, seUltimate: optOr(sk.asDamage, 0) >= 100,
+                seReason: if (queued) (if (zh) "蓄势待发" else "Queued")
+                    else if (cdRem > 0.05) (if (zh) "冷却 " else "CD ") + intToStr(ceilInt(cdRem)) + "s"
+                    else if (!hasReqs) (if (zh) "需「" else "Need ") + strJoin(listFilter(missingReqs, (s) -> strLen(s) > 0), "、") + (if (zh) "」" else "")
+                    else if (presQi < sk.asCost) (if (zh) "需气 " else "Qi ") + intToStr(sk.asCost)
+                    else if (sk.asCost > 0) (if (zh) "气 " else "Qi ") + intToStr(sk.asCost)
+                    else if (zh) "可施展" else "Ready",
             }
         })
     },
@@ -1759,13 +1030,9 @@ pub def evalSkillState(m: ClientModel): List SkillEval = match cellGet(m.cmBattl
 pub def portraitScoreFile(gender: String, app: Int, playerName: String): String = {
     let evenScore = clampInt(0, 10, floorDiv(app + 1, 2) * 2);
     let twoDigit = if (evenScore < 10) "0" + intToStr(evenScore) else intToStr(evenScore);
-    let trimmed = utf8Trim(playerName);
     let variantCount = if (evenScore >= 8) 3 else 1;
-    let variant = 1 + utf8FoldCodepoints(trimmed, 0, (acc, cp) -> floorMod(acc * 31 + cp, variantCount));
-    let portraitGender = match gender {
-        "female" -> "female", "male" -> "male",
-        _ -> if (evenScore <= 2) "male" else "female",
-    };
+    let variant = 1 + utf8FoldCodepoints(utf8Trim(playerName), 0, (acc, cp) -> floorMod(acc * 31 + cp, variantCount));
+    let portraitGender = match gender { "female" -> "female", "male" -> "male", _ -> if (evenScore <= 2) "male" else "female" };
     "beauty-v10-" + portraitGender + "-" + twoDigit + "-0" + intToStr(variant)
 }
 
@@ -1773,41 +1040,19 @@ def encodeCombatantVal(mCb: Option CombatantInfo): Value = match mCb {
     None -> VNull,
     Some(cb) -> object([
         "combatantSnapshotName" := cb.cbName, "combatantSnapshotHp" := cb.cbHp,
-        "combatantSnapshotMaxHp" := cb.cbMaxHp, "combatantSnapshotQi" := cb.cbQi,
-        "combatantSnapshotMaxQi" := cb.cbMaxQi,
+        "combatantSnapshotMaxHp" := cb.cbMaxHp, "combatantSnapshotQi" := cb.cbQi, "combatantSnapshotMaxQi" := cb.cbMaxQi,
     ]),
 }
 
 pub def buildLabStateJson(m: ClientModel): String = {
-    let bt = m.cmBattle;
-    let mTl = cellGet(bt.btActiveTimeline);
-    let tlVal = match mTl {
-        None -> VNull,
-        Some(tl) -> object([
-            "id" := tl.tlId, "kind" := tl.tlKind,
-            "durationMs" := numVal(tl.tlDurationMs), "impactAtMs" := numVal(tl.tlImpactAtMs),
-        ]),
+    let bt = m.cmBattle; let mTl = cellGet(bt.btActiveTimeline); let mSnap = cellGet(bt.btSnap);
+    let (playerDashX, playerDashY) = if (cellGet(m.cmVp.vpReducedMotion)) (0.0, 0.0) else match mTl {
+        Some(tl) -> {
+            let sc = sampleBattleScene(Some(tl), cellGet(bt.btTimelineElapsedMs), tl.tlActor.raVisual, tl.tlTarget.rtVisual, false);
+            (sc.scPlayer.fsX - sideHome(SidePlayer), sc.scPlayer.fsY)
+        },
+        None -> (0.0, 0.0),
     };
-    let presVal = match cellGet(bt.btPresentation) {
-        None -> VNull,
-        Some(pr) -> object([
-            "playerHp" := pr.prPlayerHp, "enemyHp" := pr.prEnemyHp,
-            "playerQi" := pr.prPlayerQi, "enemyQi" := pr.prEnemyQi,
-        ]),
-    };
-    let (playerDashX, playerDashY) =
-        if (cellGet(m.cmVp.vpReducedMotion)) (0.0, 0.0)
-        else match mTl {
-            Some(tl) -> {
-                let sc = sampleBattleScene(Some(tl), cellGet(bt.btTimelineElapsedMs), tl.tlActor.raVisual, tl.tlTarget.rtVisual, false);
-                (sc.scPlayer.fsX - sideHome(SidePlayer), sc.scPlayer.fsY)
-            },
-            None -> (0.0, 0.0),
-        };
-    let mSnap = cellGet(bt.btSnap);
-    let pCb = match mSnap { Some(bs) -> Some(bs.bsPlayer), None -> None };
-    let eCb = match mSnap { Some(bs) -> Some(bs.bsEnemy), None -> None };
-    let activeCount = match mTl { Some(_) -> 1, None -> 0 };
     stringify(object([
         "stageEventId" := match mTl { Some(tl) -> intToStr(tl.tlId), None -> "idle" },
         "playerDashX" := numVal(playerDashX), "playerDashY" := numVal(playerDashY),
@@ -1815,10 +1060,18 @@ pub def buildLabStateJson(m: ClientModel): String = {
         "game" := object([
             "battle" := object([
                 "active" := cellGet(bt.btInBattle),
-                "player" := encodeCombatantVal(pCb), "enemy" := encodeCombatantVal(eCb),
-                "presentation" := presVal,
+                "player" := encodeCombatantVal(match mSnap { Some(bs) -> Some(bs.bsPlayer), None -> None }),
+                "enemy" := encodeCombatantVal(match mSnap { Some(bs) -> Some(bs.bsEnemy), None -> None }),
+                "presentation" := match cellGet(bt.btPresentation) {
+                    None -> VNull,
+                    Some(pr) -> object(["playerHp" := pr.prPlayerHp, "enemyHp" := pr.prEnemyHp, "playerQi" := pr.prPlayerQi, "enemyQi" := pr.prEnemyQi]),
+                },
                 "animation" := object([
-                    "activeTimeline" := tlVal, "queueDepth" := listLen(cellGet(bt.btQueue)) + activeCount,
+                    "activeTimeline" := match mTl {
+                        None -> VNull,
+                        Some(tl) -> object(["id" := tl.tlId, "kind" := tl.tlKind, "durationMs" := numVal(tl.tlDurationMs), "impactAtMs" := numVal(tl.tlImpactAtMs)]),
+                    },
+                    "queueDepth" := listLen(cellGet(bt.btQueue)) + (if (optIsSome(mTl)) 1 else 0),
                 ]),
             ]),
         ]),

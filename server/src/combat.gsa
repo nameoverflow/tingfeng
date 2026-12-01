@@ -4,7 +4,7 @@ use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.list.{listRev, listAppend, listMap, listAny, listAll, listFilter, listLen, listNth, listFold}
 use std.vec.{Vec, vecNew, vecPush, vecToList}
-use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapEntries}
+use std.map.{Map, mapNew, mapGet, mapContains, mapInsert}
 use std.rand.{Rng, nextRange}
 use fp.{
     mapClone, mapValuesList, mapEntriesList, mapEntriesSortedBy, mapEntriesSortedStr,
@@ -12,13 +12,10 @@ use fp.{
     listMaxInt, listZipWith, listFilterMap, listConcatMap, listForEach
 }
 use entity.{
-    EquipSlot, WeaponSlot, WeaponKind, SwordWeapon, FistWeapon, BladeWeapon, SpearWeapon, StaffWeapon,
-    EffectType, DoT, HoT, Buff, DeBuff, listContainsEffectType,
-    Effect, ActiveEffect, CombatActionTiming, AnimationRef, CombatVisualHint,
-    ActiveSkillTarget, SingleTarget, AllTarget, SelfTarget,
-    ActiveSkill, AttackMove,
-    ArtType, Sword, Fist, Blade, Spear, Staff, artTypeRank, ArtEntity, MartialArt,
-    Character, Player, charWithHp,
+    WeaponSlot, SwordWeapon, FistWeapon, BladeWeapon, SpearWeapon, StaffWeapon,
+    DoT, HoT, listContainsEffectType, ActiveEffect, AnimationRef, CombatVisualHint,
+    SelfTarget, ActiveSkill, AttackMove, ArtType, Sword, Fist, Blade, Spear, Staff,
+    artTypeRank, ArtEntity, MartialArt, Character, Player, charWithHp,
     DerivedStats, characterDerivedStatSources, deriveCharacterStats, characterKnownArtLevel
 }
 use world.World
@@ -26,184 +23,75 @@ use message.{
     CombatMessage, CombatScriptText, CombatEffectTick,
     CombatEventKind, CombatEventNormal, CombatEventActiveSkill, CombatEventEffectTick,
     CombatResult, CombatHit, CombatDodge, CombatParry, CombatEffect,
-    CombatHitOutcome, CombatEvent,
-    ActionResp, CombatEventMsg, PlayerResp
+    CombatHitOutcome, CombatEvent, ActionResp, CombatEventMsg, PlayerResp
 }
-
-// ============================================================================
-// Combat Constants & Pure Data Structures
-// ============================================================================
 
 pub def maxAp(): Int = 100
 pub def apGainRate(): Float = 100.0 / (2.0 * 19.0)
-
-pub data CombatSide : Eq {
-    PlayerSide,
-    EnemySide,
-}
-
-pub data CombatException {
-    CombatException(String),
-}
-
-pub def combatExceptionText(e: CombatException): String = match e {
-    CombatException(msg) -> msg,
-}
+pub data CombatSide : Eq { PlayerSide, EnemySide }
+pub data CombatException { CombatException(String) }
+pub def combatExceptionText(e: CombatException): String = match e { CombatException(msg) -> msg }
 
 pub data BattleState {
-    battleActiveSkillCooldowns: Map String Float,
-    battleAp: Int,
-    battleApProgress: Float,
-    battleQi: Int,
-    battleCombatExp: Int,
-    battleChar: Character,
-    battleEffects: Map String ActiveEffect,
+    battleActiveSkillCooldowns: Map String Float, battleAp: Int, battleApProgress: Float,
+    battleQi: Int, battleCombatExp: Int, battleChar: Character, battleEffects: Map String ActiveEffect,
 }
-
-pub data PendingActiveSkill {
-    pendingActiveSkillMartialArt: MartialArt,
-    pendingActiveSkillSkill: ActiveSkill,
-}
-
+pub data PendingActiveSkill { pendingActiveSkillMartialArt: MartialArt, pendingActiveSkillSkill: ActiveSkill }
 pub data Battle {
-    battleOwner: String,
-    battleState: BattleState,
-    battleEnemyState: BattleState,
-    battleActionLockRemaining: Float,
-    battlePendingActiveSkill: Option PendingActiveSkill,
+    battleOwner: String, battleState: BattleState, battleEnemyState: BattleState,
+    battleActionLockRemaining: Float, battlePendingActiveSkill: Option PendingActiveSkill,
+}
+pub data PreparedAttack { preparedAttackArt: ArtEntity, preparedAttackMartialArt: MartialArt, preparedAttackMove: AttackMove }
+
+pub def newBattleState(char: Character, combatExp: Int): BattleState = BattleState {
+    battleActiveSkillCooldowns: mapNew(), battleAp: 0, battleApProgress: 0.0,
+    battleQi: char.charVitals.charQi, battleCombatExp: combatExp, battleChar: char, battleEffects: mapNew(),
+}
+pub def newBattle(player: Player, npc: Character): Battle = Battle {
+    battleOwner: player.playerId, battleState: newBattleState(player.playerCharacter, player.playerCombatExp),
+    battleEnemyState: newBattleState(npc, 0), battleActionLockRemaining: 0.0, battlePendingActiveSkill: None,
 }
 
-pub data PreparedAttack {
-    preparedAttackArt: ArtEntity,
-    preparedAttackMartialArt: MartialArt,
-    preparedAttackMove: AttackMove,
+pub def battleWithActionLock(b: Battle, lock: Float): Battle = Battle {
+    battleOwner: b.battleOwner, battleState: b.battleState, battleEnemyState: b.battleEnemyState,
+    battleActionLockRemaining: lock, battlePendingActiveSkill: b.battlePendingActiveSkill,
 }
-
-pub def newBattleState(char: Character, combatExp: Int): BattleState =
-    BattleState {
-        battleActiveSkillCooldowns: mapNew(),
-        battleAp: 0,
-        battleApProgress: 0.0,
-        battleQi: char.charVitals.charQi,
-        battleCombatExp: combatExp,
-        battleChar: char,
-        battleEffects: mapNew(),
-    }
-
-pub def newBattle(player: Player, npc: Character): Battle =
-    Battle {
-        battleOwner: player.playerId,
-        battleState: newBattleState(player.playerCharacter, player.playerCombatExp),
-        battleEnemyState: newBattleState(npc, 0),
-        battleActionLockRemaining: 0.0,
-        battlePendingActiveSkill: None,
-    }
-
-pub def battleWithActionLock(b: Battle, lock: Float): Battle =
-    Battle {
-        battleOwner: b.battleOwner, battleState: b.battleState, battleEnemyState: b.battleEnemyState,
-        battleActionLockRemaining: lock, battlePendingActiveSkill: b.battlePendingActiveSkill,
-    }
-
-pub def battleWithPendingSkill(b: Battle, pending: Option PendingActiveSkill): Battle =
-    Battle {
-        battleOwner: b.battleOwner, battleState: b.battleState, battleEnemyState: b.battleEnemyState,
-        battleActionLockRemaining: b.battleActionLockRemaining, battlePendingActiveSkill: pending,
-    }
-
-pub def getSide(b: Battle, side: CombatSide): BattleState = match side {
-    PlayerSide -> b.battleState,
-    EnemySide -> b.battleEnemyState,
+pub def battleWithPendingSkill(b: Battle, pending: Option PendingActiveSkill): Battle = Battle {
+    battleOwner: b.battleOwner, battleState: b.battleState, battleEnemyState: b.battleEnemyState,
+    battleActionLockRemaining: b.battleActionLockRemaining, battlePendingActiveSkill: pending,
 }
-
+pub def getSide(b: Battle, side: CombatSide): BattleState = match side { PlayerSide -> b.battleState, EnemySide -> b.battleEnemyState }
 pub def setSide(b: Battle, side: CombatSide, st: BattleState): Battle = match side {
-    PlayerSide -> Battle {
-        battleOwner: b.battleOwner, battleState: st, battleEnemyState: b.battleEnemyState,
-        battleActionLockRemaining: b.battleActionLockRemaining, battlePendingActiveSkill: b.battlePendingActiveSkill,
-    },
-    EnemySide -> Battle {
-        battleOwner: b.battleOwner, battleState: b.battleState, battleEnemyState: st,
-        battleActionLockRemaining: b.battleActionLockRemaining, battlePendingActiveSkill: b.battlePendingActiveSkill,
-    },
+    PlayerSide -> Battle { battleOwner: b.battleOwner, battleState: st, battleEnemyState: b.battleEnemyState, battleActionLockRemaining: b.battleActionLockRemaining, battlePendingActiveSkill: b.battlePendingActiveSkill },
+    EnemySide -> Battle { battleOwner: b.battleOwner, battleState: b.battleState, battleEnemyState: st, battleActionLockRemaining: b.battleActionLockRemaining, battlePendingActiveSkill: b.battlePendingActiveSkill },
 }
 
-// Local execution context confined to a single pure `runBattle*` call (never escapes).
-data CombatEnv {
-    wrld: World,
-    battle: Cell Battle,
-    rng: Cell Rng,
-    out: Vec PlayerResp,
-}
+data CombatEnv { wrld: World, battle: Cell Battle, rng: Cell Rng, out: Vec PlayerResp }
 
-def emitCombat(env: CombatEnv, resp: ActionResp): Void =
-    vecPush(env.out, (cellGet(env.battle).battleOwner, resp))
-
-def rollCombat(env: CombatEnv, lo: Int, hi: Int): Int = {
-    let (v, r2) = nextRange(cellGet(env.rng), lo, hi);
-    cellSet(env.rng, r2);
-    v
-}
-
-def pickRandomCombat(env: CombatEnv, xs: List a): Option a =
-    if (listLen(xs) == 0) None
-    else listNth(xs, rollCombat(env, 0, listLen(xs) - 1))
-
+def emitCombat(env: CombatEnv, resp: ActionResp): Void = vecPush(env.out, (cellGet(env.battle).battleOwner, resp))
+def rollCombat(env: CombatEnv, lo: Int, hi: Int): Int = { let (v, r2) = nextRange(cellGet(env.rng), lo, hi); cellSet(env.rng, r2); v }
+def pickRandomCombat(env: CombatEnv, xs: List a): Option a = if (listLen(xs) == 0) None else listNth(xs, rollCombat(env, 0, listLen(xs) - 1))
 def updateSide(env: CombatEnv, side: CombatSide, f: BattleState -> BattleState): Void = {
-    let b = cellGet(env.battle);
-    cellSet(env.battle, setSide(b, side, f(getSide(b, side))))
+    let b = cellGet(env.battle); cellSet(env.battle, setSide(b, side, f(getSide(b, side))))
 }
 
-def bsWithChar(s: BattleState, ch: Character): BattleState =
-    BattleState {
-        battleActiveSkillCooldowns: s.battleActiveSkillCooldowns, battleAp: s.battleAp,
-        battleApProgress: s.battleApProgress, battleQi: s.battleQi,
-        battleCombatExp: s.battleCombatExp, battleChar: ch, battleEffects: s.battleEffects,
-    }
+def bsWithChar(s: BattleState, ch: Character): BattleState = BattleState { battleActiveSkillCooldowns: s.battleActiveSkillCooldowns, battleAp: s.battleAp, battleApProgress: s.battleApProgress, battleQi: s.battleQi, battleCombatExp: s.battleCombatExp, battleChar: ch, battleEffects: s.battleEffects }
+def bsWithAp(s: BattleState, ap: Int, prog: Float): BattleState = BattleState { battleActiveSkillCooldowns: s.battleActiveSkillCooldowns, battleAp: ap, battleApProgress: prog, battleQi: s.battleQi, battleCombatExp: s.battleCombatExp, battleChar: s.battleChar, battleEffects: s.battleEffects }
+def bsWithQi(s: BattleState, qi: Int): BattleState = BattleState { battleActiveSkillCooldowns: s.battleActiveSkillCooldowns, battleAp: s.battleAp, battleApProgress: s.battleApProgress, battleQi: qi, battleCombatExp: s.battleCombatExp, battleChar: s.battleChar, battleEffects: s.battleEffects }
+def bsWithCooldowns(s: BattleState, cds: Map String Float): BattleState = BattleState { battleActiveSkillCooldowns: cds, battleAp: s.battleAp, battleApProgress: s.battleApProgress, battleQi: s.battleQi, battleCombatExp: s.battleCombatExp, battleChar: s.battleChar, battleEffects: s.battleEffects }
+def bsWithEffects(s: BattleState, effs: Map String ActiveEffect): BattleState = BattleState { battleActiveSkillCooldowns: s.battleActiveSkillCooldowns, battleAp: s.battleAp, battleApProgress: s.battleApProgress, battleQi: s.battleQi, battleCombatExp: s.battleCombatExp, battleChar: s.battleChar, battleEffects: effs }
 
-def bsWithAp(s: BattleState, ap: Int, prog: Float): BattleState =
-    BattleState {
-        battleActiveSkillCooldowns: s.battleActiveSkillCooldowns, battleAp: ap,
-        battleApProgress: prog, battleQi: s.battleQi,
-        battleCombatExp: s.battleCombatExp, battleChar: s.battleChar, battleEffects: s.battleEffects,
-    }
-
-def bsWithQi(s: BattleState, qi: Int): BattleState =
-    BattleState {
-        battleActiveSkillCooldowns: s.battleActiveSkillCooldowns, battleAp: s.battleAp,
-        battleApProgress: s.battleApProgress, battleQi: qi,
-        battleCombatExp: s.battleCombatExp, battleChar: s.battleChar, battleEffects: s.battleEffects,
-    }
-
-def bsWithCooldowns(s: BattleState, cds: Map String Float): BattleState =
-    BattleState {
-        battleActiveSkillCooldowns: cds, battleAp: s.battleAp,
-        battleApProgress: s.battleApProgress, battleQi: s.battleQi,
-        battleCombatExp: s.battleCombatExp, battleChar: s.battleChar, battleEffects: s.battleEffects,
-    }
-
-def bsWithEffects(s: BattleState, effs: Map String ActiveEffect): BattleState =
-    BattleState {
-        battleActiveSkillCooldowns: s.battleActiveSkillCooldowns, battleAp: s.battleAp,
-        battleApProgress: s.battleApProgress, battleQi: s.battleQi,
-        battleCombatExp: s.battleCombatExp, battleChar: s.battleChar, battleEffects: effs,
-    }
-
-// ============================================================================
-// Pure Combat Formulas & Helpers
-// ============================================================================
-
-pub def preferredCombatArtTypes(char: Character): List ArtType =
-    match mapGet(char.charEquipped, WeaponSlot) {
-        Some(eq) -> match eq.equippedWeaponKind {
-            Some(SwordWeapon) if (mapContains(char.charEnabled, Sword)) -> [Sword],
-            Some(BladeWeapon) if (mapContains(char.charEnabled, Blade)) -> [Blade],
-            Some(SpearWeapon) if (mapContains(char.charEnabled, Spear)) -> [Spear],
-            Some(StaffWeapon) if (mapContains(char.charEnabled, Staff)) -> [Staff],
-            Some(FistWeapon) if (mapContains(char.charEnabled, Fist)) -> [Fist],
-            _ -> [Sword, Blade, Spear, Staff, Fist],
-        },
-        None -> [Sword, Blade, Spear, Staff, Fist],
-    }
+pub def preferredCombatArtTypes(char: Character): List ArtType = match mapGet(char.charEquipped, WeaponSlot) {
+    Some(eq) -> match eq.equippedWeaponKind {
+        Some(SwordWeapon) if (mapContains(char.charEnabled, Sword)) -> [Sword],
+        Some(BladeWeapon) if (mapContains(char.charEnabled, Blade)) -> [Blade],
+        Some(SpearWeapon) if (mapContains(char.charEnabled, Spear)) -> [Spear],
+        Some(StaffWeapon) if (mapContains(char.charEnabled, Staff)) -> [Staff],
+        Some(FistWeapon) if (mapContains(char.charEnabled, Fist)) -> [Fist],
+        _ -> [Sword, Blade, Spear, Staff, Fist],
+    },
+    None -> [Sword, Blade, Spear, Staff, Fist],
+}
 
 pub def unlockedPreparedAttacks(martialArts: Map String MartialArt, char: Character): List PreparedAttack =
     listConcatMap(preferredCombatArtTypes(char), (at) -> match mapGet(char.charEnabled, at) {
@@ -211,43 +99,29 @@ pub def unlockedPreparedAttacks(martialArts: Map String MartialArt, char: Charac
         Some(artEnt) -> match mapGet(martialArts, artEnt.artDef) {
             None -> Nil,
             Some(ma) -> listFilterMap(ma.artAttackMoves, (mv) ->
-                if (mv.attackMoveUnlockLevel <= artEnt.artLevel) {
-                    Some(PreparedAttack { preparedAttackArt: artEnt, preparedAttackMartialArt: ma, preparedAttackMove: mv })
-                } else None
-            ),
+                if (mv.attackMoveUnlockLevel <= artEnt.artLevel) Some(PreparedAttack { preparedAttackArt: artEnt, preparedAttackMartialArt: ma, preparedAttackMove: mv }) else None),
         },
     })
 
 pub def attackPower(attackerStats: DerivedStats, pa: PreparedAttack): Int =
     maxInt(1, attackerStats.dsAttack + attackerStats.dsHit + pa.preparedAttackMove.attackMoveDamage * 4)
-
 pub def dodgePower(defenderStats: DerivedStats): Int = maxInt(0, defenderStats.dsDodge)
 pub def parryPower(defenderStats: DerivedStats): Int = maxInt(0, defenderStats.dsParry)
-
-pub def computeDamage(attackerStats: DerivedStats, defenderStats: DerivedStats, pa: PreparedAttack): Int = {
-    let baseDmg = pa.preparedAttackMove.attackMoveDamage;
-    let artBonus = floorDiv(pa.preparedAttackArt.artLevel, 3);
-    maxInt(1, baseDmg + artBonus + attackerStats.dsDamageBonus - defenderStats.dsDamageReduction)
-}
+pub def computeDamage(attackerStats: DerivedStats, defenderStats: DerivedStats, pa: PreparedAttack): Int =
+    maxInt(1, pa.preparedAttackMove.attackMoveDamage + floorDiv(pa.preparedAttackArt.artLevel, 3) + attackerStats.dsDamageBonus - defenderStats.dsDamageReduction)
 
 pub def splitByShares(total: Int, shares: List Float): List Int = {
     let shareSum = listFold(shares, 0.0, (acc, x) -> acc + x);
     if (shareSum <= 0.0) [total]
     else {
-        let cur = cellNew(shares);
-        let runAcc = cellNew(0.0);
-        let prevCum = cellNew(0);
-        let out = cellNew(Nil);
+        let cur = cellNew(shares); let runAcc = cellNew(0.0); let prevCum = cellNew(0); let out = cellNew(Nil);
         while (match cellGet(cur) { Nil -> false, _ -> true }) {
             match cellGet(cur) {
                 Cons(sh, rest) -> {
-                    let nextRun = cellGet(runAcc) + sh;
-                    cellSet(runAcc, nextRun);
+                    let nextRun = cellGet(runAcc) + sh; cellSet(runAcc, nextRun);
                     let cum = floorInt(intToFloat(total) * nextRun / shareSum + 0.5);
-                    let part = cum - cellGet(prevCum);
-                    cellSet(prevCum, cum);
-                    cellSet(out, Cons(part, cellGet(out)));
-                    cellSet(cur, rest)
+                    cellSet(out, Cons(cum - cellGet(prevCum), cellGet(out)));
+                    cellSet(prevCum, cum); cellSet(cur, rest)
                 },
                 Nil -> (),
             }
@@ -256,124 +130,68 @@ pub def splitByShares(total: Int, shares: List Float): List Int = {
     }
 }
 
-pub def combatEventRespHits(
-    kind: CombatEventKind, actorName: String, targetName: String, msg: CombatMessage,
-    damage: Option Int, heal: Option Int, result: CombatResult,
-    hits: List CombatHitOutcome, visual: CombatVisualHint
-): ActionResp =
+pub def combatEventRespHits(kind: CombatEventKind, actorName: String, targetName: String, msg: CombatMessage, damage: Option Int, heal: Option Int, result: CombatResult, hits: List CombatHitOutcome, visual: CombatVisualHint): ActionResp =
     CombatEventMsg(CombatEvent {
         combatEventKind: kind, combatEventActorName: actorName, combatEventTargetName: targetName,
         combatEventMessage: msg, combatEventDamage: damage, combatEventHeal: heal,
         combatEventResult: result, combatEventHits: hits, combatEventVisual: visual,
     })
 
-pub def combatEventResp(
-    kind: CombatEventKind, actorName: String, targetName: String, msg: CombatMessage,
-    damage: Option Int, heal: Option Int, result: CombatResult, visual: CombatVisualHint
-): ActionResp =
+pub def combatEventResp(kind: CombatEventKind, actorName: String, targetName: String, msg: CombatMessage, damage: Option Int, heal: Option Int, result: CombatResult, visual: CombatVisualHint): ActionResp =
     combatEventRespHits(kind, actorName, targetName, msg, damage, heal, result,
         [CombatHitOutcome { combatHitResult: result, combatHitDamage: damage, combatHitHeal: heal }], visual)
 
-// ============================================================================
-// Pure Direct-Style Combat Pipeline
-// ============================================================================
-
 def sideDerivedStats(wrld: World, st: BattleState): DerivedStats =
-    deriveCharacterStats(
-        st.battleChar,
-        st.battleCombatExp,
-        characterDerivedStatSources(wrld.effects, st.battleEffects, st.battleChar)
-    )
+    deriveCharacterStats(st.battleChar, st.battleCombatExp, characterDerivedStatSources(wrld.effects, st.battleEffects, st.battleChar))
 
-def actionDurationMs(wrld: World, actionId: String): Int =
-    match mapGet(wrld.combatActionTimings, actionId) { Some(t) -> t.combatActionTimingLockMs, None -> 720 }
-
-def actionApproachMs(wrld: World, actionId: String): Int =
-    match mapGet(wrld.combatActionTimings, actionId) { Some(t) -> t.combatActionTimingApproachMs, None -> 0 }
-
-def actionHitShares(wrld: World, actionId: String): List Float =
-    match mapGet(wrld.combatActionTimings, actionId) { Some(t) -> t.combatActionTimingHitShares, None -> [1.0] }
+def actionDurationMs(wrld: World, actionId: String): Int = match mapGet(wrld.combatActionTimings, actionId) { Some(t) -> t.combatActionTimingLockMs, None -> 720 }
+def actionApproachMs(wrld: World, actionId: String): Int = match mapGet(wrld.combatActionTimings, actionId) { Some(t) -> t.combatActionTimingApproachMs, None -> 0 }
+def actionHitShares(wrld: World, actionId: String): List Float = match mapGet(wrld.combatActionTimings, actionId) { Some(t) -> t.combatActionTimingHitShares, None -> [1.0] }
 
 def makeVisualHint(wrld: World, actionId: String, tags: List String, params: Option std.codec.Value): CombatVisualHint =
-    CombatVisualHint {
-        combatVisualActionId: actionId, combatVisualTags: tags,
-        combatVisualDurationMs: Some(actionDurationMs(wrld, actionId)), combatVisualParams: params,
-    }
-
+    CombatVisualHint { combatVisualActionId: actionId, combatVisualTags: tags, combatVisualDurationMs: Some(actionDurationMs(wrld, actionId)), combatVisualParams: params }
 def resolveAnimationRef(wrld: World, anim: AnimationRef): CombatVisualHint =
     makeVisualHint(wrld, anim.animationRefAction, anim.animationRefTags, anim.animationRefParams)
 
 def lockBattleForVisual(env: CombatEnv, visual: CombatVisualHint): Void = {
-    let durMs = match visual.combatVisualDurationMs {
-        Some(d) -> d,
-        None -> actionDurationMs(env.wrld, visual.combatVisualActionId),
-    };
-    let appMs = actionApproachMs(env.wrld, visual.combatVisualActionId);
-    let lockSec = intToFloat(durMs + appMs) / 1000.0;
+    let durMs = match visual.combatVisualDurationMs { Some(d) -> d, None -> actionDurationMs(env.wrld, visual.combatVisualActionId) };
+    let lockSec = intToFloat(durMs + actionApproachMs(env.wrld, visual.combatVisualActionId)) / 1000.0;
     let b = cellGet(env.battle);
     cellSet(env.battle, battleWithActionLock(b, maxFloat(lockSec, b.battleActionLockRemaining)))
 }
 
 def contest(env: CombatEnv, attack: Int, defense: Int): Bool =
-    if (attack <= 0) false
-    else if (defense <= 0) true
-    else rollCombat(env, 1, attack + defense) <= attack
+    if (attack <= 0) false else if (defense <= 0) true else rollCombat(env, 1, attack + defense) <= attack
 
 def aggregateHitResult(outcomes: List CombatHitOutcome): CombatResult =
     if (listAny(outcomes, (o) -> o.combatHitResult == CombatHit)) CombatHit
     else match outcomes { Cons(first, _) -> first.combatHitResult, Nil -> CombatEffect }
 
 def battleAttack(env: CombatEnv, left: CombatSide, right: CombatSide): Result Void CombatException = {
-    let b0 = cellGet(env.battle);
-    let leftSt = getSide(b0, left);
-    let rightSt = getSide(b0, right);
+    let b0 = cellGet(env.battle); let leftSt = getSide(b0, left); let rightSt = getSide(b0, right);
     let attacker = leftSt.battleChar;
     let pa = (match pickRandomCombat(env, unlockedPreparedAttacks(env.wrld.martialArts, attacker)) {
         None -> Err(CombatException("No unlocked move selected for " + attacker.charId)),
         Some(p) -> Ok(p),
     })?;
-    let atkStats = sideDerivedStats(env.wrld, leftSt);
-    let defStats = sideDerivedStats(env.wrld, rightSt);
+    let atkStats = sideDerivedStats(env.wrld, leftSt); let defStats = sideDerivedStats(env.wrld, rightSt);
     let visual = resolveAnimationRef(env.wrld, pa.preparedAttackMove.attackMoveAnimation);
-    let shares = actionHitShares(env.wrld, visual.combatVisualActionId);
-    let atkScore = attackPower(atkStats, pa);
-    let dodScore = dodgePower(defStats);
-    let parScore = parryPower(defStats);
-    let fullDmg = maxInt(1, computeDamage(atkStats, defStats, pa));
-    let parts = splitByShares(fullDmg, shares);
+    let atkScore = attackPower(atkStats, pa); let dodScore = dodgePower(defStats); let parScore = parryPower(defStats);
+    let parts = splitByShares(maxInt(1, computeDamage(atkStats, defStats, pa)), actionHitShares(env.wrld, visual.combatVisualActionId));
     let outcomes = listMap(parts, (part) ->
-        if (!contest(env, atkScore, dodScore)) {
-            CombatHitOutcome { combatHitResult: CombatDodge, combatHitDamage: Some(0), combatHitHeal: None }
-        } else if (contest(env, atkScore, parScore)) {
-            CombatHitOutcome { combatHitResult: CombatHit, combatHitDamage: Some(maxInt(1, part)), combatHitHeal: None }
-        } else {
-            CombatHitOutcome { combatHitResult: CombatParry, combatHitDamage: Some(0), combatHitHeal: None }
-        }
-    );
-    let landed = listFold(outcomes, 0, (acc, o) -> match (o.combatHitResult, o.combatHitDamage) {
-        (CombatHit, Some(d)) -> acc + d,
-        _ -> acc,
-    });
+        if (!contest(env, atkScore, dodScore)) CombatHitOutcome { combatHitResult: CombatDodge, combatHitDamage: Some(0), combatHitHeal: None }
+        else if (contest(env, atkScore, parScore)) CombatHitOutcome { combatHitResult: CombatHit, combatHitDamage: Some(maxInt(1, part)), combatHitHeal: None }
+        else CombatHitOutcome { combatHitResult: CombatParry, combatHitDamage: Some(0), combatHitHeal: None });
+    let landed = listFold(outcomes, 0, (acc, o) -> match (o.combatHitResult, o.combatHitDamage) { (CombatHit, Some(d)) -> acc + d, _ -> acc });
     let res = aggregateHitResult(outcomes);
-    let moveText = pa.preparedAttackMove.attackMoveMsg;
-    let msg = match res {
-        CombatDodge -> moveText + "，却被侧身闪避",
-        CombatParry -> moveText + "，被抬手格开",
-        _ -> moveText,
-    };
-    if (landed > 0) {
-        updateSide(env, right, (s) -> bsWithChar(s, charWithHp(s.battleChar, s.battleChar.charVitals.charHP - landed)))
-    };
+    let msg = match res { CombatDodge -> pa.preparedAttackMove.attackMoveMsg + "，却被侧身闪避", CombatParry -> pa.preparedAttackMove.attackMoveMsg + "，被抬手格开", _ -> pa.preparedAttackMove.attackMoveMsg };
+    if (landed > 0) updateSide(env, right, (s) -> bsWithChar(s, charWithHp(s.battleChar, s.battleChar.charVitals.charHP - landed)));
     lockBattleForVisual(env, visual);
-    emitCombat(env, combatEventRespHits(
-        CombatEventNormal, attacker.charProfile.charName, rightSt.battleChar.charProfile.charName,
-        CombatScriptText(msg), Some(landed), None, res, outcomes, visual
-    ));
+    emitCombat(env, combatEventRespHits(CombatEventNormal, attacker.charProfile.charName, rightSt.battleChar.charProfile.charName, CombatScriptText(msg), Some(landed), None, res, outcomes, visual));
     Ok(())
 }
 
 def currentApProgress(st: BattleState): Float = maxFloat(st.battleApProgress, intToFloat(st.battleAp))
-
 def accumulateAp(env: CombatEnv, dt: Float, stats: DerivedStats, side: CombatSide): Void =
     updateSide(env, side, (s) -> {
         let next = minFloat(intToFloat(maxAp()), currentApProgress(s) + dt * intToFloat(stats.dsAgility) * apGainRate());
@@ -387,142 +205,85 @@ def isSelfBuffAlreadyActive(st: BattleState, sk: ActiveSkill): Bool =
     }
 
 pub def enemyReadyActiveSkills(wrld: World, st: BattleState): List (MartialArt, ActiveSkill) =
-    listConcatMap(
-        mapEntriesSortedBy(st.battleChar.charEnabled, (a, b) -> artTypeRank(a) - artTypeRank(b)),
-        (entry) -> match entry {
-            (_, artEnt) -> match mapGet(wrld.martialArts, artEnt.artDef) {
-                None -> Nil,
-                Some(ma) -> listFilterMap(ma.artActiveSkills, (sk) -> {
-                    let ready =
-                        sk.activeSkillUnlockLevel <= artEnt.artLevel
-                        && st.battleQi >= sk.activeSkillCost
-                        && !mapContains(st.battleActiveSkillCooldowns, sk.activeSkillId)
-                        && listAll(sk.activeSkillReqStatus, (reqId) -> mapContains(st.battleEffects, reqId))
-                        && !isSelfBuffAlreadyActive(st, sk);
-                    if (ready) Some((ma, sk)) else None
-                }),
-            },
-        }
-    )
+    listConcatMap(mapEntriesSortedBy(st.battleChar.charEnabled, (a, b) -> artTypeRank(a) - artTypeRank(b)), (entry) -> match entry {
+        (_, artEnt) -> match mapGet(wrld.martialArts, artEnt.artDef) {
+            None -> Nil,
+            Some(ma) -> listFilterMap(ma.artActiveSkills, (sk) ->
+                if (sk.activeSkillUnlockLevel <= artEnt.artLevel && st.battleQi >= sk.activeSkillCost
+                    && !mapContains(st.battleActiveSkillCooldowns, sk.activeSkillId)
+                    && listAll(sk.activeSkillReqStatus, (reqId) -> mapContains(st.battleEffects, reqId))
+                    && !isSelfBuffAlreadyActive(st, sk)) Some((ma, sk)) else None),
+        },
+    })
 
 def pickEnemySkillChoice(env: CombatEnv, st: BattleState, stats: DerivedStats): Option (MartialArt, ActiveSkill) = {
     let ready = enemyReadyActiveSkills(env.wrld, st);
     match ready {
         Nil -> None,
-        _ -> {
-            let lowHp = st.battleChar.charVitals.charHP * 100 <= stats.dsMaxHp * 55;
+        _ -> if (st.battleChar.charVitals.charHP * 100 <= stats.dsMaxHp * 55) {
             let heals = listFilter(ready, (p) -> match p { (_, sk) -> match sk.activeSkillHeal { Some(_) -> true, None -> false } });
             let defensives = listFilter(ready, (p) -> match p { (_, sk) -> match sk.activeSkillTarget { SelfTarget -> true, _ -> false } });
-            if (lowHp) {
-                match heals {
-                    Cons(_, _) -> pickRandomCombat(env, heals),
-                    Nil -> match defensives {
-                        Cons(_, _) -> if (rollCombat(env, 1, 100) <= 75) pickRandomCombat(env, defensives) else pickRandomCombat(env, ready),
-                        Nil -> if (rollCombat(env, 1, 100) <= 60) pickRandomCombat(env, ready) else None,
-                    },
-                }
-            } else {
-                if (rollCombat(env, 1, 100) <= 55) pickRandomCombat(env, ready) else None
+            match heals {
+                Cons(_, _) -> pickRandomCombat(env, heals),
+                Nil -> match defensives {
+                    Cons(_, _) -> if (rollCombat(env, 1, 100) <= 75) pickRandomCombat(env, defensives) else pickRandomCombat(env, ready),
+                    Nil -> if (rollCombat(env, 1, 100) <= 60) pickRandomCombat(env, ready) else None,
+                },
             }
-        },
+        } else if (rollCombat(env, 1, 100) <= 55) pickRandomCombat(env, ready) else None,
     }
 }
 
-def activeSkillArtLevel(skill: ActiveSkill, char: Character): Int = {
-    let reqLvls = listMap(skill.activeSkillReqArts, (aid) -> characterKnownArtLevel(aid, char));
-    let prepLvls = listMap(mapValuesList(char.charEnabled), (e) -> e.artLevel);
-    listMaxInt(listAppend(reqLvls, prepLvls), 0)
-}
+def activeSkillArtLevel(skill: ActiveSkill, char: Character): Int =
+    listMaxInt(listAppend(listMap(skill.activeSkillReqArts, (aid) -> characterKnownArtLevel(aid, char)), listMap(mapValuesList(char.charEnabled), (e) -> e.artLevel)), 0)
 
-def useActiveSkillInEnv(
-    env: CombatEnv,
-    skill: ActiveSkill,
-    caster: CombatSide,
-    target: CombatSide
-): Void = {
+def addSideEffects(env: CombatEnv, side: CombatSide, specs: List (String, Float, Int)): Void =
+    if (listLen(specs) > 0) updateSide(env, side, (s) -> {
+        let effs = mapClone(s.battleEffects);
+        listForEach(specs, (t) -> match t { (eid, dur, val) -> mapInsert(effs, eid, ActiveEffect { activeEffectDef: eid, activeEffectRemaining: dur, activeEffectValue: val }) });
+        bsWithEffects(s, effs)
+    })
+
+def useActiveSkillInEnv(env: CombatEnv, skill: ActiveSkill, caster: CombatSide, target: CombatSide): Void = {
     let effTargetSide = match skill.activeSkillTarget { SelfTarget -> caster, _ -> target };
-    let b0 = cellGet(env.battle);
-    let cSt0 = getSide(b0, caster);
-    let tSt0 = getSide(b0, effTargetSide);
-    let cStats = sideDerivedStats(env.wrld, cSt0);
-    let tStats = sideDerivedStats(env.wrld, tSt0);
+    let b0 = cellGet(env.battle); let cSt0 = getSide(b0, caster); let tSt0 = getSide(b0, effTargetSide);
+    let cStats = sideDerivedStats(env.wrld, cSt0); let tStats = sideDerivedStats(env.wrld, tSt0);
     let dmgOpt = match skill.activeSkillDamage {
         None -> None,
-        Some(baseDmg) -> {
-            let artBonus = floorDiv(activeSkillArtLevel(skill, cSt0.battleChar), 2);
-            let mitigation = floorDiv(tStats.dsDefense, 8);
-            Some(maxInt(1, baseDmg + artBonus + cStats.dsDamageBonus - mitigation))
-        },
+        Some(baseDmg) -> Some(maxInt(1, baseDmg + floorDiv(activeSkillArtLevel(skill, cSt0.battleChar), 2) + cStats.dsDamageBonus - floorDiv(tStats.dsDefense, 8))),
     };
     let healOpt = match skill.activeSkillHeal {
         None -> None,
         Some(baseHeal) -> Some(baseHeal + floorDiv(maxInt(0, cStats.dsVitality - 10), 4)),
     };
     updateSide(env, caster, (s) -> {
-        let cds = mapClone(s.battleActiveSkillCooldowns);
-        mapInsert(cds, skill.activeSkillId, skill.activeSkillCooldown);
+        let cds = mapClone(s.battleActiveSkillCooldowns); mapInsert(cds, skill.activeSkillId, skill.activeSkillCooldown);
         bsWithCooldowns(bsWithQi(s, s.battleQi - skill.activeSkillCost), cds)
     });
-    match dmgOpt {
-        Some(dmg) -> updateSide(env, effTargetSide, (s) -> bsWithChar(s, charWithHp(s.battleChar, s.battleChar.charVitals.charHP - dmg))),
-        None -> (),
-    };
+    match dmgOpt { Some(dmg) -> updateSide(env, effTargetSide, (s) -> bsWithChar(s, charWithHp(s.battleChar, s.battleChar.charVitals.charHP - dmg))), None -> () };
     match healOpt {
         Some(hl) -> {
-            let tCur = getSide(cellGet(env.battle), effTargetSide);
-            let maxHp = sideDerivedStats(env.wrld, tCur).dsMaxHp;
+            let maxHp = sideDerivedStats(env.wrld, getSide(cellGet(env.battle), effTargetSide)).dsMaxHp;
             updateSide(env, effTargetSide, (s) -> bsWithChar(s, charWithHp(s.battleChar, minInt(maxHp, s.battleChar.charVitals.charHP + hl))))
         },
         None -> (),
     };
-    if (listLen(skill.activeSkillEffTarget) > 0) {
-        updateSide(env, effTargetSide, (s) -> {
-            let effs = mapClone(s.battleEffects);
-            listForEach(skill.activeSkillEffTarget, (t) -> match t {
-                (eid, dur, val) -> mapInsert(effs, eid, ActiveEffect { activeEffectDef: eid, activeEffectRemaining: dur, activeEffectValue: val }),
-            });
-            bsWithEffects(s, effs)
-        })
-    };
-    if (listLen(skill.activeSkillEffSelf) > 0) {
-        updateSide(env, caster, (s) -> {
-            let effs = mapClone(s.battleEffects);
-            listForEach(skill.activeSkillEffSelf, (t) -> match t {
-                (eid, dur, val) -> mapInsert(effs, eid, ActiveEffect { activeEffectDef: eid, activeEffectRemaining: dur, activeEffectValue: val }),
-            });
-            bsWithEffects(s, effs)
-        })
-    };
-    if (listLen(skill.activeSkillCleanse) > 0) {
-        updateSide(env, caster, (s) -> {
-            let effs: Map String ActiveEffect = mapNew();
-            listForEach(mapEntriesList(s.battleEffects), (p) -> match p {
-                (k, ae) -> {
-                    let keep = match mapGet(env.wrld.effects, ae.activeEffectDef) {
-                        Some(eff) -> !listContainsEffectType(skill.activeSkillCleanse, eff.effectType),
-                        None -> true,
-                    };
-                    if (keep) mapInsert(effs, k, ae)
-                },
-            });
-            bsWithEffects(s, effs)
-        })
-    };
+    addSideEffects(env, effTargetSide, skill.activeSkillEffTarget);
+    addSideEffects(env, caster, skill.activeSkillEffSelf);
+    if (listLen(skill.activeSkillCleanse) > 0) updateSide(env, caster, (s) -> {
+        let effs: Map String ActiveEffect = mapNew();
+        listForEach(mapEntriesList(s.battleEffects), (p) -> match p {
+            (k, ae) -> if (match mapGet(env.wrld.effects, ae.activeEffectDef) { Some(eff) -> !listContainsEffectType(skill.activeSkillCleanse, eff.effectType), None -> true }) mapInsert(effs, k, ae),
+        });
+        bsWithEffects(s, effs)
+    });
     let visual = resolveAnimationRef(env.wrld, skill.activeSkillAnimation);
     let shares = actionHitShares(env.wrld, visual.combatVisualActionId);
     let res = match skill.activeSkillDamage { Some(_) -> CombatHit, None -> CombatEffect };
-    let splitOpt = (optAmt: Option Int) -> match optAmt {
-        None -> listMap(shares, (_) -> None),
-        Some(tot) -> listMap(splitByShares(tot, shares), (p) -> Some(p)),
-    };
-    let outcomes = listZipWith(splitOpt(dmgOpt), splitOpt(healOpt), (d, h) ->
-        CombatHitOutcome { combatHitResult: res, combatHitDamage: d, combatHitHeal: h }
-    );
+    let splitOpt = (optAmt: Option Int) -> match optAmt { None -> listMap(shares, (_) -> None), Some(tot) -> listMap(splitByShares(tot, shares), (p) -> Some(p)) };
+    let outcomes = listZipWith(splitOpt(dmgOpt), splitOpt(healOpt), (d, h) -> CombatHitOutcome { combatHitResult: res, combatHitDamage: d, combatHitHeal: h });
     lockBattleForVisual(env, visual);
-    emitCombat(env, combatEventRespHits(
-        CombatEventActiveSkill, cSt0.battleChar.charProfile.charName, tSt0.battleChar.charProfile.charName,
-        CombatScriptText(skill.activeSkillMsg), dmgOpt, healOpt, res, outcomes, visual
-    ))
+    emitCombat(env, combatEventRespHits(CombatEventActiveSkill, cSt0.battleChar.charProfile.charName, tSt0.battleChar.charProfile.charName, CombatScriptText(skill.activeSkillMsg), dmgOpt, healOpt, res, outcomes, visual))
 }
 
 def applyAndExpireEffects(env: CombatEnv, dt: Float, side: CombatSide): Void = {
@@ -535,20 +296,13 @@ def applyAndExpireEffects(env: CombatEnv, dt: Float, side: CombatSide): Void = {
                     DoT -> {
                         let vis = makeVisualHint(env.wrld, "rig.effect.dot", ["effect", "dot"], None);
                         updateSide(env, side, (s) -> bsWithChar(s, charWithHp(s.battleChar, s.battleChar.charVitals.charHP - amt)));
-                        emitCombat(env, combatEventResp(
-                            CombatEventEffectTick, eff.effectName, st0.battleChar.charProfile.charName,
-                            CombatEffectTick(ae.activeEffectDef, eff.effectName, "dot", amt), Some(amt), None, CombatHit, vis
-                        ))
+                        emitCombat(env, combatEventResp(CombatEventEffectTick, eff.effectName, st0.battleChar.charProfile.charName, CombatEffectTick(ae.activeEffectDef, eff.effectName, "dot", amt), Some(amt), None, CombatHit, vis))
                     },
                     HoT -> {
                         let vis = makeVisualHint(env.wrld, "rig.effect.hot", ["effect", "hot"], None);
-                        let curSt = getSide(cellGet(env.battle), side);
-                        let maxHp = sideDerivedStats(env.wrld, curSt).dsMaxHp;
+                        let maxHp = sideDerivedStats(env.wrld, getSide(cellGet(env.battle), side)).dsMaxHp;
                         updateSide(env, side, (s) -> bsWithChar(s, charWithHp(s.battleChar, minInt(maxHp, s.battleChar.charVitals.charHP + amt))));
-                        emitCombat(env, combatEventResp(
-                            CombatEventEffectTick, eff.effectName, st0.battleChar.charProfile.charName,
-                            CombatEffectTick(ae.activeEffectDef, eff.effectName, "hot", amt), None, Some(amt), CombatEffect, vis
-                        ))
+                        emitCombat(env, combatEventResp(CombatEventEffectTick, eff.effectName, st0.battleChar.charProfile.charName, CombatEffectTick(ae.activeEffectDef, eff.effectName, "hot", amt), None, Some(amt), CombatEffect, vis))
                     },
                     _ -> (),
                 },
@@ -559,10 +313,7 @@ def applyAndExpireEffects(env: CombatEnv, dt: Float, side: CombatSide): Void = {
     updateSide(env, side, (s) -> {
         let nextEffs: Map String ActiveEffect = mapNew();
         listForEach(mapEntriesList(s.battleEffects), (p) -> match p {
-            (k, e) -> {
-                let rem = e.activeEffectRemaining - dt;
-                if (rem > 0.0) mapInsert(nextEffs, k, ActiveEffect { activeEffectDef: e.activeEffectDef, activeEffectRemaining: rem, activeEffectValue: e.activeEffectValue })
-            },
+            (k, e) -> { let rem = e.activeEffectRemaining - dt; if (rem > 0.0) mapInsert(nextEffs, k, ActiveEffect { activeEffectDef: e.activeEffectDef, activeEffectRemaining: rem, activeEffectValue: e.activeEffectValue }) },
         });
         bsWithEffects(s, nextEffs)
     })
@@ -571,24 +322,16 @@ def applyAndExpireEffects(env: CombatEnv, dt: Float, side: CombatSide): Void = {
 def decayCooldowns(env: CombatEnv, dt: Float, side: CombatSide): Void =
     updateSide(env, side, (s) -> {
         let nextCds: Map String Float = mapNew();
-        listForEach(mapEntriesList(s.battleActiveSkillCooldowns), (p) -> match p {
-            (k, cd) -> {
-                let rem = cd - dt;
-                if (rem > 0.0) mapInsert(nextCds, k, rem)
-            },
-        });
+        listForEach(mapEntriesList(s.battleActiveSkillCooldowns), (p) -> match p { (k, cd) -> { let rem = cd - dt; if (rem > 0.0) mapInsert(nextCds, k, rem) } });
         bsWithCooldowns(s, nextCds)
     })
 
 def maintenanceTickInEnv(env: CombatEnv, dt: Float): Bool = {
-    decayCooldowns(env, dt, PlayerSide);
-    decayCooldowns(env, dt, EnemySide);
-    applyAndExpireEffects(env, dt, PlayerSide);
-    applyAndExpireEffects(env, dt, EnemySide);
+    decayCooldowns(env, dt, PlayerSide); decayCooldowns(env, dt, EnemySide);
+    applyAndExpireEffects(env, dt, PlayerSide); applyAndExpireEffects(env, dt, EnemySide);
     let b = cellGet(env.battle);
-    if (b.battleState.battleChar.charVitals.charHP <= 0 || b.battleEnemyState.battleChar.charVitals.charHP <= 0) {
-        true
-    } else {
+    if (b.battleState.battleChar.charVitals.charHP <= 0 || b.battleEnemyState.battleChar.charVitals.charHP <= 0) true
+    else {
         let pMaxQi = sideDerivedStats(env.wrld, b.battleState).dsMaxQi;
         let eMaxQi = sideDerivedStats(env.wrld, b.battleEnemyState).dsMaxQi;
         updateSide(env, PlayerSide, (s) -> bsWithQi(s, minInt(pMaxQi, s.battleQi)));
@@ -610,19 +353,16 @@ def tryEnemyAction(env: CombatEnv): Result Void CombatException = {
 }
 
 def actionTickInEnv(env: CombatEnv, dt: Float): Result Bool CombatException = {
-    let b0 = cellGet(env.battle);
-    let lockBefore = b0.battleActionLockRemaining;
+    let b0 = cellGet(env.battle); let lockBefore = b0.battleActionLockRemaining;
     let actionDt = if (lockBefore <= 0.0) dt else {
         let nextLock = lockBefore - dt;
         cellSet(env.battle, battleWithActionLock(b0, maxFloat(0.0, nextLock)));
         maxFloat(0.0, -nextLock)
     };
     let b1 = cellGet(env.battle);
-    if (b1.battleState.battleChar.charVitals.charHP <= 0 || b1.battleEnemyState.battleChar.charVitals.charHP <= 0) {
-        Ok(true)
-    } else if (lockBefore > 0.0 && dt < lockBefore) {
-        Ok(false)
-    } else match b1.battlePendingActiveSkill {
+    if (b1.battleState.battleChar.charVitals.charHP <= 0 || b1.battleEnemyState.battleChar.charVitals.charHP <= 0) Ok(true)
+    else if (lockBefore > 0.0 && dt < lockBefore) Ok(false)
+    else match b1.battlePendingActiveSkill {
         Some(pending) -> {
             cellSet(env.battle, battleWithPendingSkill(b1, None));
             useActiveSkillInEnv(env, pending.pendingActiveSkillSkill, PlayerSide, EnemySide);
@@ -630,61 +370,37 @@ def actionTickInEnv(env: CombatEnv, dt: Float): Result Bool CombatException = {
             Ok(b2.battleEnemyState.battleChar.charVitals.charHP <= 0 || b2.battleState.battleChar.charVitals.charHP <= 0)
         },
         None -> {
-            let pStats = sideDerivedStats(env.wrld, b1.battleState);
-            let eStats = sideDerivedStats(env.wrld, b1.battleEnemyState);
-            accumulateAp(env, actionDt, pStats, PlayerSide);
-            accumulateAp(env, actionDt, eStats, EnemySide);
-            let pAp = currentApProgress(getSide(cellGet(env.battle), PlayerSide));
-            let playerActed = if (pAp >= intToFloat(maxAp())) {
+            accumulateAp(env, actionDt, sideDerivedStats(env.wrld, b1.battleState), PlayerSide);
+            accumulateAp(env, actionDt, sideDerivedStats(env.wrld, b1.battleEnemyState), EnemySide);
+            let playerActed = if (currentApProgress(getSide(cellGet(env.battle), PlayerSide)) >= intToFloat(maxAp())) {
                 updateSide(env, PlayerSide, (s) -> bsWithAp(s, 0, 0.0));
                 battleAttack(env, PlayerSide, EnemySide)?;
                 true
             } else false;
-            if (cellGet(env.battle).battleEnemyState.battleChar.charVitals.charHP <= 0) {
-                Ok(true)
-            } else {
-                if (!playerActed) tryEnemyAction(env)?;
-                Ok(cellGet(env.battle).battleState.battleChar.charVitals.charHP <= 0)
-            }
+            if (cellGet(env.battle).battleEnemyState.battleChar.charVitals.charHP <= 0) Ok(true)
+            else { if (!playerActed) tryEnemyAction(env)?; Ok(cellGet(env.battle).battleState.battleChar.charVitals.charHP <= 0) }
         },
     }
 }
 
-// ============================================================================
-// Pure Public Entry Points (Zero Side-Effects Outside Returned Values)
-// ============================================================================
+def mkEnv(wrld: World, b: Battle, rng: Rng): CombatEnv = CombatEnv { wrld: wrld, battle: cellNew(b), rng: cellNew(rng), out: vecNew() }
 
-def mkEnv(wrld: World, b: Battle, rng: Rng): CombatEnv =
-    CombatEnv { wrld: wrld, battle: cellNew(b), rng: cellNew(rng), out: vecNew() }
-
-pub def runUseActiveSkill(
-    wrld: World, b: Battle, rng: Rng, _ma: MartialArt, sk: ActiveSkill, caster: CombatSide, target: CombatSide
-): Result (Battle, Rng, List PlayerResp) CombatException = {
-    let env = mkEnv(wrld, b, rng);
-    useActiveSkillInEnv(env, sk, caster, target);
+pub def runUseActiveSkill(wrld: World, b: Battle, rng: Rng, _ma: MartialArt, sk: ActiveSkill, caster: CombatSide, target: CombatSide): Result (Battle, Rng, List PlayerResp) CombatException = {
+    let env = mkEnv(wrld, b, rng); useActiveSkillInEnv(env, sk, caster, target);
     Ok((cellGet(env.battle), cellGet(env.rng), vecToList(env.out)))
 }
 
-pub def runBattleMaintenanceTick(
-    wrld: World, b: Battle, rng: Rng, dt: Float
-): Result (Bool, Battle, Rng, List PlayerResp) CombatException = {
-    let env = mkEnv(wrld, b, rng);
-    let over = maintenanceTickInEnv(env, dt);
+pub def runBattleMaintenanceTick(wrld: World, b: Battle, rng: Rng, dt: Float): Result (Bool, Battle, Rng, List PlayerResp) CombatException = {
+    let env = mkEnv(wrld, b, rng); let over = maintenanceTickInEnv(env, dt);
     Ok((over, cellGet(env.battle), cellGet(env.rng), vecToList(env.out)))
 }
 
-pub def runBattleActionTick(
-    wrld: World, b: Battle, rng: Rng, dt: Float
-): Result (Bool, Battle, Rng, List PlayerResp) CombatException = {
-    let env = mkEnv(wrld, b, rng);
-    let over = actionTickInEnv(env, dt)?;
+pub def runBattleActionTick(wrld: World, b: Battle, rng: Rng, dt: Float): Result (Bool, Battle, Rng, List PlayerResp) CombatException = {
+    let env = mkEnv(wrld, b, rng); let over = actionTickInEnv(env, dt)?;
     Ok((over, cellGet(env.battle), cellGet(env.rng), vecToList(env.out)))
 }
 
-pub def runBattleTick(
-    wrld: World, b: Battle, rng: Rng, dt: Float
-): Result (Bool, Battle, Rng, List PlayerResp) CombatException = {
-    let env = mkEnv(wrld, b, rng);
-    let over = if (maintenanceTickInEnv(env, dt)) true else actionTickInEnv(env, dt)?;
+pub def runBattleTick(wrld: World, b: Battle, rng: Rng, dt: Float): Result (Bool, Battle, Rng, List PlayerResp) CombatException = {
+    let env = mkEnv(wrld, b, rng); let over = if (maintenanceTickInEnv(env, dt)) true else actionTickInEnv(env, dt)?;
     Ok((over, cellGet(env.battle), cellGet(env.rng), vecToList(env.out)))
 }

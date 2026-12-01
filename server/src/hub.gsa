@@ -1,5 +1,4 @@
-// `Actor`-Driven Concurrent Server Hub, Per-Client `Actor WsConn` Outbox with Zero-Poll
-// FIFO Idle Barrier, RFC 6455 WebSocket Session Lifecycle, and Dual Monotonic Tickers (`hub`).
+// `Actor`-Driven Concurrent Server Hub, Per-Client `Actor WsConn` Outbox, WebSocket Lifecycle, and Dual Tickers (`hub`).
 
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
@@ -14,166 +13,84 @@ use std.rand.{Rng, fromEntropy}
 use sys.env.getEnv
 use sys.time.{nowMs, monotonicMs}
 use sys.net.{TcpListener, TcpStream, tcpListen, tcpAccept, tcpClose}
-use net.ws.{
-    WsConn, WsText, WsPing, WsPong, WsClose,
-    wsAccept, wsRecv, wsSendText, wsSendPing, wsSendPong, wsSendClose, wsClose
-}
+use net.ws.{WsConn, WsText, WsPing, WsPong, WsClose, wsAccept, wsRecv, wsSendText, wsSendPing, wsSendPong, wsSendClose, wsClose}
 use std.codec.formatErr
-use fp.{
-    Set, clampInt, mapFromList, mapValuesList,
-    setInsert, setRemove, setToSortedStrList, listForEach, listFilterMap
-}
+use fp.{Set, clampInt, mapFromList, mapValuesList, setInsert, setRemove, setToSortedStrList, listForEach, listFilterMap}
 use entity.{PlayerNormal, playerWithStatus}
 use creation.{CharacterCreationChoice, loadCharacterCreationConfig}
 use message.{
-    PlayerAction, Other,
-    RequestCharacterCreationConfig, Login, Logout, Disconnect, NetPlayerAction, decodeNetEventJson,
-    SystemMessage, ErrorSummary,
-    ActionResp, StoryDelayMsg, CharacterCreationConfigMsg,
-    AuthSessionMsg, SaveSyncMsg, SessionReplacedMsg, SystemMsg, ErrorMsg,
-    PlayerResp, formatResp
+    PlayerAction, Other, RequestCharacterCreationConfig, Login, Logout, Disconnect, NetPlayerAction, decodeNetEventJson,
+    SystemMessage, ErrorSummary, ActionResp, StoryDelayMsg, CharacterCreationConfigMsg,
+    AuthSessionMsg, SaveSyncMsg, SessionReplacedMsg, SystemMsg, ErrorMsg, PlayerResp, formatResp
 }
 use state.{
     GameState, GameCtx, GameException, gameExceptionText, gameExceptionToSummary,
     runGame, updatePlayer, removePlayer, removeBattle, createDefaultPlayerWithCreation
 }
-use gameplay.{
-    playerInitialSync, processPlayerAction, onGameTick, onBattleTick, releasePlayerBattleLock
-}
+use gameplay.{playerInitialSync, processPlayerAction, onGameTick, onBattleTick, releasePlayerBattleLock}
 use database.{
     PlayerSave, SerializedPlayerSave, serializePlayerSave, decodePlayerSaveJson,
-    playerSaveFromGameState, applyPlayerSaveToGameState,
-    AccountAuth, newAccountAuth,
+    playerSaveFromGameState, applyPlayerSaveToGameState, AccountAuth, newAccountAuth,
     verifyAccountPassword, issueAccountSessionToken, touchAccountLogin, verifyAccountSessionToken,
     PersistState, spawnPersistActor, persistEnqueueSaves, persistEnqueueSerialized,
     persistFlushPendingAsync, persistFlushPendingSync, persistLoadLoginBundleRaw,
-    persistSaveAccountAuthAsync, persistClearAccountTokenAsync, persistDeletePlayerSync,
-    persistCheckpointAndClose
+    persistSaveAccountAuthAsync, persistClearAccountTokenAsync, persistDeletePlayerSync, persistCheckpointAndClose
 }
 use logging.{logDebug, logInfo, logError}
 
-// ============================================================================
-// Dedicated OS Daemon Runner & Per-Client `Actor WsConn` Outbox
-// ============================================================================
+pub def spawnDaemon(run: () -> Void): Actor Void = { let d = actorSpawn(() -> ()); actorSend(d, (_) -> run()); d }
 
-/// Spawns a long-lived blocking I/O or timer loop on its own dedicated OS thread
-/// (`std.actor`), keeping `std.task`'s bounded CPU work-stealing pool 100% free.
-pub def spawnDaemon(run: () -> Void): Actor Void = {
-    let d = actorSpawn(() -> ());
-    actorSend(d, (_) -> run());
-    d
-}
-
-pub data ClientHandle {
-    uid: String,
-    sessionId: Int,
-    writer: Actor (WsConn TcpStream),
-    connected: AtomicInt,
-}
-
-pub data PersistencePolicy {
-    SaveOnAnyResponse,
-    SaveDirtyPlayers,
-}
+pub data ClientHandle { uid: String, sessionId: Int, writer: Actor (WsConn TcpStream), connected: AtomicInt }
+pub data PersistencePolicy { SaveOnAnyResponse, SaveDirtyPlayers }
 
 pub def devResetPassword(): String = "__dev_reset"
+pub def isDevModeEnabled(): Bool = match getEnv("MUD_DEV_MODE") { Some(v) -> v == "1" || v == "true" || v == "TRUE", None -> false }
 
-pub def isDevModeEnabled(): Bool =
-    match getEnv("MUD_DEV_MODE") {
-        Some(v) -> v == "1" || v == "true" || v == "TRUE",
-        None -> false,
-    }
-
-def sendImmediateResp(conn: WsConn TcpStream, resp: ActionResp): Void = {
-    let _ = wsSendText(conn, formatResp(resp));
-    ()
-}
-
+def sendImmediateResp(conn: WsConn TcpStream, resp: ActionResp): Void = { let _ = wsSendText(conn, formatResp(resp)); () }
 def newClientHandle(uid: String, sessionId: Int, conn: WsConn TcpStream): ClientHandle =
-    ClientHandle {
-        uid: uid,
-        sessionId: sessionId,
-        writer: actorSpawn(() -> conn),
-        connected: atomicNew(1),
-    }
+    ClientHandle { uid: uid, sessionId: sessionId, writer: actorSpawn(() -> conn), connected: atomicNew(1) }
 
 pub def enqueueResp(handle: ClientHandle, resp: ActionResp): Void =
     if (atomicLoad(handle.connected) == 0) ()
     else match resp {
         StoryDelayMsg(ms) -> {
             let d = clampInt(0, 8000, ms);
-            actorSend(handle.writer, (_) -> {
-                if (d > 0 && atomicLoad(handle.connected) != 0) sleepMs(d)
-            })
+            actorSend(handle.writer, (_) -> if (d > 0 && atomicLoad(handle.connected) != 0) sleepMs(d))
         },
         _ -> {
             let payload = formatResp(resp);
-            actorSend(handle.writer, (conn) -> {
-                if (atomicLoad(handle.connected) != 0) {
-                    match wsSendText(conn, payload) {
-                        Ok(_) -> (),
-                        Err(e) -> {
-                            logError("clientWriter: failed to send to " + handle.uid + ": " + e);
-                            atomicStore(handle.connected, 0)
-                        },
-                    }
-                }
+            actorSend(handle.writer, (conn) -> if (atomicLoad(handle.connected) != 0) match wsSendText(conn, payload) {
+                Ok(_) -> (),
+                Err(e) -> { logError("clientWriter: failed to send to " + handle.uid + ": " + e); atomicStore(handle.connected, 0) },
             })
         },
     }
 
-/// Exact FIFO Actor barrier: waits with zero CPU polling until every prior message
-/// and `StoryDelayMsg` in this client's outbox mailbox has completed.
-pub def waitForClientIdle(handle: ClientHandle): Void =
-    if (atomicLoad(handle.connected) != 0) actorAsk(handle.writer, (_) -> ())
+pub def waitForClientIdle(handle: ClientHandle): Void = if (atomicLoad(handle.connected) != 0) actorAsk(handle.writer, (_) -> ())
 
 def sendControlFrame(handle: ClientHandle, isPong: Bool, payload: String): Void =
-    if (atomicLoad(handle.connected) != 0) {
-        actorSend(handle.writer, (conn) -> {
-            if (atomicLoad(handle.connected) != 0) {
-                let _ = if (isPong) wsSendPong(conn, payload) else wsSendPing(conn, payload);
-                ()
-            }
-        })
-    }
+    if (atomicLoad(handle.connected) != 0) actorSend(handle.writer, (conn) ->
+        if (atomicLoad(handle.connected) != 0) { let _ = if (isPong) wsSendPong(conn, payload) else wsSendPing(conn, payload); () })
 
-def stopClientHandle(handle: ClientHandle): Void = {
-    atomicStore(handle.connected, 0);
-    actorStop(handle.writer)
-}
-
-// ============================================================================
-// Sequential `Actor HubState` (Zero-Deadlock Game + Session Coordinator)
-// ============================================================================
+def stopClientHandle(handle: ClientHandle): Void = { atomicStore(handle.connected, 0); actorStop(handle.writer) }
 
 pub data HubState {
-    gsCell: Cell (Option GameState),
-    initErr: Cell (Option String),
-    rngCell: Cell Rng,
-    sessions: Map String ClientHandle,
-    nextSessionId: Cell Int,
-    onlineUsers: Cell (List String),
-    persist: Actor PersistState,
-    saveDir: String,
-    scriptsDir: String,
-    devMode: Bool,
+    gsCell: Cell (Option GameState), initErr: Cell (Option String), rngCell: Cell Rng,
+    sessions: Map String ClientHandle, nextSessionId: Cell Int, onlineUsers: Cell (List String),
+    persist: Actor PersistState, saveDir: String, scriptsDir: String, devMode: Bool,
 }
 
-def removeOnlineUser(xs: List String, target: String): List String =
-    listFilter(xs, (u) -> u != target)
+def isCurrentSession(st: HubState, user: String, sid: Int): Bool =
+    match mapGet(st.sessions, user) { Some(h) -> h.sessionId == sid, None -> false }
+
+def removeOnlineUser(xs: List String, target: String): List String = listFilter(xs, (u) -> u != target)
 
 def broadcastInHub(st: HubState, resp: ActionResp): Void =
-    listForEach(cellGet(st.onlineUsers), (uid) -> match mapGet(st.sessions, uid) {
-        Some(h) -> enqueueResp(h, resp),
-        None -> (),
-    })
+    listForEach(cellGet(st.onlineUsers), (uid) -> match mapGet(st.sessions, uid) { Some(h) -> enqueueResp(h, resp), None -> () })
 
 def dispatchResponsesInHub(st: HubState, resps: List PlayerResp): Void =
     listForEach(resps, (p) -> match p {
-        (uid, resp) -> match mapGet(st.sessions, uid) {
-            Some(h) -> enqueueResp(h, resp),
-            None -> logDebug("dispatchResp: player " + uid + " not online"),
-        },
+        (uid, resp) -> match mapGet(st.sessions, uid) { Some(h) -> enqueueResp(h, resp), None -> logDebug("dispatchResp: player " + uid + " not online") },
     })
 
 def persistAfterStep(policy: PersistencePolicy, persist: Actor PersistState, resps: List PlayerResp, gs: GameState): Void = {
@@ -181,77 +98,43 @@ def persistAfterStep(policy: PersistencePolicy, persist: Actor PersistState, res
     listForEach(setToSortedStrList(gs.dirtyPlayers), (uid) -> setInsert(targetIds, uid));
     match policy {
         SaveDirtyPlayers -> (),
-        SaveOnAnyResponse -> listForEach(resps, (p) -> match p {
-            (uid, _) -> if (mapContains(gs.players, uid)) setInsert(targetIds, uid),
-        }),
+        SaveOnAnyResponse -> listForEach(resps, (p) -> match p { (uid, _) -> if (mapContains(gs.players, uid)) setInsert(targetIds, uid) }),
     };
     mapClear(gs.dirtyPlayers);
-    if (mapLen(targetIds) > 0) {
-        let saves = listFilterMap(setToSortedStrList(targetIds), (pid) -> playerSaveFromGameState(pid, gs));
-        persistEnqueueSaves(persist, saves)
-    }
+    if (mapLen(targetIds) > 0) persistEnqueueSaves(persist, listFilterMap(setToSortedStrList(targetIds), (pid) -> playerSaveFromGameState(pid, gs)))
 }
 
 def runInHub(st: HubState, policy: PersistencePolicy, action: GameCtx -> Result Void GameException): Option GameException =
     match cellGet(st.gsCell) {
         None -> None,
-        Some(gs0) -> {
-            let rng0 = cellGet(st.rngCell);
-            match runGame(gs0, rng0, action) {
-                Err(err) -> Some(err),
-                Ok((resps, gs1, rng1)) -> {
-                    cellSet(st.rngCell, rng1);
-                    dispatchResponsesInHub(st, resps);
-                    persistAfterStep(policy, st.persist, resps, gs1);
-                    cellSet(st.gsCell, Some(gs1));
-                    None
-                },
-            }
+        Some(gs0) -> match runGame(gs0, cellGet(st.rngCell), action) {
+            Err(err) -> Some(err),
+            Ok((resps, gs1, rng1)) -> {
+                cellSet(st.rngCell, rng1); dispatchResponsesInHub(st, resps);
+                persistAfterStep(policy, st.persist, resps, gs1); cellSet(st.gsCell, Some(gs1)); None
+            },
         },
     }
 
 def clearPlayerRuntimeState(uid: String, gs: GameState): Void = {
     releasePlayerBattleLock(uid, gs);
-    listForEach(mapValuesList(gs.world.maps), (mp) ->
-        listForEach(mapValuesList(mp.mapRooms), (r) -> setRemove(r.roomPlayer, uid))
-    );
-    removePlayer(gs, uid);
-    removeBattle(gs, uid);
-    let _ = mapRemove(gs.stories, uid);
-    setRemove(gs.dirtyPlayers, uid);
-    let _ = mapRemove(gs.playerRuntime, uid);
-    ()
+    listForEach(mapValuesList(gs.world.maps), (mp) -> listForEach(mapValuesList(mp.mapRooms), (r) -> setRemove(r.roomPlayer, uid)));
+    removePlayer(gs, uid); removeBattle(gs, uid);
+    let _ = mapRemove(gs.stories, uid); setRemove(gs.dirtyPlayers, uid); let _ = mapRemove(gs.playerRuntime, uid); ()
 }
 
-def loadOrCreatePlayerInHub(
-    st: HubState,
-    resetPlayer: Bool,
-    saveRes: Result (Option PlayerSave) String,
-    creationChoice: Option CharacterCreationChoice,
-    uid: String,
-    gs: GameState
-): Result GameState String =
+def loadOrCreatePlayerInHub(st: HubState, resetPlayer: Bool, saveRes: Result (Option PlayerSave) String, creationChoice: Option CharacterCreationChoice, uid: String, gs: GameState): Result GameState String =
     match saveRes {
-        Err(se) -> {
-            logError("Error loading player save for " + uid + ": " + se);
-            Err(se)
-        },
+        Err(se) -> { logError("Error loading player save for " + uid + ": " + se); Err(se) },
         Ok(saveOpt) -> {
             let templateCreation = match saveOpt { None -> creationChoice, Some(_) -> None };
             if (resetPlayer) clearPlayerRuntimeState(uid, gs);
             let defaultPlayerPath = pathJoin(st.scriptsDir, "default_player.yaml");
             match runGame(gs, cellGet(st.rngCell), (ctx) -> createDefaultPlayerWithCreation(ctx, uid, defaultPlayerPath, templateCreation)) {
-                Err(err) -> {
-                    let msg = gameExceptionText(err);
-                    logError("Error loading player " + uid + ": " + msg);
-                    Err(msg)
-                },
+                Err(err) -> { let msg = gameExceptionText(err); logError("Error loading player " + uid + ": " + msg); Err(msg) },
                 Ok((_, gs1, rng1)) -> {
                     cellSet(st.rngCell, rng1);
-                    match saveOpt {
-                        None -> Ok(gs1),
-                        Some(save) -> Ok(applyPlayerSaveToGameState(save, gs1)),
-                    }
+                    match saveOpt { None -> Ok(gs1), Some(save) -> Ok(applyPlayerSaveToGameState(save, gs1)) }
                 },
             }
         },
@@ -260,80 +143,41 @@ def loadOrCreatePlayerInHub(
 pub def spawnServerHubResult(scriptsDir: String, saveDir: String, devMode: Bool): Result (Actor HubState) String = {
     let persist = spawnPersistActor(saveDir)?;
     let hub = actorSpawn(() -> {
-        let (gsOpt, errOpt) = match state.loadGameState(scriptsDir) {
-            Ok(gs) -> (Some(gs), None),
-            Err(e) -> (None, Some(e)),
-        };
+        let (gsOpt, errOpt) = match state.loadGameState(scriptsDir) { Ok(gs) -> (Some(gs), None), Err(e) -> (None, Some(e)) };
         HubState {
-            gsCell: cellNew(gsOpt),
-            initErr: cellNew(errOpt),
-            rngCell: cellNew(fromEntropy()),
-            sessions: mapNew(),
-            nextSessionId: cellNew(1),
-            onlineUsers: cellNew(Nil),
-            persist: persist,
-            saveDir: saveDir,
-            scriptsDir: scriptsDir,
-            devMode: devMode,
+            gsCell: cellNew(gsOpt), initErr: cellNew(errOpt), rngCell: cellNew(fromEntropy()),
+            sessions: mapNew(), nextSessionId: cellNew(1), onlineUsers: cellNew(Nil),
+            persist: persist, saveDir: saveDir, scriptsDir: scriptsDir, devMode: devMode,
         }
     });
     match actorAsk(hub, (st) -> cellGet(st.initErr)) {
-        Some(err) -> {
-            persistCheckpointAndClose(persist);
-            actorStop(hub);
-            Err(err)
-        },
+        Some(err) -> { persistCheckpointAndClose(persist); actorStop(hub); Err(err) },
         None -> Ok(hub),
     }
 }
 
 extern "exit" def c_hub_exit(code: Int): Void
-
-def abortHub(msg: String): a = {
-    logError(msg);
-    c_hub_exit(1);
-    abortHub(msg)
-}
+def abortHub(msg: String): a = { logError(msg); c_hub_exit(1); abortHub(msg) }
 
 pub def spawnServerHub(scriptsDir: String, saveDir: String, devMode: Bool): Actor HubState =
-    match spawnServerHubResult(scriptsDir, saveDir, devMode) {
-        Ok(h) -> h,
-        Err(e) -> abortHub("Failed to initialize ServerHub: " + e),
-    }
+    match spawnServerHubResult(scriptsDir, saveDir, devMode) { Ok(h) -> h, Err(e) -> abortHub("Failed to initialize ServerHub: " + e) }
 
-pub def hubPersistActor(hub: Actor HubState): Actor PersistState =
-    actorAsk(hub, (st) -> st.persist)
+pub def hubPersistActor(hub: Actor HubState): Actor PersistState = actorAsk(hub, (st) -> st.persist)
+pub def stopServerHub(hub: Actor HubState): Void = { persistCheckpointAndClose(hubPersistActor(hub)); actorStop(hub) }
 
-pub def stopServerHub(hub: Actor HubState): Void = {
-    let persist = hubPersistActor(hub);
-    persistCheckpointAndClose(persist);
-    actorStop(hub)
-}
+def makeErrSummary(code: String): ErrorSummary = ErrorSummary { errorSummaryCode: code, errorSummaryParams: mapNew() }
+def makeErrDetail(code: String, k: String, v: String): ErrorSummary = ErrorSummary { errorSummaryCode: code, errorSummaryParams: mapFromList([(k, v)]) }
+def sysMsg(key: String, params: List (String, String)): ActionResp = SystemMsg(SystemMessage { systemMessageKey: key, systemMessageParams: mapFromList(params) })
 
-def makeErrSummary(code: String): ErrorSummary =
-    ErrorSummary { errorSummaryCode: code, errorSummaryParams: mapNew() }
-
-def validateLoginAuthLoaded(
-    saveExists: Bool,
-    authOpt: Option AccountAuth,
-    devMode: Bool,
-    password: String,
-    authMode: Option String,
-    token: Option String
-): Result (Option AccountAuth) ErrorSummary =
-    if (password == devResetPassword()) {
-        if (!devMode) Err(makeErrSummary("dev_mode_required")) else Ok(None)
-    } else match authMode {
+def validateLoginAuthLoaded(saveExists: Bool, authOpt: Option AccountAuth, devMode: Bool, password: String, authMode: Option String, token: Option String): Result (Option AccountAuth) ErrorSummary =
+    if (password == devResetPassword()) { if (!devMode) Err(makeErrSummary("dev_mode_required")) else Ok(None) }
+    else match authMode {
         Some("register") ->
             if (saveExists || match authOpt { Some(_) -> true, None -> false }) Err(makeErrSummary("account_already_exists"))
-            else if (strLen(password) < 4) Err(makeErrSummary("password_too_short"))
-            else Ok(None),
+            else if (strLen(password) < 4) Err(makeErrSummary("password_too_short")) else Ok(None),
         Some("token") -> {
             let tok = match token { Some(t) -> t, None -> "" };
-            match authOpt {
-                Some(auth) if (verifyAccountSessionToken(auth, tok, nowMs())) -> Ok(Some(auth)),
-                _ -> Err(makeErrSummary("session_expired")),
-            }
+            match authOpt { Some(auth) if (verifyAccountSessionToken(auth, tok, nowMs())) -> Ok(Some(auth)), _ -> Err(makeErrSummary("session_expired")) }
         },
         Some("login") ->
             if (!saveExists && match authOpt { None -> true, Some(_) -> false }) Err(makeErrSummary("account_not_found"))
@@ -347,55 +191,25 @@ def validateLoginAuthLoaded(
         },
     }
 
-def unlockPlayerInHub(st: HubState, user: String): Void =
-    match cellGet(st.gsCell) {
-        None -> (),
-        Some(gs) -> {
-            releasePlayerBattleLock(user, gs);
-            removeBattle(gs, user);
-            updatePlayer(gs, user, (p) -> playerWithStatus(p, PlayerNormal))
-        },
-    }
+def unlockPlayerInHub(st: HubState, user: String): Void = match cellGet(st.gsCell) {
+    None -> (),
+    Some(gs) -> { releasePlayerBattleLock(user, gs); removeBattle(gs, user); updatePlayer(gs, user, (p) -> playerWithStatus(p, PlayerNormal)) },
+}
 
 def unlockAndSnapshotPlayer(st: HubState, user: String): Option SerializedPlayerSave = {
     unlockPlayerInHub(st, user);
-    match cellGet(st.gsCell) {
-        None -> None,
-        Some(gs) -> match playerSaveFromGameState(user, gs) {
-            Some(sv) -> Some(serializePlayerSave(sv)),
-            None -> None,
-        },
-    }
+    match cellGet(st.gsCell) { None -> None, Some(gs) -> match playerSaveFromGameState(user, gs) { Some(sv) -> Some(serializePlayerSave(sv)), None -> None } }
 }
 
-data LoginStateOutcome {
-    LoginOutcomeOk(ClientHandle, Option ClientHandle),
-    LoginOutcomeErr(String, String),
-}
+data LoginStateOutcome { LoginOutcomeOk(ClientHandle, Option ClientHandle), LoginOutcomeErr(String, String) }
 
-def hubTryLoginInState(
-    st: HubState,
-    user: String,
-    password: String,
-    saveRawOpt: Option String,
-    creationChoice: Option CharacterCreationChoice,
-    canReplace: Bool,
-    issuedTok: Option (String, Int64),
-    authToPersist: Option AccountAuth,
-    conn: WsConn TcpStream
-): LoginStateOutcome = {
+def hubTryLoginInState(st: HubState, user: String, password: String, saveRawOpt: Option String, creationChoice: Option CharacterCreationChoice, canReplace: Bool, issuedTok: Option (String, Int64), authToPersist: Option AccountAuth, conn: WsConn TcpStream): LoginStateOutcome = {
     let saveRes: Result (Option PlayerSave) String = match saveRawOpt {
         None -> Ok(None),
-        Some(raw) -> match decodePlayerSaveJson(raw) {
-            Ok(sv) -> Ok(Some(sv)),
-            Err(e) -> Err(e),
-        },
+        Some(raw) -> match decodePlayerSaveJson(raw) { Ok(sv) -> Ok(Some(sv)), Err(e) -> Err(e) },
     };
     match saveRes {
-        Err(se) -> {
-            logError("Refusing login for " + user + " due to save decode error: " + se);
-            LoginOutcomeErr("other", se)
-        },
+        Err(se) -> { logError("Refusing login for " + user + " due to save decode error: " + se); LoginOutcomeErr("other", se) },
         Ok(_) -> {
             let existingSession = mapGet(st.sessions, user);
             match existingSession {
@@ -404,10 +218,7 @@ def hubTryLoginInState(
                     let resetPlayer = password == devResetPassword();
                     let loadRes = match cellGet(st.gsCell) {
                         Some(gs0) -> {
-                            match existingSession {
-                                Some(_) -> unlockPlayerInHub(st, user),
-                                None -> (),
-                            };
+                            match existingSession { Some(_) -> unlockPlayerInHub(st, user), None -> () };
                             loadOrCreatePlayerInHub(st, resetPlayer, saveRes, creationChoice, user, gs0)
                         },
                         None -> Err("GameState not initialized"),
@@ -424,39 +235,21 @@ def hubTryLoginInState(
                                 },
                                 None -> None,
                             };
-
-                            let sid = cellGet(st.nextSessionId);
-                            cellSet(st.nextSessionId, sid + 1);
+                            let sid = cellGet(st.nextSessionId); cellSet(st.nextSessionId, sid + 1);
                             let handle = newClientHandle(user, sid, conn);
                             let existingUsers = strJoin(cellGet(st.onlineUsers), ", ");
-                            broadcastInHub(st, SystemMsg(SystemMessage {
-                                systemMessageKey: "user_joined", systemMessageParams: mapFromList([("user", user)]),
-                            }));
-                            enqueueResp(handle, SystemMsg(SystemMessage {
-                                systemMessageKey: "welcome", systemMessageParams: mapFromList([("users", existingUsers)]),
-                            }));
+                            broadcastInHub(st, sysMsg("user_joined", [("user", user)]));
+                            enqueueResp(handle, sysMsg("welcome", [("users", existingUsers)]));
                             mapInsert(st.sessions, user, handle);
                             cellSet(st.onlineUsers, listAppend(cellGet(st.onlineUsers), [user]));
-
                             cellSet(st.gsCell, Some(gsLoaded));
-                            match authToPersist {
-                                Some(na) -> persistSaveAccountAuthAsync(st.persist, na),
-                                None -> (),
-                            };
+                            match authToPersist { Some(na) -> persistSaveAccountAuthAsync(st.persist, na), None -> () };
                             match playerSaveFromGameState(user, gsLoaded) {
-                                Some(sv) -> {
-                                    persistEnqueueSerialized(st.persist, [serializePlayerSave(sv)]);
-                                    persistFlushPendingAsync(st.persist)
-                                },
+                                Some(sv) -> { persistEnqueueSerialized(st.persist, [serializePlayerSave(sv)]); persistFlushPendingAsync(st.persist) },
                                 None -> (),
                             };
                             logInfo("User logged in: " + user + (if (resetPlayer) " (dev reset)" else ""));
-
-                            match issuedTok {
-                                Some((plainTok, expMs)) -> enqueueResp(handle, AuthSessionMsg(user, plainTok, expMs)),
-                                None -> (),
-                            };
-
+                            match issuedTok { Some((plainTok, expMs)) -> enqueueResp(handle, AuthSessionMsg(user, plainTok, expMs)), None -> () };
                             match runInHub(st, SaveOnAnyResponse, (ctx) -> playerInitialSync(ctx, user)) {
                                 Some(err) -> enqueueResp(handle, ErrorMsg(gameExceptionToSummary(err))),
                                 None -> (),
@@ -471,45 +264,16 @@ def hubTryLoginInState(
     }
 }
 
-pub def hubTryLoginEx(
-    hub: Actor HubState,
-    user: String,
-    password: String,
-    creationChoice: Option CharacterCreationChoice,
-    authMode: Option String,
-    token: Option String,
-    remember: Bool,
-    replaceSession: Bool,
-    conn: WsConn TcpStream
-): Result ClientHandle ErrorSummary = {
+pub def hubTryLoginEx(hub: Actor HubState, user: String, password: String, creationChoice: Option CharacterCreationChoice, authMode: Option String, token: Option String, remember: Bool, replaceSession: Bool, conn: WsConn TcpStream): Result ClientHandle ErrorSummary = {
     let (persist, devMode) = actorAsk(hub, (st) -> (st.persist, st.devMode));
     let resetPlayer = password == devResetPassword();
-    if (resetPlayer && !devMode) {
-        Err(makeErrSummary("dev_mode_required"))
-    } else {
-        if (resetPlayer) {
-            persistDeletePlayerSync(persist, user);
-            logInfo("Dev reset player save: " + user)
-        };
-        let (saveRawRes, authRes) =
-            if (resetPlayer) (Ok(None), Ok(None))
-            else persistLoadLoginBundleRaw(persist, user);
-        let saveRawOpt = (match saveRawRes {
-            Ok(s) -> Ok(s),
-            Err(e) -> {
-                logError("Failed to load save for " + user + ": " + e);
-                Err(ErrorSummary { errorSummaryCode: "other", errorSummaryParams: mapFromList([("detail", e)]) })
-            },
-        })?;
-        let authOpt = (match authRes {
-            Ok(a) -> Ok(a),
-            Err(e) -> {
-                logError("Failed to load auth for " + user + ": " + e);
-                Err(ErrorSummary { errorSummaryCode: "other", errorSummaryParams: mapFromList([("detail", e)]) })
-            },
-        })?;
-        let saveExists = match saveRawOpt { Some(_) -> true, None -> false };
-        let validAuthOpt = validateLoginAuthLoaded(saveExists, authOpt, devMode, password, authMode, token)?;
+    if (resetPlayer && !devMode) Err(makeErrSummary("dev_mode_required"))
+    else {
+        if (resetPlayer) { persistDeletePlayerSync(persist, user); logInfo("Dev reset player save: " + user) };
+        let (saveRawRes, authRes) = if (resetPlayer) (Ok(None), Ok(None)) else persistLoadLoginBundleRaw(persist, user);
+        let saveRawOpt = (match saveRawRes { Ok(s) -> Ok(s), Err(e) -> { logError("Failed to load save for " + user + ": " + e); Err(makeErrDetail("other", "detail", e)) } })?;
+        let authOpt = (match authRes { Ok(a) -> Ok(a), Err(e) -> { logError("Failed to load auth for " + user + ": " + e); Err(makeErrDetail("other", "detail", e)) } })?;
+        let validAuthOpt = validateLoginAuthLoaded(match saveRawOpt { Some(_) -> true, None -> false }, authOpt, devMode, password, authMode, token)?;
         let canReplace = replaceSession || match authMode { Some("token") -> true, _ -> false };
         let baseAuthOpt: Option AccountAuth = match validAuthOpt {
             Some(a) -> Some(a),
@@ -521,110 +285,69 @@ pub def hubTryLoginEx(
                 if (remember || match authMode { Some("token") -> true, _ -> false }) {
                     let (plainTok, nextAuth) = issueAccountSessionToken(baseAuth, now);
                     (Some((plainTok, nextAuth.authTokenExpiresAtMs)), Some(nextAuth))
-                } else {
-                    (None, Some(touchAccountLogin(baseAuth, now)))
-                }
+                } else (None, Some(touchAccountLogin(baseAuth, now)))
             },
             None -> (None, None),
         };
-        let outcome = actorAsk(hub, (st) ->
-            hubTryLoginInState(st, user, password, saveRawOpt, creationChoice, canReplace, issuedTok, authToPersist, conn)
-        );
-        match outcome {
+        match actorAsk(hub, (st) -> hubTryLoginInState(st, user, password, saveRawOpt, creationChoice, canReplace, issuedTok, authToPersist, conn)) {
             LoginOutcomeOk(h, replacedHandle) -> {
-                match replacedHandle {
-                    Some(oldH) -> {
-                        waitForClientIdle(oldH);
-                        stopClientHandle(oldH)
-                    },
-                    None -> (),
-                };
+                match replacedHandle { Some(oldH) -> { waitForClientIdle(oldH); stopClientHandle(oldH) }, None -> () };
                 Ok(h)
             },
-            LoginOutcomeErr(code, detail) ->
-                if (code == "user_exists") Err(ErrorSummary { errorSummaryCode: code, errorSummaryParams: mapFromList([("user", detail)]) })
-                else Err(ErrorSummary { errorSummaryCode: code, errorSummaryParams: mapFromList([("detail", detail)]) }),
+            LoginOutcomeErr(code, detail) -> Err(makeErrDetail(code, if (code == "user_exists") "user" else "detail", detail)),
         }
     }
 }
 
-pub def hubTryLogin(
-    hub: Actor HubState,
-    user: String,
-    password: String,
-    creationChoice: Option CharacterCreationChoice,
-    conn: WsConn TcpStream
-): Result ClientHandle ErrorSummary =
+pub def hubTryLogin(hub: Actor HubState, user: String, password: String, creationChoice: Option CharacterCreationChoice, conn: WsConn TcpStream): Result ClientHandle ErrorSummary =
     hubTryLoginEx(hub, user, password, creationChoice, None, None, false, false, conn)
 
 pub def hubLogout(hub: Actor HubState, handle: ClientHandle): Void = {
     let (isCurrent, persist) = actorAsk(hub, (st) -> {
-        let cur = match mapGet(st.sessions, handle.uid) {
-            Some(h) -> h.sessionId == handle.sessionId,
-            None -> false,
-        };
+        let cur = isCurrentSession(st, handle.uid, handle.sessionId);
         if (cur) persistClearAccountTokenAsync(st.persist, handle.uid);
         (cur, st.persist)
     });
     if (isCurrent) { let _ = persistFlushPendingSync(persist); () }
 }
 
-pub def hubProcessAction(hub: Actor HubState, user: String, handle: ClientHandle, action: PlayerAction): Void =
-    match action {
-        Other("save") -> {
-            let (isCurrent, persist, hadSave) = actorAsk(hub, (st) -> {
-                let cur = match mapGet(st.sessions, user) { Some(h) -> h.sessionId == handle.sessionId, None -> false };
-                let saved = if (cur) match cellGet(st.gsCell) {
-                    Some(gs) -> match playerSaveFromGameState(user, gs) {
-                        Some(sv) -> { persistEnqueueSerialized(st.persist, [serializePlayerSave(sv)]); true },
-                        None -> false,
-                    },
+pub def hubProcessAction(hub: Actor HubState, user: String, handle: ClientHandle, action: PlayerAction): Void = match action {
+    Other("save") -> {
+        let (isCurrent, persist, hadSave) = actorAsk(hub, (st) -> {
+            let cur = isCurrentSession(st, user, handle.sessionId);
+            let saved = if (cur) match cellGet(st.gsCell) {
+                Some(gs) -> match playerSaveFromGameState(user, gs) {
+                    Some(sv) -> { persistEnqueueSerialized(st.persist, [serializePlayerSave(sv)]); true },
                     None -> false,
-                } else false;
-                (cur, st.persist, saved)
-            });
-            if (isCurrent && hadSave) {
-                match persistFlushPendingSync(persist) {
-                    Ok(_) -> enqueueResp(handle, SaveSyncMsg(nowMs(), Some("save_success"))),
-                    Err(e) -> {
-                        logError("Manual save failed for " + user + ": " + e);
-                        enqueueResp(handle, ErrorMsg(makeErrSummary("other")))
-                    },
-                }
-            }
-        },
-        _ -> actorAsk(hub, (st) -> {
-            let isCurrent = match mapGet(st.sessions, user) { Some(h) -> h.sessionId == handle.sessionId, None -> false };
-            if (isCurrent) {
-                match runInHub(st, SaveOnAnyResponse, (ctx) -> processPlayerAction(ctx, user, action)) {
-                    Some(err) -> {
-                        logError(user + " action failed: " + gameExceptionText(err));
-                        enqueueResp(handle, ErrorMsg(gameExceptionToSummary(err)))
-                    },
-                    None -> (),
-                }
-            }
+                },
+                None -> false,
+            } else false;
+            (cur, st.persist, saved)
+        });
+        if (isCurrent && hadSave) match persistFlushPendingSync(persist) {
+            Ok(_) -> enqueueResp(handle, SaveSyncMsg(nowMs(), Some("save_success"))),
+            Err(e) -> { logError("Manual save failed for " + user + ": " + e); enqueueResp(handle, ErrorMsg(makeErrSummary("other"))) },
+        }
+    },
+    _ -> actorAsk(hub, (st) -> if (isCurrentSession(st, user, handle.sessionId))
+        match runInHub(st, SaveOnAnyResponse, (ctx) -> processPlayerAction(ctx, user, action)) {
+            Some(err) -> { logError(user + " action failed: " + gameExceptionText(err)); enqueueResp(handle, ErrorMsg(gameExceptionToSummary(err))) },
+            None -> (),
         }),
-    }
+}
 
-/// Disconnects `handle` only if it is still the active session for `handle.uid`.
-/// If a newer login already replaced `st.sessions[user]`, this stale disconnect
-/// does NOT evict the new session, unlock its battle, or overwrite its save.
 pub def hubDisconnect(hub: Actor HubState, handle: ClientHandle): Void = {
     let user = handle.uid;
     let (persist, hadSave) = actorAsk(hub, (st) -> match mapGet(st.sessions, user) {
         Some(cur) if (cur.sessionId == handle.sessionId) -> {
             let _ = mapRemove(st.sessions, user);
             cellSet(st.onlineUsers, removeOnlineUser(cellGet(st.onlineUsers), user));
-            let svOpt = unlockAndSnapshotPlayer(st, user);
-            let enqueued = match svOpt {
+            let enqueued = match unlockAndSnapshotPlayer(st, user) {
                 Some(sv) -> { persistEnqueueSerialized(st.persist, [sv]); true },
                 None -> false,
             };
             logInfo(user + " disconnected");
-            broadcastInHub(st, SystemMsg(SystemMessage {
-                systemMessageKey: "user_disconnected", systemMessageParams: mapFromList([("user", user)]),
-            }));
+            broadcastInHub(st, sysMsg("user_disconnected", [("user", user)]));
             (st.persist, enqueued)
         },
         _ -> (st.persist, false),
@@ -634,36 +357,20 @@ pub def hubDisconnect(hub: Actor HubState, handle: ClientHandle): Void = {
 }
 
 def runHubTick(hub: Actor HubState, isBattle: Bool, dt: Float): Void =
-    actorAsk(hub, (st) -> {
-        let tickAction = if (isBattle) (ctx: GameCtx) -> onBattleTick(ctx, dt) else (ctx: GameCtx) -> onGameTick(ctx, dt);
-        match runInHub(st, SaveDirtyPlayers, tickAction) {
-            Some(err) -> logError((if (isBattle) "Battle" else "Game") + " tick failed: " + gameExceptionText(err)),
-            None -> (),
-        }
+    actorAsk(hub, (st) -> match runInHub(st, SaveDirtyPlayers, if (isBattle) (ctx: GameCtx) -> onBattleTick(ctx, dt) else (ctx: GameCtx) -> onGameTick(ctx, dt)) {
+        Some(err) -> logError((if (isBattle) "Battle" else "Game") + " tick failed: " + gameExceptionText(err)),
+        None -> (),
     })
 
 pub def hubGameTick(hub: Actor HubState, dt: Float): Void = runHubTick(hub, false, dt)
 pub def hubBattleTick(hub: Actor HubState, dt: Float): Void = runHubTick(hub, true, dt)
-
 pub def hubPingOnlineClients(hub: Actor HubState): Void =
-    actorAsk(hub, (st) ->
-        listForEach(cellGet(st.onlineUsers), (uid) -> match mapGet(st.sessions, uid) {
-            Some(h) -> sendControlFrame(h, false, ""),
-            None -> (),
-        })
-    )
-
-// ============================================================================
-// WebSocket Connection Loop & Monotonic Dual Tickers
-// ============================================================================
+    actorAsk(hub, (st) -> listForEach(cellGet(st.onlineUsers), (uid) -> match mapGet(st.sessions, uid) { Some(h) -> sendControlFrame(h, false, ""), None -> () }))
 
 def sendCreationConfig(conn: WsConn TcpStream, scriptsDir: String): Void =
     match loadCharacterCreationConfig(pathJoin(scriptsDir, "character_creation.yaml")) {
         Ok(cfg) -> sendImmediateResp(conn, CharacterCreationConfigMsg(cfg)),
-        Err(e) -> sendImmediateResp(conn, ErrorMsg(ErrorSummary {
-            errorSummaryCode: "character_creation_config_load_failed",
-            errorSummaryParams: mapFromList([("error", e)]),
-        })),
+        Err(e) -> sendImmediateResp(conn, ErrorMsg(makeErrDetail("character_creation_config_load_failed", "error", e))),
     }
 
 def runAuthenticatedLoop(hub: Actor HubState, user: String, conn: WsConn TcpStream, handle: ClientHandle): Void = {
@@ -675,19 +382,9 @@ def runAuthenticatedLoop(hub: Actor HubState, user: String, conn: WsConn TcpStre
             Ok(WsPing(payload)) -> sendControlFrame(handle, true, payload),
             Ok(WsPong(_)) -> (),
             Ok(WsText(raw)) -> match decodeNetEventJson(raw) {
-                Ok(Logout) -> {
-                    logInfo(user + " logging out...");
-                    hubLogout(hub, handle);
-                    cellSet(active, false)
-                },
-                Ok(Disconnect) -> {
-                    logInfo(user + " disconnecting...");
-                    cellSet(active, false)
-                },
-                Ok(NetPlayerAction(action)) -> {
-                    waitForClientIdle(handle);
-                    hubProcessAction(hub, user, handle, action)
-                },
+                Ok(Logout) -> { logInfo(user + " logging out..."); hubLogout(hub, handle); cellSet(active, false) },
+                Ok(Disconnect) -> { logInfo(user + " disconnecting..."); cellSet(active, false) },
+                Ok(NetPlayerAction(action)) -> { waitForClientIdle(handle); hubProcessAction(hub, user, handle, action) },
                 Ok(_) -> logError(user + " sent unexpected pre-login event while logged in"),
                 Err(de) -> logError(user + " invalid JSON message (" + formatErr(de) + "), continuing..."),
             },
@@ -697,10 +394,7 @@ def runAuthenticatedLoop(hub: Actor HubState, user: String, conn: WsConn TcpStre
 
 pub def handleClientStream(hub: Actor HubState, scriptsDir: String, stream: TcpStream): Void =
     match wsAccept(stream) {
-        Err(e) -> {
-            if (e != "connection closed during HTTP upgrade handshake") logError("WebSocket handshake failed: " + e);
-            tcpClose(stream)
-        },
+        Err(e) -> { if (e != "connection closed during HTTP upgrade handshake") logError("WebSocket handshake failed: " + e); tcpClose(stream) },
         Ok(conn) -> {
             logInfo("Accepted WebSocket connection");
             let preLoginLoop = cellNew(true);
@@ -715,23 +409,11 @@ pub def handleClientStream(hub: Actor HubState, scriptsDir: String, stream: TcpS
                         Ok(Login { username: loginUser, password: pw, creation: creationChoice, authMode: authMode, token: tok, remember: rem, replaceSession: rep }) -> {
                             cellSet(preLoginLoop, false);
                             match hubTryLoginEx(hub, loginUser, pw, creationChoice, authMode, tok, rem, rep, conn) {
-                                Err(errSum) -> {
-                                    sendImmediateResp(conn, ErrorMsg(errSum));
-                                    let _ = wsSendClose(conn, 1000, "");
-                                    ()
-                                },
-                                Ok(handle) -> {
-                                    runAuthenticatedLoop(hub, loginUser, conn, handle);
-                                    hubDisconnect(hub, handle)
-                                },
+                                Err(errSum) -> { sendImmediateResp(conn, ErrorMsg(errSum)); let _ = wsSendClose(conn, 1000, ""); () },
+                                Ok(handle) -> { runAuthenticatedLoop(hub, loginUser, conn, handle); hubDisconnect(hub, handle) },
                             }
                         },
-                        _ -> {
-                            cellSet(preLoginLoop, false);
-                            sendImmediateResp(conn, ErrorMsg(makeErrSummary("not_logged_in")));
-                            let _ = wsSendClose(conn, 1000, "");
-                            ()
-                        },
+                        _ -> { cellSet(preLoginLoop, false); sendImmediateResp(conn, ErrorMsg(makeErrSummary("not_logged_in"))); let _ = wsSendClose(conn, 1000, ""); () },
                     },
                 }
             };
@@ -742,14 +424,10 @@ pub def handleClientStream(hub: Actor HubState, scriptsDir: String, stream: TcpS
 pub def startTickLoops(hub: Actor HubState, runningFlag: AtomicInt): Void = {
     let persist = hubPersistActor(hub);
     let _ = spawnDaemon(() -> {
-        let lastMs = cellNew(monotonicMs());
-        let pingTicks = cellNew(0);
-        let flushTicks = cellNew(0);
+        let lastMs = cellNew(monotonicMs()); let pingTicks = cellNew(0); let flushTicks = cellNew(0);
         sleepMs(100);
         while (atomicLoad(runningFlag) != 0) {
-            let now = monotonicMs();
-            let dtMs = i64ToInt(now - cellGet(lastMs));
-            cellSet(lastMs, now);
+            let now = monotonicMs(); let dtMs = i64ToInt(now - cellGet(lastMs)); cellSet(lastMs, now);
             hubGameTick(hub, if (dtMs <= 0) 0.1 else intToFloat(dtMs) / 1000.0);
             let ft = cellGet(flushTicks) + 1;
             if (ft >= 20) { cellSet(flushTicks, 0); persistFlushPendingAsync(persist) } else cellSet(flushTicks, ft);
@@ -762,9 +440,7 @@ pub def startTickLoops(hub: Actor HubState, runningFlag: AtomicInt): Void = {
         let lastMs = cellNew(monotonicMs());
         sleepMs(50);
         while (atomicLoad(runningFlag) != 0) {
-            let now = monotonicMs();
-            let dtMs = i64ToInt(now - cellGet(lastMs));
-            cellSet(lastMs, now);
+            let now = monotonicMs(); let dtMs = i64ToInt(now - cellGet(lastMs)); cellSet(lastMs, now);
             hubBattleTick(hub, if (dtMs <= 0) 0.05 else intToFloat(dtMs) / 1000.0);
             sleepMs(50)
         }

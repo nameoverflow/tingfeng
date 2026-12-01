@@ -12,24 +12,18 @@ pub use std.list.{listIsEmpty, listFilter, listAll}
 pub use std.str.strContains
 pub use crema.gfx.{
     sin, cos, acos, atan2, sqrt, exp, pi, degToRad,
-    absInt, minInt, maxInt, clampInt,
-    absFloat, minFloat, maxFloat, clampFloat, clamp01,
+    absInt, minInt, maxInt, clampInt, absFloat, minFloat, maxFloat, clampFloat, clamp01,
     floorInt, ceilInt, utf8DecodeAt
 }
 
-// Numeric & IEEE-754 Helpers
-pub def isNanFloat(x: Float): Bool = {
+def isSpecialFloat(x: Float, wantNan: Bool): Bool = {
     let bits = floatToBits64(x);
     let expMask = intToI64(2047) << 52;
-    let fracMask = (intToI64(1) << 52) - intToI64(1);
-    (bits & expMask) == expMask && (bits & fracMask) != intToI64(0)
+    let frac = bits & ((intToI64(1) << 52) - intToI64(1));
+    (bits & expMask) == expMask && (if (wantNan) frac != intToI64(0) else frac == intToI64(0))
 }
-pub def isInfFloat(x: Float): Bool = {
-    let bits = floatToBits64(x);
-    let expMask = intToI64(2047) << 52;
-    let fracMask = (intToI64(1) << 52) - intToI64(1);
-    (bits & expMask) == expMask && (bits & fracMask) == intToI64(0)
-}
+pub def isNanFloat(x: Float): Bool = isSpecialFloat(x, true)
+pub def isInfFloat(x: Float): Bool = isSpecialFloat(x, false)
 pub def floorDiv(a: Int, b: Int): Int = {
     let q = a / b; let r = a % b;
     if (r != 0 && ((r < 0 && b > 0) || (r > 0 && b < 0))) q - 1 else q
@@ -40,17 +34,13 @@ pub def floorMod(a: Int, b: Int): Int = {
 }
 // Round half to even (preserves exact damage/seed contract)
 pub def roundInt(x: Float): Int = {
-    let f = floorInt(x);
-    let d = x - intToFloat(f);
+    let f = floorInt(x); let d = x - intToFloat(f);
     if (d < 0.5) f else if (d > 0.5) f + 1 else if ((f & 1) == 0) f else f + 1
 }
 pub def jsRound(x: Float): Int = floorInt(x + 0.5)
 pub def fmodPos(x: Float, m: Float): Float =
     if (m <= 0.0) 0.0
-    else {
-        let r = x - intToFloat(floorInt(x / m)) * m;
-        if (r < 0.0) r + m else if (r >= m) r - m else r
-    }
+    else { let r = x - intToFloat(floorInt(x / m)) * m; if (r < 0.0) r + m else if (r >= m) r - m else r }
 pub def numVal(f: Float): Value =
     if (isNanFloat(f) || isInfFloat(f)) VInt(intToI64(0))
     else if (f >= -2147483000.0 && f <= 2147483000.0 && intToFloat(roundInt(f)) == f) VInt(intToI64(roundInt(f)))
@@ -61,12 +51,10 @@ pub def listHead(xs: List a): Option a = match xs { Nil -> None, Cons(h, _) -> S
 pub def listLast(xs: List a): Option a = match xs { Nil -> None, Cons(h, Nil) -> Some(h), Cons(_, t) -> listLast(t) }
 pub def listNthOr(xs: List a, idx: Int, fallback: a): a = optOr(listNth(xs, idx), fallback)
 pub def listFind(xs: List a, pred: a -> Bool): Option a = match xs {
-    Nil -> None,
-    Cons(h, t) -> if (pred(h)) Some(h) else listFind(t, pred),
+    Nil -> None, Cons(h, t) -> if (pred(h)) Some(h) else listFind(t, pred),
 }
 def findIdxLoop(xs: List a, pred: a -> Bool, i: Int): Option Int = match xs {
-    Nil -> None,
-    Cons(h, t) -> if (pred(h)) Some(i) else findIdxLoop(t, pred, i + 1),
+    Nil -> None, Cons(h, t) -> if (pred(h)) Some(i) else findIdxLoop(t, pred, i + 1),
 }
 pub def listFindIndex(xs: List a, pred: a -> Bool): Option Int = findIdxLoop(xs, pred, 0)
 def filterMapLoop(xs: List a, f: a -> Option b, acc: List b): List b = match xs {
@@ -83,8 +71,7 @@ pub def listDrop(xs: List a, n: Int): List a =
     if (n <= 0) xs else match xs { Nil -> Nil, Cons(_, t) -> listDrop(t, n - 1) }
 pub def listSumFloat(xs: List Float): Float = listFold(xs, 0.0, (acc, x) -> acc + x)
 pub def listContainsStr(xs: List String, target: String): Bool = match xs {
-    Nil -> false,
-    Cons(h, t) -> if (h == target) true else listContainsStr(t, target),
+    Nil -> false, Cons(h, t) -> if (h == target) true else listContainsStr(t, target),
 }
 def rangeLoop(cur: Int, hi: Int, acc: List Int): List Int =
     if (cur > hi) listRev(acc) else rangeLoop(cur + 1, hi, Cons(cur, acc))
@@ -128,8 +115,7 @@ pub def utf8FoldCodepoints(s: String, init: a, step: (a, Int) -> a): a = {
     let n = strLen(s); let cur = cellNew(0); let acc = cellNew(init);
     while (cellGet(cur) < n) {
         let (cp, nxt) = utf8DecodeAt(s, cellGet(cur));
-        cellSet(acc, step(cellGet(acc), cp));
-        cellSet(cur, nxt)
+        cellSet(acc, step(cellGet(acc), cp)); cellSet(cur, nxt)
     };
     cellGet(acc)
 }
@@ -145,8 +131,7 @@ pub def strToLowerAscii(s: String): String = {
         let b = bufNew(); let i = cellNew(0);
         while (cellGet(i) < n) {
             let c = strByteAt(s, cellGet(i));
-            bufPushByte(b, if (c >= 65 && c <= 90) c + 32 else c);
-            cellSet(i, cellGet(i) + 1)
+            bufPushByte(b, if (c >= 65 && c <= 90) c + 32 else c); cellSet(i, cellGet(i) + 1)
         };
         bufToString(b)
     }
@@ -167,11 +152,8 @@ pub def strReplace(haystack: String, needle: String, replacement: String): Strin
         let b = bufNew(); let limit = hl - nl; let i = cellNew(0);
         while (cellGet(i) < hl) {
             let cur = cellGet(i);
-            if (cur <= limit && matchesAt(haystack, needle, cur, nl)) {
-                bufPushStr(b, replacement); cellSet(i, cur + nl)
-            } else {
-                bufPushByte(b, strByteAt(haystack, cur)); cellSet(i, cur + 1)
-            }
+            if (cur <= limit && matchesAt(haystack, needle, cur, nl)) { bufPushStr(b, replacement); cellSet(i, cur + nl) }
+            else { bufPushByte(b, strByteAt(haystack, cur)); cellSet(i, cur + 1) }
         };
         bufToString(b)
     }

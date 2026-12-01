@@ -2,48 +2,32 @@
 
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
-use std.list.{listRev, listMap, listAppend}
+use std.list.{listRev, listMap}
 use std.str.intToStr
 use std.map.{Map, Hash, mapNew, mapGet, mapContains, mapInsert, mapEntries}
 use std.vec.vecToList
 use std.codec.{
-    Value, VNull, VObj, VArr, DecodeErr, makeErr,
-    Encode, encode, object, array, (:=),
-    Decoder, run, (<|>), value, bool, int, float, str, list, at, atOr, tagged
+    Value, VArr, DecodeErr, makeErr, Encode, encode, object, array, (:=),
+    Decoder, run, (<|>), value, int, float, str, list, at, atOr, tagged
 }
 use fp.{
-    Semigroup, (<+>), Monoid, empty, foldMapList, Set,
-    compareStr, sortListBy, mapFromList, mapUnionLeft, mapEntriesSortedBy, mapEntriesSortedStr,
-    mapValuesList, setFromList, setToSortedStrList,
-    asObj, reqField, optField, defField,
-    reqStr, reqInt, reqFloat, optStr, optInt, defStr, defInt, defFloat, defBool, defList,
-    minInt, maxInt, clampInt, floorDiv, optOr, listMaxInt, listFilterMap, listConcatMap, strToLowerAscii
+    Semigroup, (<+>), Monoid, empty, foldMapList, Set, mapFromList, mapUnionLeft,
+    mapEntriesSortedBy, mapEntriesSortedStr, mapValuesList, setFromList, setToSortedStrList,
+    asObj, reqField, optField, defField, reqStr, reqInt, reqFloat, optStr, optInt,
+    defStr, defInt, defFloat, defBool, defList, minInt, maxInt, clampInt, floorDiv,
+    optOr, listMaxInt, listFilterMap, listConcatMap, strToLowerAscii, listForEach
 }
 use yaml.Configurable
 
-// ============================================================================
-// Reusable Codec Helpers (`pos`, `Map`, `Set`, `Enum`)
-// ============================================================================
+pub def mapD(f: a -> b): Decoder a -> Decoder b = (dec) -> std.codec.map(f, dec)
 
-pub def mapD(f: a -> b): Decoder a -> Decoder b =
-    (dec) -> std.codec.map(f, dec)
+pub def decodePos(): Decoder (Int, Int) = Decoder((v) -> match v {
+    VArr(Cons(a, Cons(b, Nil))) -> Ok((run(int, a)?, run(int, b)?)),
+    _ -> Err(makeErr("$", "expected [x, y] coordinate pair")),
+})
+pub def encodePos(p: (Int, Int)): Value = match p { (x, y) -> array([encode(x), encode(y)]) }
 
-pub def decodePos(): Decoder (Int, Int) =
-    Decoder((v) -> match v {
-        VArr(Cons(a, Cons(b, Nil))) -> Ok((run(int, a)?, run(int, b)?)),
-        _ -> Err(makeErr("$", "expected [x, y] coordinate pair")),
-    })
-
-pub def encodePos(p: (Int, Int)): Value = match p {
-    (x, y) -> array([encode(x), encode(y)]),
-}
-
-def decodeObjPairs(
-    fields: List (String, Value),
-    keyParse: String -> Result k String,
-    valDec: Decoder v,
-    acc: List (k, v)
-): Result (List (k, v)) DecodeErr = match fields {
+def decodeObjPairs(fields: List (String, Value), keyParse: String -> Result k String, valDec: Decoder v, acc: List (k, v)): Result (List (k, v)) DecodeErr = match fields {
     Nil -> Ok(listRev(acc)),
     Cons((rawK, rawV), rest) -> match keyParse(rawK) {
         Err(ke) -> Err(makeErr("$." + rawK, ke)),
@@ -55,1144 +39,466 @@ def decodeObjPairs(
 }
 
 pub def decodeTypedMap(keyParse, valDec): forall k v. (Hash k) => (String -> Result k String, Decoder v) -> Decoder (Map k v) =
-    Decoder((v) -> {
-        let fields = asObj(v)?;
-        Ok(mapFromList(decodeObjPairs(fields, keyParse, valDec, Nil)?))
-    })
+    Decoder((v) -> Ok(mapFromList(decodeObjPairs(asObj(v)?, keyParse, valDec, Nil)?)))
+pub def decodeStrMap(valDec: Decoder v): Decoder (Map String v) = decodeTypedMap((k) -> Ok(k), valDec)
 
-pub def decodeStrMap(valDec: Decoder v): Decoder (Map String v) =
-    decodeTypedMap((k) -> Ok(k), valDec)
-
-pub def encodeTypedMapSorted(
-    cmp: (k, k) -> Int,
-    keyToStr: k -> String,
-    valEnc: v -> Value,
-    m: Map k v
-): Value =
+pub def encodeTypedMapSorted(cmp: (k, k) -> Int, keyToStr: k -> String, valEnc: v -> Value, m: Map k v): Value =
     object(listMap(mapEntriesSortedBy(m, cmp), (p) -> match p { (k, v) -> (keyToStr(k), valEnc(v)) }))
-
 pub def encodeStrMap(m): forall v. (Encode v) => Map String v -> Value =
     object(listMap(mapEntriesSortedStr(m), (p) -> match p { (k, v) -> (k, encode(v)) }))
 
-pub def decodeSet(elemDec): forall a. (Hash a) => Decoder a -> Decoder (Set a) =
-    std.codec.map((xs) -> setFromList(xs), list(elemDec))
+pub def decodeSet(elemDec): forall a. (Hash a) => Decoder a -> Decoder (Set a) = std.codec.map((xs) -> setFromList(xs), list(elemDec))
+pub def encodeStrSet(s: Set String): Value = encode(setToSortedStrList(s))
 
-pub def encodeStrSet(s: Set String): Value =
-    encode(setToSortedStrList(s))
+pub def decodeEnum(label: String, parse: String -> Option a): Decoder a = Decoder((v) -> {
+    let s = run(str, v)?;
+    match parse(s) { Some(x) -> Ok(x), None -> Err(makeErr("$", "Invalid " + label + ": " + s)) }
+})
 
-pub def decodeEnum(label: String, parse: String -> Option a): Decoder a =
-    Decoder((v) -> {
-        let s = run(str, v)?;
-        match parse(s) {
-            Some(x) -> Ok(x),
-            None -> Err(makeErr("$", "Invalid " + label + ": " + s)),
-        }
-    })
-
-// ============================================================================
-// Equipment Slots & Weapon Kinds
-// ============================================================================
-
-pub data EquipSlot : Eq {
-    WeaponSlot,
-    ArmorSlot,
-}
-
-pub def equipSlotRank(s: EquipSlot): Int = match s {
-    WeaponSlot -> 0,
-    ArmorSlot -> 1,
-}
-
-instance Hash EquipSlot {
-    def hash(s) = equipSlotRank(s)
-}
-
-pub def equipSlotToText(s: EquipSlot): String = match s {
-    WeaponSlot -> "weapon",
-    ArmorSlot -> "armor",
-}
-
-pub def equipSlotFromText(raw: String): Option EquipSlot = {
-    let s = strToLowerAscii(raw);
-    if (s == "weapon") Some(WeaponSlot)
-    else if (s == "armor") Some(ArmorSlot)
-    else None
-}
-
+pub data EquipSlot : Eq { WeaponSlot, ArmorSlot }
+pub def equipSlotRank(s: EquipSlot): Int = match s { WeaponSlot -> 0, ArmorSlot -> 1 }
+instance Hash EquipSlot { def hash(s) = equipSlotRank(s) }
+pub def equipSlotToText(s: EquipSlot): String = match s { WeaponSlot -> "weapon", ArmorSlot -> "armor" }
+pub def equipSlotFromText(raw: String): Option EquipSlot = match strToLowerAscii(raw) { "weapon" -> Some(WeaponSlot), "armor" -> Some(ArmorSlot), _ -> None }
 pub def decodeEquipSlot(): Decoder EquipSlot = decodeEnum("EquipSlot", equipSlotFromText)
+instance Encode EquipSlot { def encode(s) = encode(equipSlotToText(s)) }
 
-instance Encode EquipSlot {
-    def encode(s) = encode(equipSlotToText(s))
-}
-
-pub data WeaponKind : Eq {
-    SwordWeapon,
-    FistWeapon,
-    BladeWeapon,
-    SpearWeapon,
-    StaffWeapon,
-}
-
+pub data WeaponKind : Eq { SwordWeapon, FistWeapon, BladeWeapon, SpearWeapon, StaffWeapon }
 pub def weaponKindToText(w: WeaponKind): String = match w {
-    SwordWeapon -> "sword",
-    FistWeapon -> "fist",
-    BladeWeapon -> "blade",
-    SpearWeapon -> "spear",
-    StaffWeapon -> "staff",
+    SwordWeapon -> "sword", FistWeapon -> "fist", BladeWeapon -> "blade", SpearWeapon -> "spear", StaffWeapon -> "staff",
 }
-
-pub def weaponKindFromText(raw: String): Option WeaponKind = {
-    let s = strToLowerAscii(raw);
-    if (s == "sword") Some(SwordWeapon)
-    else if (s == "fist") Some(FistWeapon)
-    else if (s == "blade") Some(BladeWeapon)
-    else if (s == "spear") Some(SpearWeapon)
-    else if (s == "staff") Some(StaffWeapon)
-    else None
+pub def weaponKindFromText(raw: String): Option WeaponKind = match strToLowerAscii(raw) {
+    "sword" -> Some(SwordWeapon), "fist" -> Some(FistWeapon), "blade" -> Some(BladeWeapon),
+    "spear" -> Some(SpearWeapon), "staff" -> Some(StaffWeapon), _ -> None,
 }
-
 pub def decodeWeaponKind(): Decoder WeaponKind = decodeEnum("WeaponKind", weaponKindFromText)
-
-instance Encode WeaponKind {
-    def encode(w) = encode(weaponKindToText(w))
-}
-
-// ============================================================================
-// Derived Stat Modifiers (`Semigroup` & `Monoid` Algebra)
-// ============================================================================
+instance Encode WeaponKind { def encode(w) = encode(weaponKindToText(w)) }
 
 pub data DerivedStatModifiers {
-    dsmStrength: Int,
-    dsmAgility: Int,
-    dsmVitality: Int,
-    dsmMaxHp: Int,
-    dsmMaxQi: Int,
-    dsmMaxJing: Int,
-    dsmHpRegen: Float,
-    dsmQiRegen: Float,
-    dsmJingRegen: Float,
-    dsmHit: Int,
-    dsmDodge: Int,
-    dsmParry: Int,
-    dsmDamageBonus: Int,
-    dsmDamageReduction: Int,
-    dsmLoadLimit: Int,
+    dsmStrength: Int, dsmAgility: Int, dsmVitality: Int, dsmMaxHp: Int, dsmMaxQi: Int, dsmMaxJing: Int,
+    dsmHpRegen: Float, dsmQiRegen: Float, dsmJingRegen: Float,
+    dsmHit: Int, dsmDodge: Int, dsmParry: Int, dsmDamageBonus: Int, dsmDamageReduction: Int, dsmLoadLimit: Int,
 }
 
-pub def emptyDerivedStatModifiers(): DerivedStatModifiers =
-    DerivedStatModifiers {
-        dsmStrength: 0, dsmAgility: 0, dsmVitality: 0,
-        dsmMaxHp: 0, dsmMaxQi: 0, dsmMaxJing: 0,
-        dsmHpRegen: 0.0, dsmQiRegen: 0.0, dsmJingRegen: 0.0,
-        dsmHit: 0, dsmDodge: 0, dsmParry: 0,
-        dsmDamageBonus: 0, dsmDamageReduction: 0, dsmLoadLimit: 0,
-    }
+pub def emptyDerivedStatModifiers(): DerivedStatModifiers = DerivedStatModifiers {
+    dsmStrength: 0, dsmAgility: 0, dsmVitality: 0, dsmMaxHp: 0, dsmMaxQi: 0, dsmMaxJing: 0,
+    dsmHpRegen: 0.0, dsmQiRegen: 0.0, dsmJingRegen: 0.0,
+    dsmHit: 0, dsmDodge: 0, dsmParry: 0, dsmDamageBonus: 0, dsmDamageReduction: 0, dsmLoadLimit: 0,
+}
 
 instance Semigroup DerivedStatModifiers {
     def (<+>)(a, b) = DerivedStatModifiers {
-        dsmStrength: a.dsmStrength + b.dsmStrength,
-        dsmAgility: a.dsmAgility + b.dsmAgility,
-        dsmVitality: a.dsmVitality + b.dsmVitality,
-        dsmMaxHp: a.dsmMaxHp + b.dsmMaxHp,
-        dsmMaxQi: a.dsmMaxQi + b.dsmMaxQi,
-        dsmMaxJing: a.dsmMaxJing + b.dsmMaxJing,
-        dsmHpRegen: a.dsmHpRegen + b.dsmHpRegen,
-        dsmQiRegen: a.dsmQiRegen + b.dsmQiRegen,
-        dsmJingRegen: a.dsmJingRegen + b.dsmJingRegen,
-        dsmHit: a.dsmHit + b.dsmHit,
-        dsmDodge: a.dsmDodge + b.dsmDodge,
-        dsmParry: a.dsmParry + b.dsmParry,
-        dsmDamageBonus: a.dsmDamageBonus + b.dsmDamageBonus,
-        dsmDamageReduction: a.dsmDamageReduction + b.dsmDamageReduction,
+        dsmStrength: a.dsmStrength + b.dsmStrength, dsmAgility: a.dsmAgility + b.dsmAgility, dsmVitality: a.dsmVitality + b.dsmVitality,
+        dsmMaxHp: a.dsmMaxHp + b.dsmMaxHp, dsmMaxQi: a.dsmMaxQi + b.dsmMaxQi, dsmMaxJing: a.dsmMaxJing + b.dsmMaxJing,
+        dsmHpRegen: a.dsmHpRegen + b.dsmHpRegen, dsmQiRegen: a.dsmQiRegen + b.dsmQiRegen, dsmJingRegen: a.dsmJingRegen + b.dsmJingRegen,
+        dsmHit: a.dsmHit + b.dsmHit, dsmDodge: a.dsmDodge + b.dsmDodge, dsmParry: a.dsmParry + b.dsmParry,
+        dsmDamageBonus: a.dsmDamageBonus + b.dsmDamageBonus, dsmDamageReduction: a.dsmDamageReduction + b.dsmDamageReduction,
         dsmLoadLimit: a.dsmLoadLimit + b.dsmLoadLimit,
     }
 }
+instance Monoid DerivedStatModifiers { def empty() = emptyDerivedStatModifiers() }
 
-instance Monoid DerivedStatModifiers {
-    def empty() = emptyDerivedStatModifiers()
-}
+def decodeModsFromFields(fs: List (String, Value)): Result DerivedStatModifiers DecodeErr = Ok(DerivedStatModifiers {
+    dsmStrength: defInt(fs, "strength", 0)?, dsmAgility: defInt(fs, "agility", 0)?, dsmVitality: defInt(fs, "vitality", 0)?,
+    dsmMaxHp: defInt(fs, "max_hp", 0)?, dsmMaxQi: defInt(fs, "max_qi", 0)?, dsmMaxJing: defInt(fs, "max_jing", 0)?,
+    dsmHpRegen: defFloat(fs, "hp_regen", 0.0)?, dsmQiRegen: defFloat(fs, "qi_regen", 0.0)?, dsmJingRegen: defFloat(fs, "jing_regen", 0.0)?,
+    dsmHit: defInt(fs, "hit", 0)?, dsmDodge: defInt(fs, "dodge", 0)?, dsmParry: defInt(fs, "parry", 0)?,
+    dsmDamageBonus: defInt(fs, "damage_bonus", 0)?, dsmDamageReduction: defInt(fs, "damage_reduction", 0)?,
+    dsmLoadLimit: defInt(fs, "load_limit", 0)?,
+})
 
-def decodeModsFromFields(fs: List (String, Value)): Result DerivedStatModifiers DecodeErr =
-    Ok(DerivedStatModifiers {
-        dsmStrength: defInt(fs, "strength", 0)?,
-        dsmAgility: defInt(fs, "agility", 0)?,
-        dsmVitality: defInt(fs, "vitality", 0)?,
-        dsmMaxHp: defInt(fs, "max_hp", 0)?,
-        dsmMaxQi: defInt(fs, "max_qi", 0)?,
-        dsmMaxJing: defInt(fs, "max_jing", 0)?,
-        dsmHpRegen: defFloat(fs, "hp_regen", 0.0)?,
-        dsmQiRegen: defFloat(fs, "qi_regen", 0.0)?,
-        dsmJingRegen: defFloat(fs, "jing_regen", 0.0)?,
-        dsmHit: defInt(fs, "hit", 0)?,
-        dsmDodge: defInt(fs, "dodge", 0)?,
-        dsmParry: defInt(fs, "parry", 0)?,
-        dsmDamageBonus: defInt(fs, "damage_bonus", 0)?,
-        dsmDamageReduction: defInt(fs, "damage_reduction", 0)?,
-        dsmLoadLimit: defInt(fs, "load_limit", 0)?,
-    })
-
-// ============================================================================
-// Items (`ItemMedicine`, `ItemEquip`, `EquippedItem`, `ItemUse`, `Item`)
-// ============================================================================
-
-pub data ItemMedicine {
-    medicineHp: Int,
-    medicineQi: Int,
-    medicineJing: Int,
-    medicineCureInjury: Int,
-    medicineConsume: Bool,
-    medicineMessage: Option String,
-}
-
-pub data ItemEquip {
-    equipSlot: EquipSlot,
-    equipWeaponKind: Option WeaponKind,
-    equipWeaponVisual: Option String,
-    equipModifiers: DerivedStatModifiers,
-    equipMessage: Option String,
-    unequipMessage: Option String,
-}
-
-pub data EquippedItem {
-    equippedItemId: String,
-    equippedSlot: EquipSlot,
-    equippedWeaponKind: Option WeaponKind,
-    equippedWeaponVisual: Option String,
-    equippedModifiers: DerivedStatModifiers,
-}
+pub data ItemMedicine { medicineHp: Int, medicineQi: Int, medicineJing: Int, medicineCureInjury: Int, medicineConsume: Bool, medicineMessage: Option String }
+pub data ItemEquip { equipSlot: EquipSlot, equipWeaponKind: Option WeaponKind, equipWeaponVisual: Option String, equipModifiers: DerivedStatModifiers, equipMessage: Option String, unequipMessage: Option String }
+pub data EquippedItem { equippedItemId: String, equippedSlot: EquipSlot, equippedWeaponKind: Option WeaponKind, equippedWeaponVisual: Option String, equippedModifiers: DerivedStatModifiers }
 
 pub data ItemUse {
     LearnArtUse {
-        itemUseArt: String,
-        itemUseLevel: Int,
-        itemUseMinLevel: Int,
-        itemUseMaxLevel: Option Int,
-        itemUseQuality: Int,
-        itemUseConsume: Bool,
-        itemUseMessage: Option String,
-        itemUseRepeatMessage: Option String,
+        itemUseArt: String, itemUseLevel: Int, itemUseMinLevel: Int, itemUseMaxLevel: Option Int,
+        itemUseQuality: Int, itemUseConsume: Bool, itemUseMessage: Option String, itemUseRepeatMessage: Option String,
     },
     MedicineUse(ItemMedicine),
     EquipUse(ItemEquip),
 }
 
-pub def decodeItemUse(): Decoder ItemUse =
-    tagged("type", [
-        ("learn_art", Decoder((v) -> {
-            let fs = asObj(v)?;
-            Ok(LearnArtUse {
-                itemUseArt: reqStr(fs, "art")?,
-                itemUseLevel: defInt(fs, "level", 1)?,
-                itemUseMinLevel: defInt(fs, "min_level", 1)?,
-                itemUseMaxLevel: optInt(fs, "max_level")?,
-                itemUseQuality: defInt(fs, "quality", 0)?,
-                itemUseConsume: defBool(fs, "consume", false)?,
-                itemUseMessage: optStr(fs, "message")?,
-                itemUseRepeatMessage: optStr(fs, "repeat_message")?,
-            })
-        })),
-        ("medicine", Decoder((v) -> {
-            let fs = asObj(v)?;
-            Ok(MedicineUse(ItemMedicine {
-                medicineHp: defInt(fs, "hp", 0)?,
-                medicineQi: defInt(fs, "qi", 0)?,
-                medicineJing: defInt(fs, "jing", 0)?,
-                medicineCureInjury: defInt(fs, "cure_injury", 0)?,
-                medicineConsume: defBool(fs, "consume", true)?,
-                medicineMessage: optStr(fs, "message")?,
-            }))
-        })),
-        ("equip", Decoder((v) -> {
-            let fs = asObj(v)?;
-            Ok(EquipUse(ItemEquip {
-                equipSlot: reqField(fs, "slot", decodeEquipSlot())?,
-                equipWeaponKind: optField(fs, "weapon_kind", decodeWeaponKind())?,
-                equipWeaponVisual: optStr(fs, "weapon_visual")?,
-                equipModifiers: decodeModsFromFields(fs)?,
-                equipMessage: optStr(fs, "message")?,
-                unequipMessage: optStr(fs, "unequip_message")?,
-            }))
-        })),
-    ])
-
-pub data Item {
-    itemId: String,
-    itemName: String,
-    itemDesc: String,
-    itemUse: Option ItemUse,
-}
-
-pub def decodeItem(): Decoder Item =
-    Decoder((v) -> {
+pub def decodeItemUse(): Decoder ItemUse = tagged("type", [
+    ("learn_art", Decoder((v) -> {
         let fs = asObj(v)?;
-        Ok(Item {
-            itemId: reqStr(fs, "id")?,
-            itemName: reqStr(fs, "name")?,
-            itemDesc: defStr(fs, "desc", "")?,
-            itemUse: optField(fs, "use", decodeItemUse())?,
+        Ok(LearnArtUse {
+            itemUseArt: reqStr(fs, "art")?, itemUseLevel: defInt(fs, "level", 1)?, itemUseMinLevel: defInt(fs, "min_level", 1)?,
+            itemUseMaxLevel: optInt(fs, "max_level")?, itemUseQuality: defInt(fs, "quality", 0)?,
+            itemUseConsume: defBool(fs, "consume", false)?, itemUseMessage: optStr(fs, "message")?, itemUseRepeatMessage: optStr(fs, "repeat_message")?,
         })
-    })
-
-instance Configurable Item {
-    def configId(i) = i.itemId
-    def configDecoder() = decodeItem()
-}
-
-// ============================================================================
-// Status Effects & Combat Action Timings
-// ============================================================================
-
-pub data EffectType : Eq {
-    DoT,
-    HoT,
-    Buff,
-    DeBuff,
-}
-
-pub def listContainsEffectType(xs: List EffectType, target: EffectType): Bool = match xs {
-    Nil -> false,
-    Cons(h, t) -> if (h == target) true else listContainsEffectType(t, target),
-}
-
-pub def effectTypeToText(et: EffectType): String = match et {
-    DoT -> "dot",
-    HoT -> "hot",
-    Buff -> "buff",
-    DeBuff -> "debuff",
-}
-
-pub def decodeEffectType(): Decoder EffectType =
-    decodeEnum("EffectType", (s) ->
-        if (s == "dot") Some(DoT)
-        else if (s == "hot") Some(HoT)
-        else if (s == "buff") Some(Buff)
-        else if (s == "debuff") Some(DeBuff)
-        else None
-    )
-
-pub data Effect {
-    effectId: String,
-    effectName: String,
-    effectType: EffectType,
-    effectDesc: String,
-}
-
-pub def decodeEffect(): Decoder Effect =
-    Decoder((v) -> {
+    })),
+    ("medicine", Decoder((v) -> {
         let fs = asObj(v)?;
-        Ok(Effect {
-            effectId: reqStr(fs, "id")?,
-            effectName: reqStr(fs, "name")?,
-            effectType: reqField(fs, "type", decodeEffectType())?,
-            effectDesc: reqStr(fs, "desc")?,
-        })
-    })
-
-instance Configurable Effect {
-    def configId(e) = e.effectId
-    def configDecoder() = decodeEffect()
-}
-
-pub data ActiveEffect {
-    activeEffectDef: String,
-    activeEffectRemaining: Float,
-    activeEffectValue: Int,
-}
-
-pub data CombatActionTiming {
-    combatActionTimingId: String,
-    combatActionTimingLockMs: Int,
-    combatActionTimingApproachMs: Int,
-    combatActionTimingHitShares: List Float,
-}
-
-pub def decodeCombatActionTiming(): Decoder CombatActionTiming =
-    Decoder((v) -> {
+        Ok(MedicineUse(ItemMedicine {
+            medicineHp: defInt(fs, "hp", 0)?, medicineQi: defInt(fs, "qi", 0)?, medicineJing: defInt(fs, "jing", 0)?,
+            medicineCureInjury: defInt(fs, "cure_injury", 0)?, medicineConsume: defBool(fs, "consume", true)?, medicineMessage: optStr(fs, "message")?,
+        }))
+    })),
+    ("equip", Decoder((v) -> {
         let fs = asObj(v)?;
-        let id = reqStr(fs, "id")?;
-        let lockMs = run(at("lock_ms", int) <|> at("duration_ms", int) <|> at("durationMs", int), v)?;
-        let appOpt = optField(fs, "approach", atOr("durationMs", int, 0))?;
-        let rawShares = defList(fs, "hits", atOr("share", float, 1.0))?;
-        Ok(CombatActionTiming {
-            combatActionTimingId: id,
-            combatActionTimingLockMs: lockMs,
-            combatActionTimingApproachMs: optOr(appOpt, 0),
-            combatActionTimingHitShares: match rawShares { Nil -> [1.0], _ -> rawShares },
-        })
+        Ok(EquipUse(ItemEquip {
+            equipSlot: reqField(fs, "slot", decodeEquipSlot())?, equipWeaponKind: optField(fs, "weapon_kind", decodeWeaponKind())?,
+            equipWeaponVisual: optStr(fs, "weapon_visual")?, equipModifiers: decodeModsFromFields(fs)?,
+            equipMessage: optStr(fs, "message")?, unequipMessage: optStr(fs, "unequip_message")?,
+        }))
+    })),
+])
+
+pub data Item { itemId: String, itemName: String, itemDesc: String, itemUse: Option ItemUse }
+pub def decodeItem(): Decoder Item = Decoder((v) -> {
+    let fs = asObj(v)?;
+    Ok(Item { itemId: reqStr(fs, "id")?, itemName: reqStr(fs, "name")?, itemDesc: defStr(fs, "desc", "")?, itemUse: optField(fs, "use", decodeItemUse())? })
+})
+instance Configurable Item { def configId(i) = i.itemId; def configDecoder() = decodeItem() }
+
+pub data EffectType : Eq { DoT, HoT, Buff, DeBuff }
+pub def listContainsEffectType(xs: List EffectType, target: EffectType): Bool = match xs { Nil -> false, Cons(h, t) -> if (h == target) true else listContainsEffectType(t, target) }
+pub def effectTypeToText(et: EffectType): String = match et { DoT -> "dot", HoT -> "hot", Buff -> "buff", DeBuff -> "debuff" }
+pub def decodeEffectType(): Decoder EffectType = decodeEnum("EffectType", (s) -> match s { "dot" -> Some(DoT), "hot" -> Some(HoT), "buff" -> Some(Buff), "debuff" -> Some(DeBuff), _ -> None })
+
+pub data Effect { effectId: String, effectName: String, effectType: EffectType, effectDesc: String }
+pub def decodeEffect(): Decoder Effect = Decoder((v) -> {
+    let fs = asObj(v)?;
+    Ok(Effect { effectId: reqStr(fs, "id")?, effectName: reqStr(fs, "name")?, effectType: reqField(fs, "type", decodeEffectType())?, effectDesc: reqStr(fs, "desc")? })
+})
+instance Configurable Effect { def configId(e) = e.effectId; def configDecoder() = decodeEffect() }
+
+pub data ActiveEffect { activeEffectDef: String, activeEffectRemaining: Float, activeEffectValue: Int }
+
+pub data CombatActionTiming { combatActionTimingId: String, combatActionTimingLockMs: Int, combatActionTimingApproachMs: Int, combatActionTimingHitShares: List Float }
+pub def decodeCombatActionTiming(): Decoder CombatActionTiming = Decoder((v) -> {
+    let fs = asObj(v)?;
+    let rawShares = defList(fs, "hits", atOr("share", float, 1.0))?;
+    Ok(CombatActionTiming {
+        combatActionTimingId: reqStr(fs, "id")?,
+        combatActionTimingLockMs: run(at("lock_ms", int) <|> at("duration_ms", int) <|> at("durationMs", int), v)?,
+        combatActionTimingApproachMs: optOr(optField(fs, "approach", atOr("durationMs", int, 0))?, 0),
+        combatActionTimingHitShares: match rawShares { Nil -> [1.0], _ -> rawShares },
     })
+})
+instance Configurable CombatActionTiming { def configId(t) = t.combatActionTimingId; def configDecoder() = decodeCombatActionTiming() }
 
-instance Configurable CombatActionTiming {
-    def configId(t) = t.combatActionTimingId
-    def configDecoder() = decodeCombatActionTiming()
-}
+pub data ActiveSkillTarget : Eq { SingleTarget, AllTarget, SelfTarget }
+pub def decodeActiveSkillTarget(): Decoder ActiveSkillTarget = decodeEnum("ActiveSkillTarget", (raw) -> match strToLowerAscii(raw) {
+    "single" -> Some(SingleTarget), "all" -> Some(AllTarget), "self" -> Some(SelfTarget), _ -> None,
+})
 
-// ============================================================================
-// Animations, Martial Arts, Moves & Active Skills
-// ============================================================================
+pub data AnimationRef { animationRefAction: String, animationRefTags: List String, animationRefParams: Option Value }
+pub def decodeAnimationRef(): Decoder AnimationRef = Decoder((v) -> {
+    let fs = asObj(v)?;
+    Ok(AnimationRef { animationRefAction: reqStr(fs, "action")?, animationRefTags: defList(fs, "tags", str)?, animationRefParams: optField(fs, "params", value)? })
+})
 
-pub data ActiveSkillTarget : Eq {
-    SingleTarget,
-    AllTarget,
-    SelfTarget,
-}
-
-pub def decodeActiveSkillTarget(): Decoder ActiveSkillTarget =
-    decodeEnum("ActiveSkillTarget", (raw) -> match raw {
-        "Single" -> Some(SingleTarget), "single" -> Some(SingleTarget),
-        "All" -> Some(AllTarget), "all" -> Some(AllTarget),
-        "Self" -> Some(SelfTarget), "self" -> Some(SelfTarget),
-        _ -> None,
-    })
-
-pub data AnimationRef {
-    animationRefAction: String,
-    animationRefTags: List String,
-    animationRefParams: Option Value,
-}
-
-pub def decodeAnimationRef(): Decoder AnimationRef =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        Ok(AnimationRef {
-            animationRefAction: reqStr(fs, "action")?,
-            animationRefTags: defList(fs, "tags", str)?,
-            animationRefParams: optField(fs, "params", value)?,
-        })
-    })
-
-pub data CombatVisualHint {
-    combatVisualActionId: String,
-    combatVisualTags: List String,
-    combatVisualDurationMs: Option Int,
-    combatVisualParams: Option Value,
-}
-
+pub data CombatVisualHint { combatVisualActionId: String, combatVisualTags: List String, combatVisualDurationMs: Option Int, combatVisualParams: Option Value }
 instance Encode CombatVisualHint {
-    def encode(v) = object([
-        "actionId"   := v.combatVisualActionId,
-        "tags"       := v.combatVisualTags,
-        "durationMs" := v.combatVisualDurationMs,
-        "params"     := v.combatVisualParams,
-    ])
+    def encode(v) = object(["actionId" := v.combatVisualActionId, "tags" := v.combatVisualTags, "durationMs" := v.combatVisualDurationMs, "params" := v.combatVisualParams])
 }
 
-def decodeSkillEffectEntry(): Decoder (String, Float, Int) =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        Ok((defStr(fs, "id", "")?, defFloat(fs, "duration", 0.0)?, defInt(fs, "value", 0)?))
-    })
+def decodeSkillEffectEntry(): Decoder (String, Float, Int) = Decoder((v) -> {
+    let fs = asObj(v)?; Ok((defStr(fs, "id", "")?, defFloat(fs, "duration", 0.0)?, defInt(fs, "value", 0)?))
+})
 
 pub data ActiveSkill {
-    activeSkillId: String,
-    activeSkillName: String,
-    activeSkillDesc: String,
-    activeSkillMsg: String,
-    activeSkillUnlockLevel: Int,
-    activeSkillCooldown: Float,
-    activeSkillTarget: ActiveSkillTarget,
-    activeSkillCost: Int,
-    activeSkillApReq: Int,
-    activeSkillReqArts: List String,
-    activeSkillReqStatus: List String,
-    activeSkillHeal: Option Int,
-    activeSkillDamage: Option Int,
-    activeSkillCleanse: List EffectType,
-    activeSkillAnimation: AnimationRef,
-    activeSkillEffSelf: List (String, Float, Int),
-    activeSkillEffTarget: List (String, Float, Int),
+    activeSkillId: String, activeSkillName: String, activeSkillDesc: String, activeSkillMsg: String,
+    activeSkillUnlockLevel: Int, activeSkillCooldown: Float, activeSkillTarget: ActiveSkillTarget,
+    activeSkillCost: Int, activeSkillApReq: Int, activeSkillReqArts: List String, activeSkillReqStatus: List String,
+    activeSkillHeal: Option Int, activeSkillDamage: Option Int, activeSkillCleanse: List EffectType,
+    activeSkillAnimation: AnimationRef, activeSkillEffSelf: List (String, Float, Int), activeSkillEffTarget: List (String, Float, Int),
 }
-
-pub def decodeActiveSkill(): Decoder ActiveSkill =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        let effObj = reqField(fs, "effect", Decoder((ev) -> {
-            let efs = asObj(ev)?;
-            Ok((defList(efs, "self", decodeSkillEffectEntry())?, defList(efs, "target", decodeSkillEffectEntry())?))
-        }))?;
-        let (effS, effT) = effObj;
-        Ok(ActiveSkill {
-            activeSkillId: reqStr(fs, "id")?,
-            activeSkillName: reqStr(fs, "name")?,
-            activeSkillDesc: reqStr(fs, "desc")?,
-            activeSkillMsg: reqStr(fs, "msg")?,
-            activeSkillUnlockLevel: defInt(fs, "unlock_level", 1)?,
-            activeSkillCooldown: reqFloat(fs, "cd")?,
-            activeSkillTarget: reqField(fs, "target", decodeActiveSkillTarget())?,
-            activeSkillCost: reqInt(fs, "cost")?,
-            activeSkillApReq: defInt(fs, "ap_req", 0)?,
-            activeSkillReqArts: defList(fs, "req_arts", str)?,
-            activeSkillReqStatus: defList(fs, "req_status", str)?,
-            activeSkillHeal: optInt(fs, "heal")?,
-            activeSkillDamage: optInt(fs, "damage")?,
-            activeSkillCleanse: defList(fs, "cleanse", decodeEffectType())?,
-            activeSkillAnimation: reqField(fs, "animation", decodeAnimationRef())?,
-            activeSkillEffSelf: effS,
-            activeSkillEffTarget: effT,
-        })
+pub def decodeActiveSkill(): Decoder ActiveSkill = Decoder((v) -> {
+    let fs = asObj(v)?;
+    let (effS, effT) = reqField(fs, "effect", Decoder((ev) -> {
+        let efs = asObj(ev)?; Ok((defList(efs, "self", decodeSkillEffectEntry())?, defList(efs, "target", decodeSkillEffectEntry())?))
+    }))?;
+    Ok(ActiveSkill {
+        activeSkillId: reqStr(fs, "id")?, activeSkillName: reqStr(fs, "name")?, activeSkillDesc: reqStr(fs, "desc")?, activeSkillMsg: reqStr(fs, "msg")?,
+        activeSkillUnlockLevel: defInt(fs, "unlock_level", 1)?, activeSkillCooldown: reqFloat(fs, "cd")?,
+        activeSkillTarget: reqField(fs, "target", decodeActiveSkillTarget())?, activeSkillCost: reqInt(fs, "cost")?,
+        activeSkillApReq: defInt(fs, "ap_req", 0)?, activeSkillReqArts: defList(fs, "req_arts", str)?,
+        activeSkillReqStatus: defList(fs, "req_status", str)?, activeSkillHeal: optInt(fs, "heal")?, activeSkillDamage: optInt(fs, "damage")?,
+        activeSkillCleanse: defList(fs, "cleanse", decodeEffectType())?, activeSkillAnimation: reqField(fs, "animation", decodeAnimationRef())?,
+        activeSkillEffSelf: effS, activeSkillEffTarget: effT,
     })
+})
 
 pub data AttackMove {
-    attackMoveId: String,
-    attackMoveName: String,
-    attackMoveDesc: String,
-    attackMoveMsg: String,
-    attackMoveUnlockLevel: Int,
-    attackMoveDamage: Int,
-    attackMoveAnimation: AnimationRef,
+    attackMoveId: String, attackMoveName: String, attackMoveDesc: String, attackMoveMsg: String,
+    attackMoveUnlockLevel: Int, attackMoveDamage: Int, attackMoveAnimation: AnimationRef,
 }
-
-pub def decodeAttackMove(): Decoder AttackMove =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        Ok(AttackMove {
-            attackMoveId: reqStr(fs, "id")?,
-            attackMoveName: reqStr(fs, "name")?,
-            attackMoveDesc: reqStr(fs, "desc")?,
-            attackMoveMsg: reqStr(fs, "msg")?,
-            attackMoveUnlockLevel: defInt(fs, "unlock_level", 1)?,
-            attackMoveDamage: reqInt(fs, "damage")?,
-            attackMoveAnimation: reqField(fs, "animation", decodeAnimationRef())?,
-        })
+pub def decodeAttackMove(): Decoder AttackMove = Decoder((v) -> {
+    let fs = asObj(v)?;
+    Ok(AttackMove {
+        attackMoveId: reqStr(fs, "id")?, attackMoveName: reqStr(fs, "name")?, attackMoveDesc: reqStr(fs, "desc")?,
+        attackMoveMsg: reqStr(fs, "msg")?, attackMoveUnlockLevel: defInt(fs, "unlock_level", 1)?,
+        attackMoveDamage: reqInt(fs, "damage")?, attackMoveAnimation: reqField(fs, "animation", decodeAnimationRef())?,
     })
+})
 
-pub data ArtType : Eq {
-    Foundation,
-    Internal,
-    Lightness,
-    Sword,
-    Fist,
-    Blade,
-    Spear,
-    Staff,
-}
-
-pub def artTypeRank(t: ArtType): Int = match t {
-    Foundation -> 0, Internal -> 1, Lightness -> 2, Sword -> 3,
-    Fist -> 4, Blade -> 5, Spear -> 6, Staff -> 7,
-}
-
-instance Hash ArtType {
-    def hash(t) = artTypeRank(t)
-}
-
+pub data ArtType : Eq { Foundation, Internal, Lightness, Sword, Fist, Blade, Spear, Staff }
+pub def artTypeRank(t: ArtType): Int = match t { Foundation -> 0, Internal -> 1, Lightness -> 2, Sword -> 3, Fist -> 4, Blade -> 5, Spear -> 6, Staff -> 7 }
+instance Hash ArtType { def hash(t) = artTypeRank(t) }
 pub def artTypeToText(t: ArtType): String = match t {
     Foundation -> "foundation", Internal -> "internal", Lightness -> "lightness",
     Sword -> "sword", Fist -> "fist", Blade -> "blade", Spear -> "spear", Staff -> "staff",
 }
-
 pub def artTypeFromText(s: String): Option ArtType = match s {
     "foundation" -> Some(Foundation), "internal" -> Some(Internal), "lightness" -> Some(Lightness),
-    "sword" -> Some(Sword), "fist" -> Some(Fist), "blade" -> Some(Blade),
-    "spear" -> Some(Spear), "staff" -> Some(Staff),
-    _ -> None,
+    "sword" -> Some(Sword), "fist" -> Some(Fist), "blade" -> Some(Blade), "spear" -> Some(Spear), "staff" -> Some(Staff), _ -> None,
 }
-
-pub def parseArtTypeKey(s: String): Result ArtType String = match artTypeFromText(s) {
-    Some(t) -> Ok(t),
-    None -> Err("Invalid ArtType: " + s),
-}
-
+pub def parseArtTypeKey(s: String): Result ArtType String = match artTypeFromText(s) { Some(t) -> Ok(t), None -> Err("Invalid ArtType: " + s) }
 pub def decodeArtType(): Decoder ArtType = decodeEnum("ArtType in MartialArt", artTypeFromText)
+instance Encode ArtType { def encode(t) = encode(artTypeToText(t)) }
 
-instance Encode ArtType {
-    def encode(t) = encode(artTypeToText(t))
-}
+pub data ArtRequirement { artRequirementArt: String, artRequirementLevel: Int }
+pub def decodeArtRequirement(): Decoder ArtRequirement = Decoder((v) -> {
+    let fs = asObj(v)?; Ok(ArtRequirement { artRequirementArt: reqStr(fs, "art")?, artRequirementLevel: reqInt(fs, "level")? })
+})
 
-pub data ArtRequirement {
-    artRequirementArt: String,
-    artRequirementLevel: Int,
-}
-
-pub def decodeArtRequirement(): Decoder ArtRequirement =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        Ok(ArtRequirement { artRequirementArt: reqStr(fs, "art")?, artRequirementLevel: reqInt(fs, "level")? })
-    })
-
-pub data ArtTier : Eq {
-    EntryTier,
-    RegionalTier,
-    LineageTier,
-}
-
-pub def artTierToText(t: ArtTier): String = match t {
-    EntryTier -> "entry", RegionalTier -> "regional", LineageTier -> "lineage",
-}
-
-pub def decodeArtTier(): Decoder ArtTier =
-    decodeEnum("ArtTier", (s) -> match s {
-        "entry" -> Some(EntryTier), "regional" -> Some(RegionalTier), "lineage" -> Some(LineageTier), _ -> None,
-    })
+pub data ArtTier : Eq { EntryTier, RegionalTier, LineageTier }
+pub def artTierToText(t: ArtTier): String = match t { EntryTier -> "entry", RegionalTier -> "regional", LineageTier -> "lineage" }
+pub def decodeArtTier(): Decoder ArtTier = decodeEnum("ArtTier", (s) -> match s { "entry" -> Some(EntryTier), "regional" -> Some(RegionalTier), "lineage" -> Some(LineageTier), _ -> None })
 
 pub data MartialArt {
-    artId: String,
-    artType: ArtType,
-    artTier: ArtTier,
-    artName: String,
-    artDesc: String,
-    artFoundation: Option String,
-    artRequires: List ArtRequirement,
-    artMaxLevel: Int,
-    artResearchFrom: Int,
-    artAttackMoves: List AttackMove,
-    artActiveSkills: List ActiveSkill,
+    artId: String, artType: ArtType, artTier: ArtTier, artName: String, artDesc: String,
+    artFoundation: Option String, artRequires: List ArtRequirement, artMaxLevel: Int,
+    artResearchFrom: Int, artAttackMoves: List AttackMove, artActiveSkills: List ActiveSkill,
 }
-
-pub def decodeMartialArt(): Decoder MartialArt =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        let maxL = defInt(fs, "max_level", 100)?;
-        let resOpt = optInt(fs, "research_from")?;
-        Ok(MartialArt {
-            artId: reqStr(fs, "id")?,
-            artType: reqField(fs, "type", decodeArtType())?,
-            artTier: defField(fs, "tier", decodeArtTier(), EntryTier)?,
-            artName: reqStr(fs, "name")?,
-            artDesc: reqStr(fs, "desc")?,
-            artFoundation: optStr(fs, "foundation")?,
-            artRequires: defList(fs, "requires", decodeArtRequirement())?,
-            artMaxLevel: maxL,
-            artResearchFrom: optOr(resOpt, floorDiv(maxL + 1, 2)),
-            artAttackMoves: defList(fs, "attack_moves", decodeAttackMove())?,
-            artActiveSkills: defList(fs, "active_skills", decodeActiveSkill())?,
-        })
+pub def decodeMartialArt(): Decoder MartialArt = Decoder((v) -> {
+    let fs = asObj(v)?; let maxL = defInt(fs, "max_level", 100)?;
+    Ok(MartialArt {
+        artId: reqStr(fs, "id")?, artType: reqField(fs, "type", decodeArtType())?, artTier: defField(fs, "tier", decodeArtTier(), EntryTier)?,
+        artName: reqStr(fs, "name")?, artDesc: reqStr(fs, "desc")?, artFoundation: optStr(fs, "foundation")?,
+        artRequires: defList(fs, "requires", decodeArtRequirement())?, artMaxLevel: maxL,
+        artResearchFrom: optOr(optInt(fs, "research_from")?, floorDiv(maxL + 1, 2)),
+        artAttackMoves: defList(fs, "attack_moves", decodeAttackMove())?, artActiveSkills: defList(fs, "active_skills", decodeActiveSkill())?,
     })
+})
+instance Configurable MartialArt { def configId(a) = a.artId; def configDecoder() = decodeMartialArt() }
 
-instance Configurable MartialArt {
-    def configId(a) = a.artId
-    def configDecoder() = decodeMartialArt()
-}
+pub data ArtEntity { artDef: String, artLevel: Int, artProgress: Int }
+pub def decodeArtEntity(): Decoder ArtEntity = Decoder((v) -> {
+    let fs = asObj(v)?; Ok(ArtEntity { artDef: reqStr(fs, "id")?, artLevel: reqInt(fs, "level")?, artProgress: defInt(fs, "progress", 0)? })
+})
+instance Encode ArtEntity { def encode(a) = object(["id" := a.artDef, "level" := a.artLevel, "progress" := a.artProgress]) }
 
-pub data ArtEntity {
-    artDef: String,
-    artLevel: Int,
-    artProgress: Int,
-}
+pub data CharAction : Eq { Attacking, Dialogue, Sparring }
+pub def charActionRank(a: CharAction): Int = match a { Attacking -> 0, Dialogue -> 1, Sparring -> 2 }
+instance Hash CharAction { def hash(a) = charActionRank(a) }
+pub def decodeCharAction(): Decoder CharAction = decodeEnum("CharAction", (s) -> match s { "attacking" -> Some(Attacking), "sparring" -> Some(Sparring), "dialogue" -> Some(Dialogue), _ -> None })
 
-pub def decodeArtEntity(): Decoder ArtEntity =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        Ok(ArtEntity {
-            artDef: reqStr(fs, "id")?,
-            artLevel: reqInt(fs, "level")?,
-            artProgress: defInt(fs, "progress", 0)?,
-        })
-    })
+pub data CharStatus : Eq { CharAlive, CharDead, CharBattle, CharBusy }
+pub data Gender : Eq { Male, Female, UnknownGender }
+pub def genderToText(g: Gender): String = match g { Male -> "male", Female -> "female", UnknownGender -> "unknown" }
+pub def decodeGender(): Decoder Gender = decodeEnum("Gender", (raw) -> match strToLowerAscii(raw) { "male" -> Some(Male), "female" -> Some(Female), "unknown" -> Some(UnknownGender), _ -> None })
+instance Encode Gender { def encode(g) = encode(genderToText(g)) }
 
-instance Encode ArtEntity {
-    def encode(a) = object([
-        "id"       := a.artDef,
-        "level"    := a.artLevel,
-        "progress" := a.artProgress,
-    ])
-}
-
-// ============================================================================
-// Characters (Split into `CharProfile`, `CharVitals`, `CharNpcConfig`) & Player
-// ============================================================================
-
-pub data CharAction : Eq {
-    Attacking,
-    Dialogue,
-    Sparring,
-}
-
-pub def charActionRank(a: CharAction): Int = match a {
-    Attacking -> 0, Dialogue -> 1, Sparring -> 2,
-}
-
-instance Hash CharAction {
-    def hash(a) = charActionRank(a)
-}
-
-pub def decodeCharAction(): Decoder CharAction =
-    decodeEnum("CharAction", (s) -> match s {
-        "attacking" -> Some(Attacking), "sparring" -> Some(Sparring), "dialogue" -> Some(Dialogue), _ -> None,
-    })
-
-pub data CharStatus : Eq {
-    CharAlive,
-    CharDead,
-    CharBattle,
-    CharBusy,
-}
-
-pub data Gender : Eq {
-    Male,
-    Female,
-    UnknownGender,
-}
-
-pub def genderToText(g: Gender): String = match g {
-    Male -> "male", Female -> "female", UnknownGender -> "unknown",
-}
-
-pub def decodeGender(): Decoder Gender =
-    decodeEnum("Gender", (raw) -> match strToLowerAscii(raw) {
-        "male" -> Some(Male), "female" -> Some(Female), "unknown" -> Some(UnknownGender), _ -> None,
-    })
-
-instance Encode Gender {
-    def encode(g) = encode(genderToText(g))
-}
-
-pub data InnateAttrs : Eq {
-    innateStrength: Int,
-    innateAgility: Int,
-    innateVitality: Int,
-}
-
+pub data InnateAttrs : Eq { innateStrength: Int, innateAgility: Int, innateVitality: Int }
 pub def clampAppearanceScore(score: Int): Int = clampInt(0, 10, score)
 pub def clampInnateScore(score: Int): Int = clampInt(1, 60, score)
 pub def clampLegacyInnateScore(score: Int): Int = clampInt(6, 45, score)
 pub def clampEffectiveAttr(score: Int): Int = clampInt(1, 60, score)
 pub def defaultAppearanceScore(): Int = 5
 pub def defaultJing(): Int = 120
+pub def defaultInnateAttrs(): InnateAttrs = InnateAttrs { innateStrength: 18, innateAgility: 18, innateVitality: 18 }
 
-pub def defaultInnateAttrs(): InnateAttrs =
-    InnateAttrs { innateStrength: 18, innateAgility: 18, innateVitality: 18 }
-
-def normalizeOldStrength(old: Int): Int =
-    if (old > 100) 18 + minInt(12, floorDiv(old - 100, 50))
-    else clampLegacyInnateScore(old)
-
-pub def legacyInnateAttrs(ls: Option Int, la: Option Int, lv: Option Int): InnateAttrs =
-    InnateAttrs {
-        innateStrength: match ls { Some(x) -> normalizeOldStrength(x), None -> 18 },
-        innateAgility: match la { Some(x) -> clampLegacyInnateScore(x), None -> 18 },
-        innateVitality: match lv { Some(x) -> clampLegacyInnateScore(x), None -> 18 },
-    }
-
-pub def decodeInnateAttrs(): Decoder InnateAttrs =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        Ok(InnateAttrs {
-            innateStrength: clampInnateScore(reqInt(fs, "strength")?),
-            innateAgility: clampInnateScore(reqInt(fs, "agility")?),
-            innateVitality: clampInnateScore(reqInt(fs, "vitality")?),
-        })
-    })
-
-instance Encode InnateAttrs {
-    def encode(ia) = object([
-        "strength" := ia.innateStrength,
-        "agility"  := ia.innateAgility,
-        "vitality" := ia.innateVitality,
-    ])
+def normalizeOldStrength(old: Int): Int = if (old > 100) 18 + minInt(12, floorDiv(old - 100, 50)) else clampLegacyInnateScore(old)
+pub def legacyInnateAttrs(ls: Option Int, la: Option Int, lv: Option Int): InnateAttrs = InnateAttrs {
+    innateStrength: match ls { Some(x) -> normalizeOldStrength(x), None -> 18 },
+    innateAgility: match la { Some(x) -> clampLegacyInnateScore(x), None -> 18 },
+    innateVitality: match lv { Some(x) -> clampLegacyInnateScore(x), None -> 18 },
 }
+
+pub def decodeInnateAttrs(): Decoder InnateAttrs = Decoder((v) -> {
+    let fs = asObj(v)?;
+    Ok(InnateAttrs {
+        innateStrength: clampInnateScore(reqInt(fs, "strength")?),
+        innateAgility: clampInnateScore(reqInt(fs, "agility")?),
+        innateVitality: clampInnateScore(reqInt(fs, "vitality")?),
+    })
+})
+instance Encode InnateAttrs { def encode(ia) = object(["strength" := ia.innateStrength, "agility" := ia.innateAgility, "vitality" := ia.innateVitality]) }
 
 pub def appearanceDescription(score: Int): String = match clampAppearanceScore(score) {
-    0 -> "面貌残破，令人不敢细看",
-    1 -> "形貌粗陋，眉眼多有乖戾",
-    2 -> "容色黯淡，不易令人记住",
-    3 -> "相貌平常，胜在人还干净",
-    4 -> "五官端正，已有几分顺眼",
-    5 -> "清清爽爽，不惹眼也不失礼",
-    6 -> "眉目清秀，举止间有些风致",
-    7 -> "容貌出众，行在人群里很难被忽略",
-    8 -> "明艳或俊逸，足以让旁人多看一眼",
-    9 -> "姿容极盛，近乎江湖传闻中的人物",
-    _ -> "风华照人，几可称倾城之色",
+    0 -> "面貌残破，令人不敢细看", 1 -> "形貌粗陋，眉眼多有乖戾", 2 -> "容色黯淡，不易令人记住",
+    3 -> "相貌平常，胜在人还干净", 4 -> "五官端正，已有几分顺眼", 5 -> "清清爽爽，不惹眼也不失礼",
+    6 -> "眉目清秀，举止间有些风致", 7 -> "容貌出众，行在人群里很难被忽略", 8 -> "明艳或俊逸，足以让旁人多看一眼",
+    9 -> "姿容极盛，近乎江湖传闻中的人物", _ -> "风华照人，几可称倾城之色",
 }
-
 pub def appearancePortraitKey(score: Int): String = {
     let c = clampAppearanceScore(score);
     (if (c < 10) "beauty-score-0" else "beauty-score-") + intToStr(c)
 }
 
-pub data TeachRequirement {
-    teachRequiresFlag: String,
-    teachRefusal: String,
-    teachForbidFlags: List String,
-    teachForbidRefusal: Option String,
-}
+pub data TeachRequirement { teachRequiresFlag: String, teachRefusal: String, teachForbidFlags: List String, teachForbidRefusal: Option String }
+pub def decodeTeachRequirement(): Decoder TeachRequirement = Decoder((v) -> {
+    let fs = asObj(v)?;
+    Ok(TeachRequirement { teachRequiresFlag: reqStr(fs, "flag")?, teachRefusal: reqStr(fs, "refusal")?, teachForbidFlags: defList(fs, "forbid_flags", str)?, teachForbidRefusal: optStr(fs, "forbid_refusal")? })
+})
 
-pub def decodeTeachRequirement(): Decoder TeachRequirement =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        Ok(TeachRequirement {
-            teachRequiresFlag: reqStr(fs, "flag")?,
-            teachRefusal: reqStr(fs, "refusal")?,
-            teachForbidFlags: defList(fs, "forbid_flags", str)?,
-            teachForbidRefusal: optStr(fs, "forbid_refusal")?,
-        })
-    })
-
-pub data CharProfile {
-    charName: String,
-    charDesc: String,
-    charGender: Gender,
-    charAppearance: Int,
-}
-
-pub data CharVitals {
-    charHP: Int,
-    charMaxHP: Int,
-    charQi: Int,
-    charMaxQi: Int,
-    charJing: Int,
-}
-
+pub data CharProfile { charName: String, charDesc: String, charGender: Gender, charAppearance: Int }
+pub data CharVitals { charHP: Int, charMaxHP: Int, charQi: Int, charMaxQi: Int, charJing: Int }
 pub data CharNpcConfig {
-    charDialogue: List String,
-    charActions: Set CharAction,
-    charInitiallyHidden: Bool,
-    charRespawn: Int,
-    charTeaches: Map String Int,
-    charTeachBonus: Int,
-    charTeachRequires: Option TeachRequirement,
-    charShop: Map String Int,
-    charRank: Option Int,
-    charRewardExpCeiling: Option Int,
-    charFixedReward: Option (Int, Int),
+    charDialogue: List String, charActions: Set CharAction, charInitiallyHidden: Bool, charRespawn: Int,
+    charTeaches: Map String Int, charTeachBonus: Int, charTeachRequires: Option TeachRequirement,
+    charShop: Map String Int, charRank: Option Int, charRewardExpCeiling: Option Int, charFixedReward: Option (Int, Int),
 }
-
 pub data Character {
-    charId: String,
-    charProfile: CharProfile,
-    charVitals: CharVitals,
-    charInnate: InnateAttrs,
-    charEquipped: Map EquipSlot EquippedItem,
-    charEnabled: Map ArtType ArtEntity,
-    charArt: Map ArtType (List ArtEntity),
-    charStatus: CharStatus,
-    charNpc: CharNpcConfig,
+    charId: String, charProfile: CharProfile, charVitals: CharVitals, charInnate: InnateAttrs,
+    charEquipped: Map EquipSlot EquippedItem, charEnabled: Map ArtType ArtEntity,
+    charArt: Map ArtType (List ArtEntity), charStatus: CharStatus, charNpc: CharNpcConfig,
 }
 
-pub def charWithVitals(c: Character, v: CharVitals): Character =
-    Character {
-        charId: c.charId, charProfile: c.charProfile, charVitals: v,
-        charInnate: c.charInnate, charEquipped: c.charEquipped, charEnabled: c.charEnabled,
-        charArt: c.charArt, charStatus: c.charStatus, charNpc: c.charNpc,
-    }
-
-pub def charWithHp(c: Character, hp: Int): Character = {
-    let v = c.charVitals;
-    charWithVitals(c, CharVitals { charHP: hp, charMaxHP: v.charMaxHP, charQi: v.charQi, charMaxQi: v.charMaxQi, charJing: v.charJing })
+pub def charWithVitals(c: Character, v: CharVitals): Character = Character {
+    charId: c.charId, charProfile: c.charProfile, charVitals: v, charInnate: c.charInnate,
+    charEquipped: c.charEquipped, charEnabled: c.charEnabled, charArt: c.charArt, charStatus: c.charStatus, charNpc: c.charNpc,
+}
+pub def charWithHp(c: Character, hp: Int): Character = { let v = c.charVitals; charWithVitals(c, CharVitals { charHP: hp, charMaxHP: v.charMaxHP, charQi: v.charQi, charMaxQi: v.charMaxQi, charJing: v.charJing }) }
+pub def charWithQi(c: Character, qi: Int): Character = { let v = c.charVitals; charWithVitals(c, CharVitals { charHP: v.charHP, charMaxHP: v.charMaxHP, charQi: qi, charMaxQi: v.charMaxQi, charJing: v.charJing }) }
+pub def charWithJing(c: Character, jing: Int): Character = { let v = c.charVitals; charWithVitals(c, CharVitals { charHP: v.charHP, charMaxHP: v.charMaxHP, charQi: v.charQi, charMaxQi: v.charMaxQi, charJing: jing }) }
+pub def charWithStatus(c: Character, st: CharStatus): Character = Character {
+    charId: c.charId, charProfile: c.charProfile, charVitals: c.charVitals, charInnate: c.charInnate,
+    charEquipped: c.charEquipped, charEnabled: c.charEnabled, charArt: c.charArt, charStatus: st, charNpc: c.charNpc,
 }
 
-pub def charWithQi(c: Character, qi: Int): Character = {
-    let v = c.charVitals;
-    charWithVitals(c, CharVitals { charHP: v.charHP, charMaxHP: v.charMaxHP, charQi: qi, charMaxQi: v.charMaxQi, charJing: v.charJing })
-}
+pub def decodeEnabledArtMap(): Decoder (Map ArtType ArtEntity) = decodeTypedMap(parseArtTypeKey, decodeArtEntity())
 
-pub def charWithJing(c: Character, jing: Int): Character = {
-    let v = c.charVitals;
-    charWithVitals(c, CharVitals { charHP: v.charHP, charMaxHP: v.charMaxHP, charQi: v.charQi, charMaxQi: v.charMaxQi, charJing: jing })
-}
-
-pub def charWithStatus(c: Character, st: CharStatus): Character =
-    Character {
-        charId: c.charId, charProfile: c.charProfile, charVitals: c.charVitals,
-        charInnate: c.charInnate, charEquipped: c.charEquipped, charEnabled: c.charEnabled,
-        charArt: c.charArt, charStatus: st, charNpc: c.charNpc,
-    }
-
-pub def decodeEnabledArtMap(): Decoder (Map ArtType ArtEntity) =
-    decodeTypedMap(parseArtTypeKey, decodeArtEntity())
-
-pub def decodeCharacter(): Decoder Character =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        let profOpt = optField(fs, "profile", Decoder((pv) -> {
-            let pfs = asObj(pv)?;
-            Ok((defField(pfs, "gender", decodeGender(), UnknownGender)?, clampAppearanceScore(defInt(pfs, "appearance", defaultAppearanceScore())?)))
-        }))?;
-        let (pg, pa) = optOr(profOpt, (UnknownGender, defaultAppearanceScore()));
-        let rg = optField(fs, "gender", decodeGender())?;
-        let ra = optInt(fs, "appearance")?;
-        let attrRes = reqField(fs, "attr", Decoder((av) -> {
-            let afs = asObj(av)?;
-            let hp = reqInt(afs, "hp")?;
-            let mhp = optOr(optInt(afs, "max_hp")?, hp);
-            let qi = defInt(afs, "qi", 0)?;
-            let mqi = defInt(afs, "max_qi", 0)?;
-            let jing = defInt(afs, "jing", defaultJing())?;
-            let _ = defFloat(afs, "qi_regen", 0.0)?;
-            let ls = optInt(afs, "str")?;
-            let la = optInt(afs, "agi")?;
-            let lv = optInt(afs, "vit")?;
-            let inn = optOr(optField(afs, "innate", decodeInnateAttrs())?, legacyInnateAttrs(ls, la, lv));
-            Ok((CharVitals { charHP: hp, charMaxHP: mhp, charQi: qi, charMaxQi: mqi, charJing: jing }, inn))
-        }))?;
-        let (vitals, innate) = attrRes;
-        let prep = defField(fs, "prepared", decodeEnabledArtMap(), mapNew())?;
-        let enab = defField(fs, "enabled", decodeEnabledArtMap(), mapNew())?;
-        let fixedRew = optField(fs, "reward", Decoder((rv) -> {
-            let rfs = asObj(rv)?;
-            Ok((defInt(rfs, "combat_exp", 0)?, defInt(rfs, "potential", 0)?))
-        }))?;
-        Ok(Character {
-            charId: reqStr(fs, "id")?,
-            charProfile: CharProfile {
-                charName: reqStr(fs, "name")?,
-                charDesc: reqStr(fs, "desc")?,
-                charGender: optOr(rg, pg),
-                charAppearance: clampAppearanceScore(optOr(ra, pa)),
-            },
-            charVitals: vitals,
-            charInnate: innate,
-            charEquipped: mapNew(),
-            charEnabled: mapUnionLeft(enab, prep),
-            charArt: reqField(fs, "martial_arts", decodeTypedMap(parseArtTypeKey, list(decodeArtEntity())))?,
-            charStatus: CharAlive,
-            charNpc: CharNpcConfig {
-                charDialogue: reqField(fs, "dialogue", list(str))?,
-                charActions: reqField(fs, "actions", decodeSet(decodeCharAction()))?,
-                charInitiallyHidden: defBool(fs, "hidden", false)?,
-                charRespawn: reqInt(fs, "respawn")?,
-                charTeaches: defField(fs, "teaches", decodeStrMap(int), mapNew())?,
-                charTeachBonus: defInt(fs, "teach_bonus", 0)?,
-                charTeachRequires: optField(fs, "teach_requires", decodeTeachRequirement())?,
-                charShop: defField(fs, "shop", decodeStrMap(int), mapNew())?,
-                charRank: optInt(fs, "rank")?,
-                charRewardExpCeiling: optInt(fs, "reward_exp_ceiling")?,
-                charFixedReward: fixedRew,
-            },
-        })
+pub def decodeCharacter(): Decoder Character = Decoder((v) -> {
+    let fs = asObj(v)?;
+    let (pg, pa) = optOr(optField(fs, "profile", Decoder((pv) -> {
+        let pfs = asObj(pv)?;
+        Ok((defField(pfs, "gender", decodeGender(), UnknownGender)?, clampAppearanceScore(defInt(pfs, "appearance", defaultAppearanceScore())?)))
+    }))?, (UnknownGender, defaultAppearanceScore()));
+    let (vitals, innate) = reqField(fs, "attr", Decoder((av) -> {
+        let afs = asObj(av)?; let hp = reqInt(afs, "hp")?; let _ = defFloat(afs, "qi_regen", 0.0)?;
+        let inn = optOr(optField(afs, "innate", decodeInnateAttrs())?, legacyInnateAttrs(optInt(afs, "str")?, optInt(afs, "agi")?, optInt(afs, "vit")?));
+        Ok((CharVitals { charHP: hp, charMaxHP: optOr(optInt(afs, "max_hp")?, hp), charQi: defInt(afs, "qi", 0)?, charMaxQi: defInt(afs, "max_qi", 0)?, charJing: defInt(afs, "jing", defaultJing())? }, inn))
+    }))?;
+    let prep = defField(fs, "prepared", decodeEnabledArtMap(), mapNew())?;
+    let enab = defField(fs, "enabled", decodeEnabledArtMap(), mapNew())?;
+    let fixedRew = optField(fs, "reward", Decoder((rv) -> { let rfs = asObj(rv)?; Ok((defInt(rfs, "combat_exp", 0)?, defInt(rfs, "potential", 0)?)) }))?;
+    Ok(Character {
+        charId: reqStr(fs, "id")?,
+        charProfile: CharProfile { charName: reqStr(fs, "name")?, charDesc: reqStr(fs, "desc")?, charGender: optOr(optField(fs, "gender", decodeGender())?, pg), charAppearance: clampAppearanceScore(optOr(optInt(fs, "appearance")?, pa)) },
+        charVitals: vitals, charInnate: innate, charEquipped: mapNew(), charEnabled: mapUnionLeft(enab, prep),
+        charArt: reqField(fs, "martial_arts", decodeTypedMap(parseArtTypeKey, list(decodeArtEntity())))?, charStatus: CharAlive,
+        charNpc: CharNpcConfig {
+            charDialogue: reqField(fs, "dialogue", list(str))?, charActions: reqField(fs, "actions", decodeSet(decodeCharAction()))?,
+            charInitiallyHidden: defBool(fs, "hidden", false)?, charRespawn: reqInt(fs, "respawn")?,
+            charTeaches: defField(fs, "teaches", decodeStrMap(int), mapNew())?, charTeachBonus: defInt(fs, "teach_bonus", 0)?,
+            charTeachRequires: optField(fs, "teach_requires", decodeTeachRequirement())?,
+            charShop: defField(fs, "shop", decodeStrMap(int), mapNew())?, charRank: optInt(fs, "rank")?,
+            charRewardExpCeiling: optInt(fs, "reward_exp_ceiling")?, charFixedReward: fixedRew,
+        },
     })
+})
+instance Configurable Character { def configId(c) = c.charId; def configDecoder() = decodeCharacter() }
 
-instance Configurable Character {
-    def configId(c) = c.charId
-    def configDecoder() = decodeCharacter()
-}
-
-pub data PlayerStatus : Eq {
-    PlayerNormal,
-    PlayerInBattle,
-    PlayerDead,
-    PlayerBanned,
-}
-
-pub def decodePlayerStatus(): Decoder PlayerStatus =
-    decodeEnum("PlayerStatus", (s) -> match s {
-        "normal" -> Some(PlayerNormal), "inbattle" -> Some(PlayerInBattle),
-        "dead" -> Some(PlayerDead), "banned" -> Some(PlayerBanned), _ -> None,
-    })
+pub data PlayerStatus : Eq { PlayerNormal, PlayerInBattle, PlayerDead, PlayerBanned }
+pub def decodePlayerStatus(): Decoder PlayerStatus = decodeEnum("PlayerStatus", (s) -> match s {
+    "normal" -> Some(PlayerNormal), "inbattle" -> Some(PlayerInBattle), "dead" -> Some(PlayerDead), "banned" -> Some(PlayerBanned), _ -> None,
+})
 
 pub data Player {
-    playerId: String,
-    playerPosition: (String, (Int, Int)),
-    playerConcurrency: Map String Int,
-    playerStatus: PlayerStatus,
-    playerInventory: Map String Int,
-    playerMoney: Int,
-    playerPotential: Int,
-    playerCombatExp: Int,
-    playerCharacter: Character,
+    playerId: String, playerPosition: (String, (Int, Int)), playerConcurrency: Map String Int,
+    playerStatus: PlayerStatus, playerInventory: Map String Int, playerMoney: Int,
+    playerPotential: Int, playerCombatExp: Int, playerCharacter: Character,
 }
+pub def playerWithChar(p: Player, ch: Character): Player = Player { playerId: p.playerId, playerPosition: p.playerPosition, playerConcurrency: p.playerConcurrency, playerStatus: p.playerStatus, playerInventory: p.playerInventory, playerMoney: p.playerMoney, playerPotential: p.playerPotential, playerCombatExp: p.playerCombatExp, playerCharacter: ch }
+pub def playerWithPos(p: Player, pos: (String, (Int, Int))): Player = Player { playerId: p.playerId, playerPosition: pos, playerConcurrency: p.playerConcurrency, playerStatus: p.playerStatus, playerInventory: p.playerInventory, playerMoney: p.playerMoney, playerPotential: p.playerPotential, playerCombatExp: p.playerCombatExp, playerCharacter: p.playerCharacter }
+pub def playerWithStatus(p: Player, st: PlayerStatus): Player = Player { playerId: p.playerId, playerPosition: p.playerPosition, playerConcurrency: p.playerConcurrency, playerStatus: st, playerInventory: p.playerInventory, playerMoney: p.playerMoney, playerPotential: p.playerPotential, playerCombatExp: p.playerCombatExp, playerCharacter: p.playerCharacter }
+pub def playerWithMoney(p: Player, money: Int): Player = Player { playerId: p.playerId, playerPosition: p.playerPosition, playerConcurrency: p.playerConcurrency, playerStatus: p.playerStatus, playerInventory: p.playerInventory, playerMoney: money, playerPotential: p.playerPotential, playerCombatExp: p.playerCombatExp, playerCharacter: p.playerCharacter }
+pub def playerWithGrowth(p: Player, combatExp: Int, potential: Int): Player = Player { playerId: p.playerId, playerPosition: p.playerPosition, playerConcurrency: p.playerConcurrency, playerStatus: p.playerStatus, playerInventory: p.playerInventory, playerMoney: p.playerMoney, playerPotential: potential, playerCombatExp: combatExp, playerCharacter: p.playerCharacter }
 
-pub def playerWithChar(p: Player, ch: Character): Player =
-    Player {
-        playerId: p.playerId, playerPosition: p.playerPosition, playerConcurrency: p.playerConcurrency,
-        playerStatus: p.playerStatus, playerInventory: p.playerInventory, playerMoney: p.playerMoney,
-        playerPotential: p.playerPotential, playerCombatExp: p.playerCombatExp, playerCharacter: ch,
-    }
-
-pub def playerWithPos(p: Player, pos: (String, (Int, Int))): Player =
-    Player {
-        playerId: p.playerId, playerPosition: pos, playerConcurrency: p.playerConcurrency,
-        playerStatus: p.playerStatus, playerInventory: p.playerInventory, playerMoney: p.playerMoney,
-        playerPotential: p.playerPotential, playerCombatExp: p.playerCombatExp, playerCharacter: p.playerCharacter,
-    }
-
-pub def playerWithStatus(p: Player, st: PlayerStatus): Player =
-    Player {
-        playerId: p.playerId, playerPosition: p.playerPosition, playerConcurrency: p.playerConcurrency,
-        playerStatus: st, playerInventory: p.playerInventory, playerMoney: p.playerMoney,
-        playerPotential: p.playerPotential, playerCombatExp: p.playerCombatExp, playerCharacter: p.playerCharacter,
-    }
-
-pub def playerWithMoney(p: Player, money: Int): Player =
-    Player {
-        playerId: p.playerId, playerPosition: p.playerPosition, playerConcurrency: p.playerConcurrency,
-        playerStatus: p.playerStatus, playerInventory: p.playerInventory, playerMoney: money,
-        playerPotential: p.playerPotential, playerCombatExp: p.playerCombatExp, playerCharacter: p.playerCharacter,
-    }
-
-pub def playerWithGrowth(p: Player, combatExp: Int, potential: Int): Player =
-    Player {
-        playerId: p.playerId, playerPosition: p.playerPosition, playerConcurrency: p.playerConcurrency,
-        playerStatus: p.playerStatus, playerInventory: p.playerInventory, playerMoney: p.playerMoney,
-        playerPotential: potential, playerCombatExp: combatExp, playerCharacter: p.playerCharacter,
-    }
-
-pub def decodePlayerPosPair(): Decoder (String, (Int, Int)) =
-    Decoder((v) -> match v {
-        VArr(Cons(mVal, Cons(pVal, Nil))) -> Ok((run(str, mVal)?, run(decodePos(), pVal)?)),
-        _ -> Err(makeErr("$", "expected [mapId, [x, y]] player position")),
+pub def decodePlayerPosPair(): Decoder (String, (Int, Int)) = Decoder((v) -> match v {
+    VArr(Cons(mVal, Cons(pVal, Nil))) -> Ok((run(str, mVal)?, run(decodePos(), pVal)?)),
+    _ -> Err(makeErr("$", "expected [mapId, [x, y]] player position")),
+})
+pub def decodePlayer(): Decoder Player = Decoder((v) -> {
+    let fs = asObj(v)?;
+    Ok(Player {
+        playerId: reqStr(fs, "id")?, playerPosition: reqField(fs, "position", decodePlayerPosPair())?,
+        playerConcurrency: reqField(fs, "concurrency", decodeStrMap(int))?, playerStatus: reqField(fs, "status", decodePlayerStatus())?,
+        playerInventory: defField(fs, "inventory", decodeStrMap(int), mapNew())?, playerMoney: defInt(fs, "money", 0)?,
+        playerPotential: defInt(fs, "potential", 0)?, playerCombatExp: defInt(fs, "combat_exp", 0)?, playerCharacter: reqField(fs, "char", decodeCharacter())?,
     })
-
-pub def decodePlayer(): Decoder Player =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        Ok(Player {
-            playerId: reqStr(fs, "id")?,
-            playerPosition: reqField(fs, "position", decodePlayerPosPair())?,
-            playerConcurrency: reqField(fs, "concurrency", decodeStrMap(int))?,
-            playerStatus: reqField(fs, "status", decodePlayerStatus())?,
-            playerInventory: defField(fs, "inventory", decodeStrMap(int), mapNew())?,
-            playerMoney: defInt(fs, "money", 0)?,
-            playerPotential: defInt(fs, "potential", 0)?,
-            playerCombatExp: defInt(fs, "combat_exp", 0)?,
-            playerCharacter: reqField(fs, "char", decodeCharacter())?,
-        })
-    })
-
-instance Configurable Player {
-    def configId(p) = p.playerId
-    def configDecoder() = decodePlayer()
-}
-
-// ============================================================================
-// Derived Stats Formulas (1:1 parity with `Game/Entity.hs`)
-// ============================================================================
+})
+instance Configurable Player { def configId(p) = p.playerId; def configDecoder() = decodePlayer() }
 
 pub data DerivedStats {
-    dsMaxHp: Int,
-    dsMaxQi: Int,
-    dsMaxJing: Int,
-    dsHpRegen: Float,
-    dsQiRegen: Float,
-    dsJingRegen: Float,
-    dsStrength: Int,
-    dsAgility: Int,
-    dsVitality: Int,
-    dsAttack: Int,
-    dsDefense: Int,
-    dsHit: Int,
-    dsDodge: Int,
-    dsParry: Int,
-    dsDamageBonus: Int,
-    dsDamageReduction: Int,
-    dsLoadLimit: Int,
+    dsMaxHp: Int, dsMaxQi: Int, dsMaxJing: Int, dsHpRegen: Float, dsQiRegen: Float, dsJingRegen: Float,
+    dsStrength: Int, dsAgility: Int, dsVitality: Int, dsAttack: Int, dsDefense: Int,
+    dsHit: Int, dsDodge: Int, dsParry: Int, dsDamageBonus: Int, dsDamageReduction: Int, dsLoadLimit: Int,
 }
+pub data DerivedStatSources { derivedEquipmentModifiers: DerivedStatModifiers, derivedTechniqueModifiers: DerivedStatModifiers, derivedStatusModifiers: DerivedStatModifiers }
+pub def emptyDerivedStatSources(): DerivedStatSources = DerivedStatSources { derivedEquipmentModifiers: empty(), derivedTechniqueModifiers: empty(), derivedStatusModifiers: empty() }
 
-pub data DerivedStatSources {
-    derivedEquipmentModifiers: DerivedStatModifiers,
-    derivedTechniqueModifiers: DerivedStatModifiers,
-    derivedStatusModifiers: DerivedStatModifiers,
-}
+pub def characterKnownArtLevel(targetArtId: String, char: Character): Int =
+    listMaxInt(listConcatMap(mapValuesList(char.charArt), (knownArts) ->
+        listFilterMap(knownArts, (known) -> if (known.artDef == targetArtId) Some(known.artLevel) else None)), 0)
 
-pub def emptyDerivedStatSources(): DerivedStatSources =
-    DerivedStatSources {
-        derivedEquipmentModifiers: empty(),
-        derivedTechniqueModifiers: empty(),
-        derivedStatusModifiers: empty(),
-    }
-
-pub def characterKnownArtLevel(targetArtId: String, char: Character): Int = {
-    let groups = mapValuesList(char.charArt);
-    let levels = listConcatMap(groups, (knownArts) ->
-        listFilterMap(knownArts, (known) -> if (known.artDef == targetArtId) Some(known.artLevel) else None)
-    );
-    listMaxInt(levels, 0)
-}
-
-pub def equippedArtLevel(artType: ArtType, char: Character): Int =
-    match mapGet(char.charEnabled, artType) {
-        Some(ent) -> ent.artLevel,
-        None -> 0,
-    }
+pub def equippedArtLevel(artType: ArtType, char: Character): Int = match mapGet(char.charEnabled, artType) { Some(ent) -> ent.artLevel, None -> 0 }
 
 pub def characterCombatRank(char: Character): Int = match char.charNpc.charRank {
     Some(r) -> r,
     None -> listMaxInt([
-        equippedArtLevel(Sword, char), equippedArtLevel(Blade, char),
-        equippedArtLevel(Spear, char), equippedArtLevel(Staff, char), equippedArtLevel(Fist, char),
-        characterKnownArtLevel("basic_sword", char), characterKnownArtLevel("basic_blade", char),
-        characterKnownArtLevel("basic_spear", char), characterKnownArtLevel("basic_staff", char),
-        characterKnownArtLevel("basic_fist", char),
+        equippedArtLevel(Sword, char), equippedArtLevel(Blade, char), equippedArtLevel(Spear, char), equippedArtLevel(Staff, char), equippedArtLevel(Fist, char),
+        characterKnownArtLevel("basic_sword", char), characterKnownArtLevel("basic_blade", char), characterKnownArtLevel("basic_spear", char),
+        characterKnownArtLevel("basic_staff", char), characterKnownArtLevel("basic_fist", char),
     ], 0),
 }
 
-pub def equipmentDerivedModifiers(char: Character): DerivedStatModifiers =
-    foldMapList(mapValuesList(char.charEquipped), (eq) -> eq.equippedModifiers)
+pub def equipmentDerivedModifiers(char: Character): DerivedStatModifiers = foldMapList(mapValuesList(char.charEquipped), (eq) -> eq.equippedModifiers)
 
-pub def techniqueDerivedModifiers(char: Character): DerivedStatModifiers =
-    match mapGet(char.charEnabled, Internal) {
-        Some(ent) if (ent.artDef == "taihu_breath") -> {
-            let lvl = ent.artLevel;
-            DerivedStatModifiers {
-                dsmStrength: 0, dsmAgility: 0, dsmVitality: 0,
-                dsmMaxHp: 0, dsmMaxQi: 0, dsmMaxJing: 0,
-                dsmHpRegen: 0.4 + intToFloat(lvl) * 0.05,
-                dsmQiRegen: 0.3 + intToFloat(lvl) * 0.04,
-                dsmJingRegen: 0.2 + intToFloat(lvl) * 0.02,
-                dsmHit: 0, dsmDodge: 2 + floorDiv(lvl, 3), dsmParry: 0,
-                dsmDamageBonus: 0, dsmDamageReduction: 0, dsmLoadLimit: 0,
-            }
-        },
-        Some(ent) if (ent.artDef == "duan_zen_breath") -> {
-            let lvl = ent.artLevel;
-            DerivedStatModifiers {
-                dsmStrength: 0, dsmAgility: 0, dsmVitality: maxInt(1, floorDiv(lvl, 8)),
-                dsmMaxHp: 0, dsmMaxQi: 10 + lvl * 2, dsmMaxJing: 0,
-                dsmHpRegen: 0.0, dsmQiRegen: 0.0, dsmJingRegen: 0.0,
-                dsmHit: 0, dsmDodge: 0, dsmParry: 3 + floorDiv(lvl, 3),
-                dsmDamageBonus: 0, dsmDamageReduction: 2 + floorDiv(lvl, 4), dsmLoadLimit: 0,
-            }
-        },
-        _ -> emptyDerivedStatModifiers(),
-    }
+pub def techniqueDerivedModifiers(char: Character): DerivedStatModifiers = match mapGet(char.charEnabled, Internal) {
+    Some(ent) if (ent.artDef == "taihu_breath") -> {
+        let lvl = ent.artLevel;
+        DerivedStatModifiers {
+            dsmStrength: 0, dsmAgility: 0, dsmVitality: 0, dsmMaxHp: 0, dsmMaxQi: 0, dsmMaxJing: 0,
+            dsmHpRegen: 0.4 + intToFloat(lvl) * 0.05, dsmQiRegen: 0.3 + intToFloat(lvl) * 0.04, dsmJingRegen: 0.2 + intToFloat(lvl) * 0.02,
+            dsmHit: 0, dsmDodge: 2 + floorDiv(lvl, 3), dsmParry: 0, dsmDamageBonus: 0, dsmDamageReduction: 0, dsmLoadLimit: 0,
+        }
+    },
+    Some(ent) if (ent.artDef == "duan_zen_breath") -> {
+        let lvl = ent.artLevel;
+        DerivedStatModifiers {
+            dsmStrength: 0, dsmAgility: 0, dsmVitality: maxInt(1, floorDiv(lvl, 8)), dsmMaxHp: 0, dsmMaxQi: 10 + lvl * 2, dsmMaxJing: 0,
+            dsmHpRegen: 0.0, dsmQiRegen: 0.0, dsmJingRegen: 0.0, dsmHit: 0, dsmDodge: 0, dsmParry: 3 + floorDiv(lvl, 3),
+            dsmDamageBonus: 0, dsmDamageReduction: 2 + floorDiv(lvl, 4), dsmLoadLimit: 0,
+        }
+    },
+    _ -> emptyDerivedStatModifiers(),
+}
 
-def statusMagnitudeModifiers(mag: Int): DerivedStatModifiers =
-    DerivedStatModifiers {
-        dsmStrength: mag, dsmAgility: mag, dsmVitality: mag,
-        dsmMaxHp: 0, dsmMaxQi: 0, dsmMaxJing: 0,
-        dsmHpRegen: 0.0, dsmQiRegen: 0.0, dsmJingRegen: 0.0,
-        dsmHit: mag * 4, dsmDodge: mag * 4, dsmParry: mag * 4,
-        dsmDamageBonus: mag, dsmDamageReduction: mag, dsmLoadLimit: 0,
-    }
+def statusMagnitudeModifiers(mag: Int): DerivedStatModifiers = DerivedStatModifiers {
+    dsmStrength: mag, dsmAgility: mag, dsmVitality: mag, dsmMaxHp: 0, dsmMaxQi: 0, dsmMaxJing: 0,
+    dsmHpRegen: 0.0, dsmQiRegen: 0.0, dsmJingRegen: 0.0, dsmHit: mag * 4, dsmDodge: mag * 4, dsmParry: mag * 4,
+    dsmDamageBonus: mag, dsmDamageReduction: mag, dsmLoadLimit: 0,
+}
 
-pub def activeEffectDerivedModifiers(
-    effectDefs: Map String Effect,
-    activeEffects: Map String ActiveEffect
-): DerivedStatModifiers =
+pub def activeEffectDerivedModifiers(effectDefs: Map String Effect, activeEffects: Map String ActiveEffect): DerivedStatModifiers =
     foldMapList(mapValuesList(activeEffects), (ae) -> match mapGet(effectDefs, ae.activeEffectDef) {
-        Some(eff) -> match eff.effectType {
-            Buff -> statusMagnitudeModifiers(ae.activeEffectValue),
-            DeBuff -> statusMagnitudeModifiers(-ae.activeEffectValue),
-            _ -> emptyDerivedStatModifiers(),
-        },
+        Some(eff) -> match eff.effectType { Buff -> statusMagnitudeModifiers(ae.activeEffectValue), DeBuff -> statusMagnitudeModifiers(-ae.activeEffectValue), _ -> emptyDerivedStatModifiers() },
         None -> emptyDerivedStatModifiers(),
     })
 
-pub def characterDerivedStatSources(
-    effectDefs: Map String Effect,
-    activeEffects: Map String ActiveEffect,
-    char: Character
-): DerivedStatSources =
-    DerivedStatSources {
-        derivedEquipmentModifiers: equipmentDerivedModifiers(char),
-        derivedTechniqueModifiers: techniqueDerivedModifiers(char),
-        derivedStatusModifiers: activeEffectDerivedModifiers(effectDefs, activeEffects),
-    }
+pub def characterDerivedStatSources(effectDefs: Map String Effect, activeEffects: Map String ActiveEffect, char: Character): DerivedStatSources =
+    DerivedStatSources { derivedEquipmentModifiers: equipmentDerivedModifiers(char), derivedTechniqueModifiers: techniqueDerivedModifiers(char), derivedStatusModifiers: activeEffectDerivedModifiers(effectDefs, activeEffects) }
 
 pub def deriveCharacterStats(char: Character, combatExp: Int, sources: DerivedStatSources): DerivedStats = {
     let mods = sources.derivedEquipmentModifiers <+> sources.derivedTechniqueModifiers <+> sources.derivedStatusModifiers;
     let innate = char.charInnate;
-    let basicInternal = characterKnownArtLevel("basic_internal", char);
-    let basicLightness = characterKnownArtLevel("basic_lightness", char);
-    let basicFist = characterKnownArtLevel("basic_fist", char);
-    let basicSword = characterKnownArtLevel("basic_sword", char);
-    let basicBlade = characterKnownArtLevel("basic_blade", char);
-    let basicSpear = characterKnownArtLevel("basic_spear", char);
+    let basicInternal = characterKnownArtLevel("basic_internal", char); let basicLightness = characterKnownArtLevel("basic_lightness", char);
+    let basicFist = characterKnownArtLevel("basic_fist", char); let basicSword = characterKnownArtLevel("basic_sword", char);
+    let basicBlade = characterKnownArtLevel("basic_blade", char); let basicSpear = characterKnownArtLevel("basic_spear", char);
     let basicStaff = characterKnownArtLevel("basic_staff", char);
-
     let effStr = clampEffectiveAttr(innate.innateStrength + floorDiv(basicFist, 20) + mods.dsmStrength);
     let effAgi = clampEffectiveAttr(innate.innateAgility + floorDiv(basicLightness, 20) + mods.dsmAgility);
     let effVit = clampEffectiveAttr(innate.innateVitality + floorDiv(basicInternal, 20) + mods.dsmVitality);
-
-    let enabledInternal = equippedArtLevel(Internal, char);
-    let enabledLightness = equippedArtLevel(Lightness, char);
-    let internalPower = floorDiv(basicInternal, 2) + enabledInternal;
-    let lightnessPower = floorDiv(basicLightness, 2) + enabledLightness;
-
-    let maxMelee = listMaxInt([
-        equippedArtLevel(Sword, char), equippedArtLevel(Blade, char),
-        equippedArtLevel(Spear, char), equippedArtLevel(Staff, char), equippedArtLevel(Fist, char),
-    ], 0);
+    let internalPower = floorDiv(basicInternal, 2) + equippedArtLevel(Internal, char);
+    let lightnessPower = floorDiv(basicLightness, 2) + equippedArtLevel(Lightness, char);
+    let maxMelee = listMaxInt([equippedArtLevel(Sword, char), equippedArtLevel(Blade, char), equippedArtLevel(Spear, char), equippedArtLevel(Staff, char), equippedArtLevel(Fist, char)], 0);
     let meleeLevel = match mapGet(char.charEquipped, WeaponSlot) {
         Some(eq) -> match eq.equippedWeaponKind {
             Some(SwordWeapon) if (mapContains(char.charEnabled, Sword)) -> equippedArtLevel(Sword, char),
@@ -1204,192 +510,85 @@ pub def deriveCharacterStats(char: Character, combatExp: Int, sources: DerivedSt
         },
         None -> maxMelee,
     };
-
     let foundationMelee = listMaxInt([basicFist, basicSword, basicBlade, basicSpear, basicStaff], 0);
-    let combatExpHpBonus = minInt(80, floorDiv(combatExp, 2000));
-    let combatExpJingBonus = minInt(60, floorDiv(combatExp, 3000));
-    let damageReduction = maxInt(0, floorDiv(effVit - 10, 4)) + floorDiv(internalPower, 12);
     let finalDamageBonus = maxInt(0, maxInt(0, floorDiv(effStr - 10, 3)) + mods.dsmDamageBonus);
-    let finalDamageReduction = maxInt(0, damageReduction + mods.dsmDamageReduction);
-
+    let finalDamageReduction = maxInt(0, maxInt(0, floorDiv(effVit - 10, 4)) + floorDiv(internalPower, 12) + mods.dsmDamageReduction);
     DerivedStats {
-        dsMaxHp: 80 + effVit * 5 + internalPower * 4 + combatExpHpBonus + mods.dsmMaxHp,
+        dsMaxHp: 80 + effVit * 5 + internalPower * 4 + minInt(80, floorDiv(combatExp, 2000)) + mods.dsmMaxHp,
         dsMaxQi: char.charVitals.charMaxQi + effVit * 2 + internalPower * 6 + mods.dsmMaxQi,
-        dsMaxJing: 80 + effVit * 4 + internalPower * 2 + combatExpJingBonus + mods.dsmMaxJing,
+        dsMaxJing: 80 + effVit * 4 + internalPower * 2 + minInt(60, floorDiv(combatExp, 3000)) + mods.dsmMaxJing,
         dsHpRegen: 0.5 + intToFloat(effVit) / 30.0 + mods.dsmHpRegen,
         dsQiRegen: 1.0 + intToFloat(effVit) / 25.0 + intToFloat(internalPower) / 30.0 + mods.dsmQiRegen,
         dsJingRegen: 0.5 + intToFloat(effVit) / 40.0 + intToFloat(internalPower) / 60.0 + mods.dsmJingRegen,
-        dsStrength: effStr,
-        dsAgility: effAgi,
-        dsVitality: effVit,
+        dsStrength: effStr, dsAgility: effAgi, dsVitality: effVit,
         dsAttack: 30 + meleeLevel * 7 + foundationMelee * 2 + effStr * 3 + effAgi * 2,
         dsDefense: finalDamageReduction,
         dsHit: effStr * 2 + effAgi * 2 + meleeLevel * 3 + mods.dsmHit,
         dsDodge: 20 + effAgi * 5 + effVit * 2 + lightnessPower * 6 + mods.dsmDodge,
         dsParry: 15 + effVit * 4 + effStr * 2 + meleeLevel * 6 + mods.dsmParry,
-        dsDamageBonus: finalDamageBonus,
-        dsDamageReduction: finalDamageReduction,
+        dsDamageBonus: finalDamageBonus, dsDamageReduction: finalDamageReduction,
         dsLoadLimit: 20000 + effStr * 1500 + basicFist * 100 + mods.dsmLoadLimit,
     }
 }
 
 pub def deriveStats(player: Player): DerivedStats =
-    deriveCharacterStats(
-        player.playerCharacter,
-        player.playerCombatExp,
-        characterDerivedStatSources(mapNew(), mapNew(), player.playerCharacter)
-    )
+    deriveCharacterStats(player.playerCharacter, player.playerCombatExp, characterDerivedStatSources(mapNew(), mapNew(), player.playerCharacter))
 
-// ============================================================================
-// Directions, Rooms & Maps
-// ============================================================================
-
-pub data Direction : Eq {
-    North,
-    South,
-    East,
-    West,
-    NorthEast,
-    NorthWest,
-    SouthEast,
-    SouthWest,
-}
-
-pub def directionRank(d: Direction): Int = match d {
-    North -> 0, South -> 1, East -> 2, West -> 3,
-    NorthEast -> 4, NorthWest -> 5, SouthEast -> 6, SouthWest -> 7,
-}
-
-instance Hash Direction {
-    def hash(d) = directionRank(d)
-}
-
+pub data Direction : Eq { North, South, East, West, NorthEast, NorthWest, SouthEast, SouthWest }
+pub def directionRank(d: Direction): Int = match d { North -> 0, South -> 1, East -> 2, West -> 3, NorthEast -> 4, NorthWest -> 5, SouthEast -> 6, SouthWest -> 7 }
+instance Hash Direction { def hash(d) = directionRank(d) }
 pub def directionToText(d: Direction): String = match d {
     North -> "North", South -> "South", East -> "East", West -> "West",
     NorthEast -> "NorthEast", NorthWest -> "NorthWest", SouthEast -> "SouthEast", SouthWest -> "SouthWest",
 }
-
 pub def directionFromText(raw: String): Option Direction = match strToLowerAscii(raw) {
     "north" -> Some(North), "south" -> Some(South), "east" -> Some(East), "west" -> Some(West),
-    "northeast" -> Some(NorthEast), "northwest" -> Some(NorthWest),
-    "southeast" -> Some(SouthEast), "southwest" -> Some(SouthWest),
-    _ -> None,
+    "northeast" -> Some(NorthEast), "northwest" -> Some(NorthWest), "southeast" -> Some(SouthEast), "southwest" -> Some(SouthWest), _ -> None,
 }
-
-pub def parseDirectionKey(raw: String): Result Direction String = match directionFromText(raw) {
-    Some(d) -> Ok(d),
-    None -> Err("Invalid direction: " + raw),
-}
-
+pub def parseDirectionKey(raw: String): Result Direction String = match directionFromText(raw) { Some(d) -> Ok(d), None -> Err("Invalid direction: " + raw) }
 pub def decodeDirection(): Decoder Direction = decodeEnum("direction", directionFromText)
+instance Encode Direction { def encode(d) = encode(directionToText(d)) }
 
-instance Encode Direction {
-    def encode(d) = encode(directionToText(d))
-}
+pub data RoomRef { roomRefMapId: String, roomRefPos: (Int, Int) }
+def decodeRoomExitRef(): Decoder RoomRef = Decoder((v) -> match asObj(v) {
+    Ok(fs) -> Ok(RoomRef { roomRefMapId: reqStr(fs, "map")?, roomRefPos: reqField(fs, "position", decodePos())? }),
+    Err(_) -> Ok(RoomRef { roomRefMapId: "", roomRefPos: run(decodePos(), v)? }),
+})
 
-pub data RoomRef {
-    roomRefMapId: String,
-    roomRefPos: (Int, Int),
-}
-
-def decodeRoomExitRef(): Decoder RoomRef =
-    Decoder((v) -> match asObj(v) {
-        Ok(fs) -> Ok(RoomRef { roomRefMapId: reqStr(fs, "map")?, roomRefPos: reqField(fs, "position", decodePos())? }),
-        Err(_) -> Ok(RoomRef { roomRefMapId: "", roomRefPos: run(decodePos(), v)? }),
-    })
-
-pub data RoomInsight {
-    roomInsightArts: List ArtType,
-    roomInsightBonus: Int,
-    roomInsightJingDiscount: Int,
-    roomInsightNote: Option String,
-}
-
-pub def decodeRoomInsight(): Decoder RoomInsight =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        Ok(RoomInsight {
-            roomInsightArts: defList(fs, "arts", decodeArtType())?,
-            roomInsightBonus: defInt(fs, "bonus", 0)?,
-            roomInsightJingDiscount: defInt(fs, "jing_discount", 0)?,
-            roomInsightNote: optStr(fs, "note")?,
-        })
-    })
+pub data RoomInsight { roomInsightArts: List ArtType, roomInsightBonus: Int, roomInsightJingDiscount: Int, roomInsightNote: Option String }
+pub def decodeRoomInsight(): Decoder RoomInsight = Decoder((v) -> {
+    let fs = asObj(v)?;
+    Ok(RoomInsight { roomInsightArts: defList(fs, "arts", decodeArtType())?, roomInsightBonus: defInt(fs, "bonus", 0)?, roomInsightJingDiscount: defInt(fs, "jing_discount", 0)?, roomInsightNote: optStr(fs, "note")? })
+})
 
 pub data Room {
-    roomId: String,
-    roomPos: (Int, Int),
-    roomName: String,
-    roomDesc: String,
-    roomDescVariants: List (String, String),
-    roomKind: String,
-    roomRest: Bool,
-    roomInsight: Option RoomInsight,
-    roomScript: Option String,
-    roomExits: Map Direction RoomRef,
-    roomChar: List String,
-    roomPlayer: Set String,
+    roomId: String, roomPos: (Int, Int), roomName: String, roomDesc: String, roomDescVariants: List (String, String),
+    roomKind: String, roomRest: Bool, roomInsight: Option RoomInsight, roomScript: Option String,
+    roomExits: Map Direction RoomRef, roomChar: List String, roomPlayer: Set String,
 }
-
-pub def decodeRoom(): Decoder Room =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        let variantDec = Decoder((vv) -> {
-            let vfs = asObj(vv)?;
-            Ok((reqStr(vfs, "flag")?, reqStr(vfs, "desc")?))
-        });
-        Ok(Room {
-            roomId: reqStr(fs, "id")?,
-            roomPos: reqField(fs, "position", decodePos())?,
-            roomName: reqStr(fs, "name")?,
-            roomDesc: reqStr(fs, "desc")?,
-            roomDescVariants: defList(fs, "desc_variants", variantDec)?,
-            roomKind: defStr(fs, "kind", "building")?,
-            roomRest: defBool(fs, "rest", false)?,
-            roomInsight: optField(fs, "insight", decodeRoomInsight())?,
-            roomScript: optStr(fs, "script")?,
-            roomExits: reqField(fs, "exits", decodeTypedMap(parseDirectionKey, decodeRoomExitRef()))?,
-            roomChar: defList(fs, "char", str)?,
-            roomPlayer: mapNew(),
-        })
+pub def decodeRoom(): Decoder Room = Decoder((v) -> {
+    let fs = asObj(v)?;
+    let variantDec = Decoder((vv) -> { let vfs = asObj(vv)?; Ok((reqStr(vfs, "flag")?, reqStr(vfs, "desc")?)) });
+    Ok(Room {
+        roomId: reqStr(fs, "id")?, roomPos: reqField(fs, "position", decodePos())?, roomName: reqStr(fs, "name")?,
+        roomDesc: reqStr(fs, "desc")?, roomDescVariants: defList(fs, "desc_variants", variantDec)?,
+        roomKind: defStr(fs, "kind", "building")?, roomRest: defBool(fs, "rest", false)?,
+        roomInsight: optField(fs, "insight", decodeRoomInsight())?, roomScript: optStr(fs, "script")?,
+        roomExits: reqField(fs, "exits", decodeTypedMap(parseDirectionKey, decodeRoomExitRef()))?,
+        roomChar: defList(fs, "char", str)?, roomPlayer: mapNew(),
     })
+})
 
-pub data GameMap {
-    mapId: String,
-    mapName: String,
-    mapDesc: String,
-    mapRooms: Map (Int, Int) Room,
-}
-
+pub data GameMap { mapId: String, mapName: String, mapDesc: String, mapRooms: Map (Int, Int) Room }
 def resolveRoomLocalExits(targetMapId: String, room: Room): Room = {
-    let entries = vecToList(mapEntries(room.roomExits));
-    fp.listForEach(entries, (p) -> match p {
-        (dir, ref) ->
-            if (strLen(ref.roomRefMapId) == 0) {
-                mapInsert(room.roomExits, dir, RoomRef { roomRefMapId: targetMapId, roomRefPos: ref.roomRefPos })
-            },
+    listForEach(vecToList(mapEntries(room.roomExits)), (p) -> match p {
+        (dir, ref) -> if (strLen(ref.roomRefMapId) == 0) mapInsert(room.roomExits, dir, RoomRef { roomRefMapId: targetMapId, roomRefPos: ref.roomRefPos }),
     });
     room
 }
-
-pub def decodeGameMap(): Decoder GameMap =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        let id = reqStr(fs, "id")?;
-        let rooms = reqField(fs, "rooms", list(decodeRoom()))?;
-        let pairs = listMap(rooms, (r) -> {
-            let r2 = resolveRoomLocalExits(id, r);
-            (r2.roomPos, r2)
-        });
-        Ok(GameMap {
-            mapId: id,
-            mapName: reqStr(fs, "name")?,
-            mapDesc: reqStr(fs, "desc")?,
-            mapRooms: mapFromList(pairs),
-        })
-    })
-
-instance Configurable GameMap {
-    def configId(m) = m.mapId
-    def configDecoder() = decodeGameMap()
-}
+pub def decodeGameMap(): Decoder GameMap = Decoder((v) -> {
+    let fs = asObj(v)?; let id = reqStr(fs, "id")?;
+    let pairs = listMap(reqField(fs, "rooms", list(decodeRoom()))?, (r) -> { let r2 = resolveRoomLocalExits(id, r); (r2.roomPos, r2) });
+    Ok(GameMap { mapId: id, mapName: reqStr(fs, "name")?, mapDesc: reqStr(fs, "desc")?, mapRooms: mapFromList(pairs) })
+})
+instance Configurable GameMap { def configId(m) = m.mapId; def configDecoder() = decodeGameMap() }

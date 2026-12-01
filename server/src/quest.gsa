@@ -2,250 +2,138 @@
 
 use std.result.Ok
 use std.map.{Map, mapNew, mapInsert}
-use std.codec.{
-    Encode, encode, object, (:=),
-    Decoder, (|>), succeed, int, str, list, at, req, withDefault, tagged
-}
-use fp.{
-    Set, mapEntriesList, listForEach,
-    asObj, reqField, defField, reqStr, defInt, defList
-}
+use std.codec.{Encode, encode, object, (:=), Decoder, (|>), succeed, int, str, list, at, req, withDefault, tagged}
+use fp.{Set, mapEntriesList, listForEach, asObj, reqField, defField, reqStr, defInt, defList}
 use yaml.Configurable
-use entity.{
-    Character, mapD,
-    decodePos, decodeStrMap, encodeStrMap, decodeSet, encodeStrSet
-}
+use entity.{Character, mapD, decodePos, decodeStrMap, encodeStrMap, decodeSet, encodeStrSet}
 
-pub data QuestObjective {
-    questObjectiveStage: String,
-    questObjectiveText: String,
-}
+pub data QuestObjective { questObjectiveStage: String, questObjectiveText: String }
+pub def decodeQuestObjective(): Decoder QuestObjective = Decoder((v) -> {
+    let fs = asObj(v)?; Ok(QuestObjective { questObjectiveStage: reqStr(fs, "stage")?, questObjectiveText: reqStr(fs, "text")? })
+})
 
-pub def decodeQuestObjective(): Decoder QuestObjective =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        Ok(QuestObjective { questObjectiveStage: reqStr(fs, "stage")?, questObjectiveText: reqStr(fs, "text")? })
+pub data QuestRewardItem { questRewardItemId: String, questRewardItemAmount: Int }
+pub def decodeQuestRewardItem(): Decoder QuestRewardItem = Decoder((v) -> {
+    let fs = asObj(v)?; Ok(QuestRewardItem { questRewardItemId: reqStr(fs, "id")?, questRewardItemAmount: defInt(fs, "amount", 1)? })
+})
+
+pub data QuestReward { questRewardMoney: Int, questRewardItems: List QuestRewardItem, questRewardCombatExp: Int, questRewardPotential: Int }
+pub def emptyQuestReward(): QuestReward = QuestReward { questRewardMoney: 0, questRewardItems: Nil, questRewardCombatExp: 0, questRewardPotential: 0 }
+pub def decodeQuestReward(): Decoder QuestReward = Decoder((v) -> {
+    let fs = asObj(v)?;
+    Ok(QuestReward {
+        questRewardMoney: defInt(fs, "money", 0)?, questRewardItems: defList(fs, "items", decodeQuestRewardItem())?,
+        questRewardCombatExp: defInt(fs, "combat_exp", 0)?, questRewardPotential: defInt(fs, "potential", 0)?,
     })
+})
 
-pub data QuestRewardItem {
-    questRewardItemId: String,
-    questRewardItemAmount: Int,
-}
-
-pub def decodeQuestRewardItem(): Decoder QuestRewardItem =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        Ok(QuestRewardItem { questRewardItemId: reqStr(fs, "id")?, questRewardItemAmount: defInt(fs, "amount", 1)? })
-    })
-
-pub data QuestReward {
-    questRewardMoney: Int,
-    questRewardItems: List QuestRewardItem,
-    questRewardCombatExp: Int,
-    questRewardPotential: Int,
-}
-
-pub def emptyQuestReward(): QuestReward =
-    QuestReward { questRewardMoney: 0, questRewardItems: Nil, questRewardCombatExp: 0, questRewardPotential: 0 }
-
-pub def decodeQuestReward(): Decoder QuestReward =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        Ok(QuestReward {
-            questRewardMoney: defInt(fs, "money", 0)?,
-            questRewardItems: defList(fs, "items", decodeQuestRewardItem())?,
-            questRewardCombatExp: defInt(fs, "combat_exp", 0)?,
-            questRewardPotential: defInt(fs, "potential", 0)?,
-        })
-    })
-
-// ============================================================================
-// Story Triggers, Conditions & Actions (`tagged` Combinators)
-// ============================================================================
-
-def tag1(tag: String, field: String, dec: Decoder a, ctor: a -> r): (String, Decoder r) =
-    (tag, at(field, dec) |> mapD(ctor))
-
+def tag1(tag: String, field: String, dec: Decoder a, ctor: a -> r): (String, Decoder r) = (tag, at(field, dec) |> mapD(ctor))
 def tag2(tag: String, f1: String, d1: Decoder a, f2: String, d2: Decoder b, ctor: (a, b) -> r): (String, Decoder r) =
     (tag, succeed((x) -> (y) -> ctor(x, y)) |> req(f1, d1) |> req(f2, d2))
-
 def tag2Def(tag: String, f1: String, d1: Decoder a, f2: String, d2: Decoder b, def2: b, ctor: (a, b) -> r): (String, Decoder r) =
     (tag, succeed((x) -> (y) -> ctor(x, y)) |> req(f1, d1) |> withDefault(f2, d2, def2))
 
-pub data StoryTrigger : Eq {
-    TriggerTalk(String),
-    TriggerEnterRoom(String, (Int, Int)),
-    TriggerKill(String),
-}
-
-pub def decodeStoryTrigger(): Decoder StoryTrigger =
-    tagged("type", [
-        tag1("talk", "npc", str, (n) -> TriggerTalk(n)),
-        tag2("enter_room", "map", str, "position", decodePos(), (m, p) -> TriggerEnterRoom(m, p)),
-        tag1("kill", "npc", str, (n) -> TriggerKill(n)),
-    ])
+pub data StoryTrigger : Eq { TriggerTalk(String), TriggerEnterRoom(String, (Int, Int)), TriggerKill(String) }
+pub def decodeStoryTrigger(): Decoder StoryTrigger = tagged("type", [
+    tag1("talk", "npc", str, (n) -> TriggerTalk(n)),
+    tag2("enter_room", "map", str, "position", decodePos(), (m, p) -> TriggerEnterRoom(m, p)),
+    tag1("kill", "npc", str, (n) -> TriggerKill(n)),
+])
 
 pub data StoryCondition {
-    QuestNotStarted(String),
-    QuestStageIs(String, String),
-    QuestCompleted(String),
-    FlagSet(String),
-    FlagUnset(String),
-    NpcDead(String),
-    NpcAlive(String),
-    HasItem(String),
-    LacksItem(String),
-    InMap(String),
-    ArtLevelAtLeast(String, Int),
+    QuestNotStarted(String), QuestStageIs(String, String), QuestCompleted(String),
+    FlagSet(String), FlagUnset(String), NpcDead(String), NpcAlive(String),
+    HasItem(String), LacksItem(String), InMap(String), ArtLevelAtLeast(String, Int),
 }
-
-pub def decodeStoryCondition(): Decoder StoryCondition =
-    tagged("type", [
-        tag1("quest_not_started", "quest", str, (q) -> QuestNotStarted(q)),
-        tag2("quest_stage", "quest", str, "stage", str, (q, s) -> QuestStageIs(q, s)),
-        tag1("quest_completed", "quest", str, (q) -> QuestCompleted(q)),
-        tag1("flag", "flag", str, (f) -> FlagSet(f)),
-        tag1("not_flag", "flag", str, (f) -> FlagUnset(f)),
-        tag1("npc_dead", "npc", str, (n) -> NpcDead(n)),
-        tag1("npc_alive", "npc", str, (n) -> NpcAlive(n)),
-        tag1("has_item", "item", str, (i) -> HasItem(i)),
-        tag1("not_has_item", "item", str, (i) -> LacksItem(i)),
-        tag1("in_map", "map", str, (m) -> InMap(m)),
-        tag2("art_level_at_least", "art", str, "level", int, (a, lvl) -> ArtLevelAtLeast(a, lvl)),
-    ])
+pub def decodeStoryCondition(): Decoder StoryCondition = tagged("type", [
+    tag1("quest_not_started", "quest", str, (q) -> QuestNotStarted(q)),
+    tag2("quest_stage", "quest", str, "stage", str, (q, s) -> QuestStageIs(q, s)),
+    tag1("quest_completed", "quest", str, (q) -> QuestCompleted(q)),
+    tag1("flag", "flag", str, (f) -> FlagSet(f)), tag1("not_flag", "flag", str, (f) -> FlagUnset(f)),
+    tag1("npc_dead", "npc", str, (n) -> NpcDead(n)), tag1("npc_alive", "npc", str, (n) -> NpcAlive(n)),
+    tag1("has_item", "item", str, (i) -> HasItem(i)), tag1("not_has_item", "item", str, (i) -> LacksItem(i)),
+    tag1("in_map", "map", str, (m) -> InMap(m)),
+    tag2("art_level_at_least", "art", str, "level", int, (a, lvl) -> ArtLevelAtLeast(a, lvl)),
+])
 
 pub data StoryAction {
-    StoryMessage(String, String),
-    StoryDelay(Int),
-    StoryTransition(String, Int),
-    SetQuestStage(String, String),
-    CompleteQuest(String),
-    CompleteRepeatableJob(String),
-    SetFlag(String),
-    ClearFlag(String),
-    HideNpc(String),
-    ShowNpc(String),
-    GiveItem(String, Int),
-    TakeItem(String, Int),
-    GiveMoney(Int),
-    LearnArt(String, Int),
-    HalveArtLevel(String),
-    StartBattle(String),
-    MovePlayer(String, (Int, Int)),
+    StoryMessage(String, String), StoryDelay(Int), StoryTransition(String, Int),
+    SetQuestStage(String, String), CompleteQuest(String), CompleteRepeatableJob(String),
+    SetFlag(String), ClearFlag(String), HideNpc(String), ShowNpc(String),
+    GiveItem(String, Int), TakeItem(String, Int), GiveMoney(Int),
+    LearnArt(String, Int), HalveArtLevel(String), StartBattle(String), MovePlayer(String, (Int, Int)),
 }
-
-pub def decodeStoryAction(): Decoder StoryAction =
-    tagged("type", [
-        tag2("message", "speaker", str, "text", str, (sp, tx) -> StoryMessage(sp, tx)),
-        tag1("delay", "ms", int, (ms) -> StoryDelay(ms)),
-        tag2("transition", "text", str, "ms", int, (tx, ms) -> StoryTransition(tx, ms)),
-        tag2("set_stage", "quest", str, "stage", str, (q, s) -> SetQuestStage(q, s)),
-        tag1("complete_quest", "quest", str, (q) -> CompleteQuest(q)),
-        tag1("complete_job", "quest", str, (q) -> CompleteRepeatableJob(q)),
-        tag1("set_flag", "flag", str, (f) -> SetFlag(f)),
-        tag1("clear_flag", "flag", str, (f) -> ClearFlag(f)),
-        tag1("hide_npc", "npc", str, (n) -> HideNpc(n)),
-        tag1("show_npc", "npc", str, (n) -> ShowNpc(n)),
-        tag2Def("give_item", "item", str, "amount", int, 1, (i, amt) -> GiveItem(i, amt)),
-        tag2Def("take_item", "item", str, "amount", int, 1, (i, amt) -> TakeItem(i, amt)),
-        tag1("give_money", "amount", int, (m) -> GiveMoney(m)),
-        tag2Def("learn_art", "art", str, "level", int, 1, (a, lvl) -> LearnArt(a, lvl)),
-        tag1("halve_art_level", "art", str, (a) -> HalveArtLevel(a)),
-        tag1("start_battle", "target", str, (t) -> StartBattle(t)),
-        tag2("move_player", "map", str, "position", decodePos(), (m, p) -> MovePlayer(m, p)),
-    ])
+pub def decodeStoryAction(): Decoder StoryAction = tagged("type", [
+    tag2("message", "speaker", str, "text", str, (sp, tx) -> StoryMessage(sp, tx)),
+    tag1("delay", "ms", int, (ms) -> StoryDelay(ms)),
+    tag2("transition", "text", str, "ms", int, (tx, ms) -> StoryTransition(tx, ms)),
+    tag2("set_stage", "quest", str, "stage", str, (q, s) -> SetQuestStage(q, s)),
+    tag1("complete_quest", "quest", str, (q) -> CompleteQuest(q)),
+    tag1("complete_job", "quest", str, (q) -> CompleteRepeatableJob(q)),
+    tag1("set_flag", "flag", str, (f) -> SetFlag(f)), tag1("clear_flag", "flag", str, (f) -> ClearFlag(f)),
+    tag1("hide_npc", "npc", str, (n) -> HideNpc(n)), tag1("show_npc", "npc", str, (n) -> ShowNpc(n)),
+    tag2Def("give_item", "item", str, "amount", int, 1, (i, amt) -> GiveItem(i, amt)),
+    tag2Def("take_item", "item", str, "amount", int, 1, (i, amt) -> TakeItem(i, amt)),
+    tag1("give_money", "amount", int, (m) -> GiveMoney(m)),
+    tag2Def("learn_art", "art", str, "level", int, 1, (a, lvl) -> LearnArt(a, lvl)),
+    tag1("halve_art_level", "art", str, (a) -> HalveArtLevel(a)),
+    tag1("start_battle", "target", str, (t) -> StartBattle(t)),
+    tag2("move_player", "map", str, "position", decodePos(), (m, p) -> MovePlayer(m, p)),
+])
 
 pub data QuestEvent {
-    questEventId: String,
-    questEventTrigger: StoryTrigger,
-    questEventConditions: List StoryCondition,
-    questEventActions: List StoryAction,
+    questEventId: String, questEventTrigger: StoryTrigger,
+    questEventConditions: List StoryCondition, questEventActions: List StoryAction,
 }
-
-pub def decodeQuestEvent(): Decoder QuestEvent =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        Ok(QuestEvent {
-            questEventId: reqStr(fs, "id")?,
-            questEventTrigger: reqField(fs, "trigger", decodeStoryTrigger())?,
-            questEventConditions: defList(fs, "conditions", decodeStoryCondition())?,
-            questEventActions: reqField(fs, "actions", list(decodeStoryAction()))?,
-        })
+pub def decodeQuestEvent(): Decoder QuestEvent = Decoder((v) -> {
+    let fs = asObj(v)?;
+    Ok(QuestEvent {
+        questEventId: reqStr(fs, "id")?, questEventTrigger: reqField(fs, "trigger", decodeStoryTrigger())?,
+        questEventConditions: defList(fs, "conditions", decodeStoryCondition())?,
+        questEventActions: reqField(fs, "actions", list(decodeStoryAction()))?,
     })
+})
 
 pub data Quest {
-    questId: String,
-    questName: String,
-    questObjectives: List QuestObjective,
-    questReward: QuestReward,
-    questEvents: List QuestEvent,
+    questId: String, questName: String, questObjectives: List QuestObjective,
+    questReward: QuestReward, questEvents: List QuestEvent,
 }
-
-pub def decodeQuest(): Decoder Quest =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        Ok(Quest {
-            questId: reqStr(fs, "id")?,
-            questName: reqStr(fs, "name")?,
-            questObjectives: defList(fs, "objectives", decodeQuestObjective())?,
-            questReward: defField(fs, "reward", decodeQuestReward(), emptyQuestReward())?,
-            questEvents: reqField(fs, "events", list(decodeQuestEvent()))?,
-        })
+pub def decodeQuest(): Decoder Quest = Decoder((v) -> {
+    let fs = asObj(v)?;
+    Ok(Quest {
+        questId: reqStr(fs, "id")?, questName: reqStr(fs, "name")?,
+        questObjectives: defList(fs, "objectives", decodeQuestObjective())?,
+        questReward: defField(fs, "reward", decodeQuestReward(), emptyQuestReward())?,
+        questEvents: reqField(fs, "events", list(decodeQuestEvent()))?,
     })
-
-instance Configurable Quest {
-    def configId(q) = q.questId
-    def configDecoder() = decodeQuest()
-}
-
-// ============================================================================
-// Per-Player Story State (`PlayerStoryState`)
-// ============================================================================
+})
+instance Configurable Quest { def configId(q) = q.questId; def configDecoder() = decodeQuest() }
 
 pub data PlayerStoryState {
-    storyQuestStages: Map String String,
-    storyFlags: Set String,
-    storyHiddenNpcs: Set String,
-    storyJobStreaks: Map String Int,
+    storyQuestStages: Map String String, storyFlags: Set String,
+    storyHiddenNpcs: Set String, storyJobStreaks: Map String Int,
 }
-
 pub def newPlayerStoryState(): PlayerStoryState =
-    PlayerStoryState {
-        storyQuestStages: mapNew(),
-        storyFlags: mapNew(),
-        storyHiddenNpcs: mapNew(),
-        storyJobStreaks: mapNew(),
-    }
+    PlayerStoryState { storyQuestStages: mapNew(), storyFlags: mapNew(), storyHiddenNpcs: mapNew(), storyJobStreaks: mapNew() }
 
 pub def newPlayerStoryStateFor(chars: Map String Character): PlayerStoryState = {
     let hidden: Set String = mapNew();
-    listForEach(mapEntriesList(chars), (p) -> match p {
-        (cid, c) -> if (c.charNpc.charInitiallyHidden) mapInsert(hidden, cid, ()),
-    });
-    PlayerStoryState {
-        storyQuestStages: mapNew(),
-        storyFlags: mapNew(),
-        storyHiddenNpcs: hidden,
-        storyJobStreaks: mapNew(),
-    }
+    listForEach(mapEntriesList(chars), (p) -> match p { (cid, c) -> if (c.charNpc.charInitiallyHidden) mapInsert(hidden, cid, ()) });
+    PlayerStoryState { storyQuestStages: mapNew(), storyFlags: mapNew(), storyHiddenNpcs: hidden, storyJobStreaks: mapNew() }
 }
 
-pub def decodePlayerStoryState(): Decoder PlayerStoryState =
-    Decoder((v) -> {
-        let fs = asObj(v)?;
-        Ok(PlayerStoryState {
-            storyQuestStages: defField(fs, "quest_stages", decodeStrMap(str), mapNew())?,
-            storyFlags: defField(fs, "flags", decodeSet(str), mapNew())?,
-            storyHiddenNpcs: defField(fs, "hidden_npcs", decodeSet(str), mapNew())?,
-            storyJobStreaks: defField(fs, "job_streaks", decodeStrMap(int), mapNew())?,
-        })
+pub def decodePlayerStoryState(): Decoder PlayerStoryState = Decoder((v) -> {
+    let fs = asObj(v)?;
+    Ok(PlayerStoryState {
+        storyQuestStages: defField(fs, "quest_stages", decodeStrMap(str), mapNew())?,
+        storyFlags: defField(fs, "flags", decodeSet(str), mapNew())?,
+        storyHiddenNpcs: defField(fs, "hidden_npcs", decodeSet(str), mapNew())?,
+        storyJobStreaks: defField(fs, "job_streaks", decodeStrMap(int), mapNew())?,
     })
-
+})
 instance Encode PlayerStoryState {
     def encode(s) = object([
-        "quest_stages" := encodeStrMap(s.storyQuestStages),
-        "flags"        := encodeStrSet(s.storyFlags),
-        "hidden_npcs"  := encodeStrSet(s.storyHiddenNpcs),
-        "job_streaks"  := encodeStrMap(s.storyJobStreaks),
+        "quest_stages" := encodeStrMap(s.storyQuestStages), "flags" := encodeStrSet(s.storyFlags),
+        "hidden_npcs" := encodeStrSet(s.storyHiddenNpcs), "job_streaks" := encodeStrMap(s.storyJobStreaks),
     ])
 }

@@ -1,47 +1,31 @@
 // 2D Game Stage Renderers (`stage_view`) built directly on `crema.gfx.DrawList` & `crema.ui`.
-// Renders Xuan-paper parallax ink mountains, ink-silhouette martial artists,
-// 3-pass Song-Dynasty cartographic maps, combat choreography, and the 41-pose inspector grid.
 
 use std.option.{Option, Some, None}
 use std.list.{listLen, listRev}
 use std.vec.{Vec, vecNew, vecPush, vecToList}
 use std.str.intToStr
-use crema.gfx.{
-    Vec2, vec2, Rect, rect, rectInset,
-    Color, rgba, colorR, hexColor, withAlpha,
-    AlignCenter, fontSans, fontSerif,
-    sin, cos, absFloat, minInt, maxInt, minFloat, maxFloat, clampFloat, floorInt,
-    DrawList, drawCard, drawRect, drawFillRect, drawCircle, drawEllipse,
-    drawLine, drawPolygon, drawRibbon, drawText, drawImage,
-    pushClip, pushCircleClip, popClip, pushTransform, popTransform
-}
-use crema.ui.{
-    Element, CanvasHit, canvasHit, fillSpace, canvasStage
-}
-use prelude.{atan2, degToRad, fmodPos, optOr, optIsSome, listFind, utf8CharCount}
 use std.map.{Map, mapNew, mapGet, mapInsert}
+use crema.gfx.{
+    Vec2, vec2, Rect, rect, rectInset, Color, rgba, colorR, hexColor, withAlpha,
+    AlignCenter, fontSans, fontSerif, sin, cos, absFloat, maxInt, minFloat, maxFloat, clampFloat, floorInt,
+    DrawList, drawCard, drawRect, drawFillRect, drawCircle, drawEllipse, drawLine, drawPolygon, drawRibbon, drawText, drawImage,
+    pushCircleClip, popClip, pushTransform, popTransform
+}
+use crema.ui.{Element, CanvasHit, canvasHit, fillSpace, canvasStage}
+use prelude.{atan2, degToRad, fmodPos, optOr, optIsSome, listFind, utf8CharCount}
 use i18n.{Locale, tr}
-use protocol.{
-    Direction, dirEq, directionText, directionLabel, directionGridDelta,
-    RoomExit, MapRoom, MapEdge, MapOverview,
-    CombatResult, ResHit, ResDodge, ResParry, ResEffect
-}
+use protocol.{Direction, dirEq, directionText, directionLabel, directionGridDelta, RoomExit, MapRoom, MapEdge, MapOverview, ResHit, ResDodge, ResParry, ResEffect}
 use pose.{
-    CombatStyle, StyleFist, StyleSword, parseCombatStyle,
-    WeaponVisual, WeaponJian, parseWeaponVisual, weaponTipOf, weaponTasselAnchor, weaponTasselKind,
-    VisualProfile, ProfileMale, ProfileFemale, parseVisualProfile, profileEq,
-    LookStyle, SvgPose, ShapePrim, SCircle, SPoly,
-    allPoseIds, svgPose, idleBreathPose, swordPommelOf, buildActorParts
+    CombatStyle, StyleFist, StyleSword, parseCombatStyle, WeaponVisual, WeaponJian, parseWeaponVisual,
+    weaponTipOf, weaponTasselAnchor, weaponTasselKind, VisualProfile, ProfileMale, ProfileFemale, parseVisualProfile, profileEq,
+    LookStyle, SvgPose, ShapePrim, SCircle, SPoly, allPoseIds, svgPose, idleBreathPose, swordPommelOf, buildActorParts
 }
-use catalog.{PinFoot, PinHand, PinBlade, pinEq}
-use battle.{
-    BattleSide, SidePlayer, SideEnemy, sideEq, sideHome,
-    idleVisual, visualTimeAt, reachPointAt, sampleSvgPose, sampleBattleScene
-}
+use catalog.{PinFoot, PinHand, pinEq}
+use battle.{BattleSide, SidePlayer, SideEnemy, sideEq, sideHome, idleVisual, visualTimeAt, reachPointAt, sampleSvgPose, sampleBattleScene}
 use state.{ClientModel, worldPosFromGrid}
 use theme.{ClientMsg, MsgGoExit}
 
-// Top-level hoisted palette constants (parsed once instead of per-frame at 60fps)
+// Hoisted palette constants (parsed once instead of per-frame)
 def colInk: Color = hexColor("#1a1713")
 def colInkDark: Color = hexColor("#1e1a16")
 def colInkSoft: Color = hexColor("#1c1915")
@@ -64,138 +48,83 @@ def colJadeDeep: Color = hexColor("#224c40")
 def colJadeBright: Color = hexColor("#2b594b")
 def colGreen: Color = hexColor("#386944")
 
-def forEach(xs: List a, f: a -> Void): Void = match xs {
-    Nil -> (),
-    Cons(x, rest) -> { f(x); forEach(rest, f) },
-}
-
-def forEachIdxLoop(xs: List a, idx: Int, f: (Int, a) -> Void): Void = match xs {
-    Nil -> (),
-    Cons(x, rest) -> { f(idx, x); forEachIdxLoop(rest, idx + 1, f) },
-}
-
+def forEach(xs: List a, f: a -> Void): Void = match xs { Nil -> (), Cons(x, rest) -> { f(x); forEach(rest, f) } }
+def forEachIdxLoop(xs: List a, idx: Int, f: (Int, a) -> Void): Void = match xs { Nil -> (), Cons(x, rest) -> { f(idx, x); forEachIdxLoop(rest, idx + 1, f) } }
 def forEachIdx(xs: List a, f: (Int, a) -> Void): Void = forEachIdxLoop(xs, 0, f)
 
-// ============================================================================
 // 1. Parallax Ink-Wash Mountains & Xuan-Paper Dust Motes
-// ============================================================================
-
-def drawMountainRidge(
-    dl: DrawList,
-    vp: Rect,
-    yBase: Float,
-    amp: Float,
-    parallax: Float,
-    camShiftX: Float,
-    col: Color
-): Void = {
-    let step = 32.0;
-    let ptsRev: Cell (List Vec2) = cellNew([vec2(vp.rx, vp.ry + vp.rh)]);
-    let xCell = cellNew(vp.rx);
+def drawMountainRidge(dl: DrawList, vp: Rect, yBase: Float, amp: Float, parallax: Float, camShiftX: Float, col: Color): Void = {
+    let step = 32.0; let ptsRev: Cell (List Vec2) = cellNew([vec2(vp.rx, vp.ry + vp.rh)]); let xCell = cellNew(vp.rx);
     while (cellGet(xCell) <= vp.rx + vp.rw + step) {
         let x = minFloat(vp.rx + vp.rw, cellGet(xCell));
         let wx = (x + camShiftX * parallax) * 0.0052;
         let wave = sin(wx) * 0.52 + sin(wx * 2.1 + 1.3) * 0.30 + cos(wx * 3.7 + 0.6) * 0.18;
-        let y = yBase - wave * amp;
-        cellSet(ptsRev, Cons(vec2(x, y), cellGet(ptsRev)));
+        cellSet(ptsRev, Cons(vec2(x, yBase - wave * amp), cellGet(ptsRev)));
         cellSet(xCell, cellGet(xCell) + step)
     };
-    let pts = listRev(Cons(vec2(vp.rx + vp.rw, vp.ry + vp.rh), cellGet(ptsRev)));
-    drawPolygon(dl, pts, col, 0, 0.0)
+    drawPolygon(dl, listRev(Cons(vec2(vp.rx + vp.rw, vp.ry + vp.rh), cellGet(ptsRev))), col, 0, 0.0)
 }
 
 pub def drawAtmosphere(dl: DrawList, vp: Rect, m: ClientModel): Void = {
-    let w = vp.rw;
-    let h = vp.rh;
-    let tSec = cellGet(m.cmVp.vpClockMs) / 1000.0;
+    let w = vp.rw; let h = vp.rh; let tSec = cellGet(m.cmVp.vpClockMs) / 1000.0;
     let camShiftX = cellGet(m.cmCam.camX) - cellGet(m.cmCam.panX);
     let camShiftY = cellGet(m.cmCam.camY) - cellGet(m.cmCam.panY);
-
-    // Pale moon / mist halo in the upper sky
-    let moonX = vp.rx + w * 0.78 - camShiftX * 0.015;
-    let moonY = vp.ry + h * 0.22 - camShiftY * 0.010;
+    let moonX = vp.rx + w * 0.78 - camShiftX * 0.015; let moonY = vp.ry + h * 0.22 - camShiftY * 0.010;
     drawCircle(dl, moonX, moonY, 64.0, rgba(252, 248, 238, 42), 0, 0.0);
     drawCircle(dl, moonX, moonY, 34.0, rgba(255, 252, 244, 78), 0, 0.0);
-
-    // Layered Song-dynasty ink-wash mountains with mist bands between ridges
     drawMountainRidge(dl, vp, h * 0.48, 46.0, 0.04, camShiftX, rgba(154, 146, 132, 26));
     drawEllipse(dl, vp.rx + w * 0.35, vp.ry + h * 0.56, w * 0.48, 36.0, rgba(246, 240, 228, 86), 0, 0.0);
     drawMountainRidge(dl, vp, h * 0.61, 30.0, 0.09, camShiftX + 280.0, rgba(128, 121, 108, 32));
     drawEllipse(dl, vp.rx + w * 0.68, vp.ry + h * 0.68, w * 0.52, 32.0, rgba(244, 237, 224, 92), 0, 0.0);
     drawMountainRidge(dl, vp, h * 0.74, 20.0, 0.17, camShiftX + 560.0, rgba(102, 95, 84, 38));
     drawFillRect(dl, rect(vp.rx, vp.ry + h * 0.78, w, h * 0.22), 0.0, rgba(235, 226, 208, 52));
-
     if (!cellGet(m.cmVp.vpReducedMotion)) {
         let i = cellNew(1);
         while (cellGet(i) <= 12) {
-            let idx = cellGet(i);
-            let fi = intToFloat(idx);
+            let idx = cellGet(i); let fi = intToFloat(idx);
             let mx = fmodPos(fi * 211.3 - camShiftX * 0.16 + tSec * (5.5 + intToFloat(idx % 3) * 2.2), w);
             let my = fmodPos(fi * 137.7 - camShiftY * 0.10 + sin(tSec * 0.52 + fi) * 12.0, h * 0.74);
-            let mr = 1.0 + intToFloat(idx % 3) * 0.6;
-            let ma = 0.06 + 0.03 * sin(tSec * 0.85 + fi);
-            drawCircle(dl, mx, my, mr, withAlpha(colDust, ma), 0, 0.0);
+            drawCircle(dl, mx, my, 1.0 + intToFloat(idx % 3) * 0.6, withAlpha(colDust, 0.06 + 0.03 * sin(tSec * 0.85 + fi)), 0, 0.0);
             cellSet(i, idx + 1)
         }
     } else ()
 }
 
-// ============================================================================
 // 2. Ink-Silhouette Martial Artist Renderer on Binary `DrawList`
-// ============================================================================
-
 def shapeOverlapsCircle(s: ShapePrim, cx: Float, cy: Float, r: Float): Bool = {
     let lim = r + 1.5;
     match s {
-        SCircle(sx, sy, sr, _, _) -> {
-            let dx = sx - cx;
-            let dy = sy - cy;
-            let reach = sr + lim;
-            dx * dx + dy * dy <= reach * reach
-        },
+        SCircle(sx, sy, sr, _, _) -> { let dx = sx - cx; let dy = sy - cy; let reach = sr + lim; dx * dx + dy * dy <= reach * reach },
         SPoly(pts, _, _) -> match pts {
             Nil -> false,
             Cons(p0, rest0) -> {
-                let minX = cellNew(p0.vx);
-                let maxX = cellNew(p0.vx);
-                let minY = cellNew(p0.vy);
-                let maxY = cellNew(p0.vy);
+                let minX = cellNew(p0.vx); let maxX = cellNew(p0.vx); let minY = cellNew(p0.vy); let maxY = cellNew(p0.vy);
                 forEach(rest0, (pt) -> {
                     if (pt.vx < cellGet(minX)) cellSet(minX, pt.vx) else ();
                     if (pt.vx > cellGet(maxX)) cellSet(maxX, pt.vx) else ();
                     if (pt.vy < cellGet(minY)) cellSet(minY, pt.vy) else ();
                     if (pt.vy > cellGet(maxY)) cellSet(maxY, pt.vy) else ()
                 });
-                cellGet(maxX) >= cx - lim && cellGet(minX) <= cx + lim
-                    && cellGet(maxY) >= cy - lim && cellGet(minY) <= cy + lim
+                cellGet(maxX) >= cx - lim && cellGet(minX) <= cx + lim && cellGet(maxY) >= cy - lim && cellGet(minY) <= cy + lim
             },
         },
     }
 }
-
 def emitShapeStroke(dl: DrawList, s: ShapePrim, strokeCol: Color): Void = match s {
     SCircle(cx, cy, r, _, _) -> drawCircle(dl, cx, cy, r, 0, strokeCol, 3.8),
     SPoly(vpts, _, _) -> drawPolygon(dl, vpts, 0, strokeCol, 3.8),
 }
-
-def emitShapeFill(dl: DrawList, s: ShapePrim, defaultFill: Color, hitCol: Color, flash: Float, partAlpha: Float): Void = match s {
-    SCircle(cx, cy, r, mFill, op) -> {
-        let base = if (flash > 0.2) hitCol else match mFill { Some(h) -> hexColor(h), None -> defaultFill };
-        drawCircle(dl, cx, cy, r, withAlpha(base, op * partAlpha), 0, 0.0)
-    },
-    SPoly(vpts, mFill, op) -> {
-        let base = if (flash > 0.2) hitCol else match mFill { Some(h) -> hexColor(h), None -> defaultFill };
-        drawPolygon(dl, vpts, withAlpha(base, op * partAlpha), 0, 0.0)
-    },
+def emitShapeFill(dl: DrawList, s: ShapePrim, defaultFill: Color, hitCol: Color, flash: Float, partAlpha: Float): Void = {
+    let pickCol = (mFill: Option String, op: Float) -> withAlpha(if (flash > 0.2) hitCol else match mFill { Some(h) -> hexColor(h), None -> defaultFill }, op * partAlpha);
+    match s {
+        SCircle(cx, cy, r, mFill, op) -> drawCircle(dl, cx, cy, r, pickCol(mFill, op), 0, 0.0),
+        SPoly(vpts, mFill, op) -> drawPolygon(dl, vpts, pickCol(mFill, op), 0, 0.0),
+    }
 }
 
 pub def drawInkActor(
-    dl: DrawList,
-    wx: Float, wy: Float,
-    scaleSign: Float, rotDeg: Float,
-    fillCol: Color, outlineCol: Color,
-    flash: Float, alpha: Float,
-    pose: SvgPose, weapon: WeaponVisual, prof: VisualProfile, look: LookStyle,
+    dl: DrawList, wx: Float, wy: Float, scaleSign: Float, rotDeg: Float, fillCol: Color, outlineCol: Color,
+    flash: Float, alpha: Float, pose: SvgPose, weapon: WeaponVisual, prof: VisualProfile, look: LookStyle,
     hairBend: (Float, Float), tasselAngles: (Float, Float), clockMs: Float
 ): Void = {
     let parts = buildActorParts(pose, weapon, prof, look, hairBend, clockMs, scaleSign < 0.0);
@@ -206,28 +135,21 @@ pub def drawInkActor(
         if (part.apKey == "front-arm" || weaponFar) {
             match weaponTasselAnchor(pose, weapon) {
                 Some((ax, ay)) -> {
-                    // Follow the far-limb projection when the weapon arm is behind.
-                    let hx = if (weaponFar) 4.0 + ax * 0.96 else ax;
-                    let hy = if (weaponFar) -4.0 + ay * 0.96 else ay;
-                    let kind = weaponTasselKind(weapon);
-                    let (cordAngle, silkAngle) = tasselAngles;
+                    let hx = if (weaponFar) 4.0 + ax * 0.96 else ax; let hy = if (weaponFar) -4.0 + ay * 0.96 else ay;
+                    let kind = weaponTasselKind(weapon); let (cordAngle, silkAngle) = tasselAngles;
                     let localTilt = if (scaleSign < 0.0) -rotDeg else rotDeg;
                     if (kind == "sword") {
                         pushTransform(dl, hx, hy, 1.0, 1.0, cordAngle - localTilt);
                         drawImage(dl, "/battle/tassel-cord.png", rect(-4.0, -0.3, 8.0, 12.0), 0.0, alpha);
                         pushTransform(dl, 0.0, 11.55, 1.0, 1.0, silkAngle - cordAngle);
                         drawImage(dl, "/battle/tassel-silk.png", rect(-4.0, -0.2, 8.0, 20.0), 0.0, alpha);
-                        popTransform(dl);
-                        popTransform(dl)
+                        popTransform(dl); popTransform(dl)
                     } else if (kind == "spear") {
                         pushTransform(dl, hx, hy, 1.0, 1.0, cordAngle - localTilt);
-                        let tuftCol = withAlpha(colCinnabar, alpha * 0.94);
-                        let tuftDark = withAlpha(hexColor("#751b14"), alpha * 0.9);
-                        drawPolygon(dl, [vec2(-2.2, 0.0), vec2(2.2, 0.0), vec2(5.2, 11.0), vec2(0.0, 14.0), vec2(-4.5, 10.5)], tuftCol, 0, 0.0);
+                        drawPolygon(dl, [vec2(-2.2, 0.0), vec2(2.2, 0.0), vec2(5.2, 11.0), vec2(0.0, 14.0), vec2(-4.5, 10.5)], withAlpha(colCinnabar, alpha * 0.94), 0, 0.0);
                         pushTransform(dl, 0.0, 9.5, 1.0, 1.0, silkAngle - cordAngle);
-                        drawPolygon(dl, [vec2(-3.2, 0.0), vec2(3.2, 0.0), vec2(4.2, 11.5), vec2(0.0, 15.5), vec2(-3.8, 11.0)], tuftDark, 0, 0.0);
-                        popTransform(dl);
-                        popTransform(dl)
+                        drawPolygon(dl, [vec2(-3.2, 0.0), vec2(3.2, 0.0), vec2(4.2, 11.5), vec2(0.0, 15.5), vec2(-3.8, 11.0)], withAlpha(hexColor("#751b14"), alpha * 0.9), 0, 0.0);
+                        popTransform(dl); popTransform(dl)
                     } else ()
                 },
                 None -> (),
@@ -236,181 +158,81 @@ pub def drawInkActor(
         forEach(part.apShapes, (sh) -> emitShapeStroke(dl, sh, outCol));
         forEach(part.apShapes, (sh) -> emitShapeFill(dl, sh, fillCol, colCinnabar, flash, alpha));
         forEach(part.apJoins, (join) -> {
-            let (x, y) = join.jpAt;
-            let jr = join.jpRadius;
+            let (x, y) = join.jpAt; let jr = join.jpRadius;
             pushCircleClip(dl, x, y, jr);
-            forEach(join.jpShapes, (sh) ->
-                if (shapeOverlapsCircle(sh, x, y, jr)) emitShapeFill(dl, sh, fillCol, colCinnabar, flash, alpha) else ()
-            );
+            forEach(join.jpShapes, (sh) -> if (shapeOverlapsCircle(sh, x, y, jr)) emitShapeFill(dl, sh, fillCol, colCinnabar, flash, alpha) else ());
             popClip(dl)
         })
     });
     popTransform(dl)
 }
 
-// ============================================================================
 // 3. Stage 1: Calm Onboarding Backdrop
-// ============================================================================
-
 pub def renderOnboardingStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: ClientModel): List (CanvasHit ClientMsg) = {
     drawAtmosphere(dl, stageRect, m);
-    let w = stageRect.rw;
-    let h = stageRect.rh;
-    let isWide = w > 900.0;
-    let cc = cellGet(m.cmAuth.auCreateChoice);
-    let prof = if (cellGet(m.cmAuth.auLoginMode) == "create") parseVisualProfile(cc.ccGender) else ProfileFemale;
+    let w = stageRect.rw; let h = stageRect.rh; let isWide = w > 900.0;
+    let prof = if (cellGet(m.cmAuth.auLoginMode) == "create") parseVisualProfile(cellGet(m.cmAuth.auCreateChoice).ccGender) else ProfileFemale;
     let clockMs = cellGet(m.cmVp.vpClockMs);
-    let pose =
-        if (cellGet(m.cmVp.vpReducedMotion)) svgPose(m.cmPoseLib, "idle", StyleSword)
-        else idleBreathPose(m.cmPoseLib, StyleSword, clockMs);
-    let ax = stageRect.rx + (if (isWide) w * 0.68 else w * 0.50);
-    let ay = stageRect.ry + (if (isWide) h * 0.74 else h * 0.90);
-    let sc = if (isWide) 1.46 else 0.72;
+    let pose = if (cellGet(m.cmVp.vpReducedMotion)) svgPose(m.cmPoseLib, "idle", StyleSword) else idleBreathPose(m.cmPoseLib, StyleSword, clockMs);
+    let ax = stageRect.rx + (if (isWide) w * 0.68 else w * 0.50); let ay = stageRect.ry + (if (isWide) h * 0.74 else h * 0.90);
     drawCircle(dl, ax, ay - (if (isWide) 115.0 else 72.0), if (isWide) 186.0 else 104.0, withAlpha(hexColor("#ebe2cf"), 0.58), rgba(164, 122, 52, 52), 1.0);
-    drawInkActor(
-        dl, ax, ay, sc, 0.0,
-        hexColor("#c2b59c"), colPaperWarm,
-        0.0, 0.95, pose, WeaponJian, prof, cellGet(m.cmVp.vpLookStyle),
-        (0.0, 0.0), (0.0, 0.0), clockMs
-    );
+    drawInkActor(dl, ax, ay, if (isWide) 1.46 else 0.72, 0.0, hexColor("#c2b59c"), colPaperWarm, 0.0, 0.95, pose, WeaponJian, prof, cellGet(m.cmVp.vpLookStyle), (0.0, 0.0), (0.0, 0.0), clockMs);
     if (isWide) {
-        let tx = stageRect.rx + w * 0.87;
-        let ty = stageRect.ry + h * 0.22;
-        let colSub = rgba(104, 95, 82, 165);
-        forEachIdx(["听", "风", "录"], (i, ch) ->
-            drawText(dl, tx, ty + intToFloat(i) * 42.0, fontSerif(32.0, 700), AlignCenter, colInk, ch)
-        );
+        let tx = stageRect.rx + w * 0.87; let ty = stageRect.ry + h * 0.22;
+        forEachIdx(["听", "风", "录"], (i, ch) -> drawText(dl, tx, ty + intToFloat(i) * 42.0, fontSerif(32.0, 700), AlignCenter, colInk, ch));
         theme.drawTingfengSeal(dl, tx, ty + 119.0, 26.0);
-        forEachIdx(["江", "湖", "夜", "雨"], (i, ch) ->
-            drawText(dl, tx - 38.0, ty + 12.0 + intToFloat(i) * 20.0, fontSerif(13.0, 400), AlignCenter, colSub, ch)
-        )
+        forEachIdx(["江", "湖", "夜", "雨"], (i, ch) -> drawText(dl, tx - 38.0, ty + 12.0 + intToFloat(i) * 20.0, fontSerif(13.0, 400), AlignCenter, rgba(104, 95, 82, 165), ch))
     } else ();
     Nil
 }
 
-// ============================================================================
 // 4. Stage 2: 3-Pass Song-Dynasty Cartographic Map Stage
-// ============================================================================
-
-def posEq(a: (Int, Int), b: (Int, Int)): Bool = match (a, b) {
-    ((x1, y1), (x2, y2)) -> x1 == x2 && y1 == y2,
-}
-
-def posLess(a: (Int, Int), b: (Int, Int)): Bool = match (a, b) {
-    ((x1, y1), (x2, y2)) -> x1 < x2 || (x1 == x2 && y1 < y2),
-}
-
-def dirInList(ds: List Direction, target: Direction): Bool = match ds {
-    Nil -> false,
-    Cons(h, t) -> if (dirEq(h, target)) true else dirInList(t, target),
-}
+def posEq(a: (Int, Int), b: (Int, Int)): Bool = match (a, b) { ((x1, y1), (x2, y2)) -> x1 == x2 && y1 == y2 }
+def posLess(a: (Int, Int), b: (Int, Int)): Bool = match (a, b) { ((x1, y1), (x2, y2)) -> x1 < x2 || (x1 == x2 && y1 < y2) }
+def dirInList(ds: List Direction, target: Direction): Bool = match ds { Nil -> false, Cons(h, t) -> if (dirEq(h, target)) true else dirInList(t, target) }
 
 def rectBorderPoint(cx: Float, cy: Float, hw: Float, hh: Float, tx: Float, ty: Float): (Float, Float) = {
-    let dx = tx - cx;
-    let dy = ty - cy;
-    let adx = absFloat(dx);
-    let ady = absFloat(dy);
+    let dx = tx - cx; let dy = ty - cy; let adx = absFloat(dx); let ady = absFloat(dy);
     if (adx < 0.01 && ady < 0.01) (cx, cy)
-    else {
-        let sx = if (adx > 0.01) hw / adx else 1000000.0;
-        let sy = if (ady > 0.01) hh / ady else 1000000.0;
-        let s = minFloat(sx, sy);
-        (cx + dx * s, cy + dy * s)
-    }
+    else { let s = minFloat(if (adx > 0.01) hw / adx else 1000000.0, if (ady > 0.01) hh / ady else 1000000.0); (cx + dx * s, cy + dy * s) }
 }
-
-def roadMidpoint(
-    cx: Float, cy: Float, cw: Float, ch: Float,
-    tx: Float, ty: Float, tw: Float, th: Float
-): (Float, Float) = {
+def roadMidpoint(cx: Float, cy: Float, cw: Float, ch: Float, tx: Float, ty: Float, tw: Float, th: Float): (Float, Float) = {
     let (p1x, p1y) = rectBorderPoint(cx, cy, cw * 0.5, ch * 0.5, tx, ty);
     let (p2x, p2y) = rectBorderPoint(tx, ty, tw * 0.5, th * 0.5, cx, cy);
     ((p1x + p2x) * 0.5, (p1y + p2y) * 0.5)
 }
 
-data DirBadge {
-    MkDirBadge {
-        dbMx: Float,
-        dbMy: Float,
-        dbLabel: String,
-        dbDir: Direction,
-        dbIsCross: Bool,
-        dbHovered: Bool,
-    },
-}
-
+data DirBadge { dbMx: Float, dbMy: Float, dbLabel: String, dbDir: Direction, dbIsCross: Bool, dbHovered: Bool }
 def exitHitKey(d: Direction): String = "exit:" + directionText(d)
 
-def emitDirSeal(
-    dl: DrawList,
-    hitsOut: Vec (CanvasHit ClientMsg),
-    storyLocked: Bool,
-    db: DirBadge
-): Void = {
-    let nChars = utf8CharCount(db.dbLabel);
-    let pw = maxFloat(19.0, intToFloat(nChars) * 10.5 + 8.5);
-    let ph = 16.5;
-    let bx = db.dbMx - pw * 0.5;
-    let by = db.dbMy - ph * 0.5;
+def emitDirSeal(dl: DrawList, hitsOut: Vec (CanvasHit ClientMsg), storyLocked: Bool, db: DirBadge): Void = {
+    let pw = maxFloat(19.0, intToFloat(utf8CharCount(db.dbLabel)) * 10.5 + 8.5); let ph = 16.5;
+    let bx = db.dbMx - pw * 0.5; let by = db.dbMy - ph * 0.5;
     let bg = if (db.dbHovered) hexColor("#fbf6ea") else if (db.dbIsCross) hexColor("#f5ead4") else colPaperLight;
     let bd = if (db.dbHovered) colCrimson else if (db.dbIsCross) colGold else colJade;
     let fg = if (db.dbHovered) colCrimson else if (db.dbIsCross) hexColor("#7d5318") else hexColor("#224a3f");
     drawRect(dl, rect(bx, by, pw, ph), 3.5, withAlpha(bg, 0.99), bd, 0.85);
     drawText(dl, db.dbMx, db.dbMy + 3.7, fontSans(10.0, 700), AlignCenter, fg, db.dbLabel);
-    if (!storyLocked) {
-        vecPush(hitsOut, canvasHit(rect(bx, by, pw, ph), exitHitKey(db.dbDir), "pointer", MsgGoExit(db.dbDir)))
-    } else ()
+    if (!storyLocked) vecPush(hitsOut, canvasHit(rect(bx, by, pw, ph), exitHitKey(db.dbDir), "pointer", MsgGoExit(db.dbDir))) else ()
 }
 
 def emitMapExit(
-    badgesOut: Vec DirBadge,
-    hitsOut: Vec (CanvasHit ClientMsg),
-    loc: Locale,
-    storyLocked: Bool,
-    curSx: Float, curSy: Float, curW: Float, curH: Float,
-    tx: Float, ty: Float, tw: Float, th: Float,
+    badgesOut: Vec DirBadge, hitsOut: Vec (CanvasHit ClientMsg), loc: Locale, storyLocked: Bool,
+    curSx: Float, curSy: Float, curW: Float, curH: Float, tx: Float, ty: Float, tw: Float, th: Float,
     d: Direction, isCross: Bool, hov: Bool
 ): Void = {
     let (mx, my) = roadMidpoint(curSx, curSy, curW, curH, tx, ty, tw, th);
-    vecPush(badgesOut, MkDirBadge {
-        dbMx: mx, dbMy: my,
-        dbLabel: directionLabel(loc, d),
-        dbDir: d, dbIsCross: isCross, dbHovered: hov,
-    });
-    if (!storyLocked) {
-        vecPush(hitsOut, canvasHit(rect(tx - tw * 0.5, ty - th * 0.5, tw, th), exitHitKey(d), "pointer", MsgGoExit(d)))
-    } else ()
+    vecPush(badgesOut, DirBadge { dbMx: mx, dbMy: my, dbLabel: directionLabel(loc, d), dbDir: d, dbIsCross: isCross, dbHovered: hov });
+    if (!storyLocked) vecPush(hitsOut, canvasHit(rect(tx - tw * 0.5, ty - th * 0.5, tw, th), exitHitKey(d), "pointer", MsgGoExit(d))) else ()
 }
 
-def emitDirBadges(
-    dl: DrawList,
-    hitsOut: Vec (CanvasHit ClientMsg),
-    storyLocked: Bool,
-    badges: Vec DirBadge
-): Void = forEach(vecToList(badges), (db) -> emitDirSeal(dl, hitsOut, storyLocked, db))
-
-def roomPlaqueSize(name: String, _isCur: Bool, isMobile: Bool, zoom: Float): (Float, Float, Float) = {
-    let zScale = clampFloat(0.82, 1.15, zoom);
-    let baseFont = if (isMobile) 11.6 else 12.2;
-    let fontSz = baseFont * zScale;
-    let charPitch = fontSz + (if (isMobile) 1.2 else 1.6);
-    let padW = if (isMobile) 20.0 else 24.0;
-    let minW = if (isMobile) 74.0 else 80.0;
-    let nw = maxFloat(minW, intToFloat(utf8CharCount(name)) * charPitch + padW);
-    let baseH = if (isMobile) 29.0 else 31.0;
-    let nh = baseH * clampFloat(0.84, 1.14, zoom);
-    (fontSz, nw, nh)
+def roomPlaqueSize(name: String, isMobile: Bool, zoom: Float): (Float, Float, Float) = {
+    let fontSz = (if (isMobile) 11.6 else 12.2) * clampFloat(0.82, 1.15, zoom);
+    let nw = maxFloat(if (isMobile) 74.0 else 80.0, intToFloat(utf8CharCount(name)) * (fontSz + (if (isMobile) 1.2 else 1.6)) + (if (isMobile) 20.0 else 24.0));
+    (fontSz, nw, (if (isMobile) 29.0 else 31.0) * clampFloat(0.84, 1.14, zoom))
 }
 
-def drawPlaqueCard(
-    dl: DrawList,
-    r: Rect,
-    radius: Float,
-    fillCol: Color,
-    borderCol: Color,
-    borderW: Float,
-    useDouble: Bool
-): Void = {
+def drawPlaqueCard(dl: DrawList, r: Rect, radius: Float, fillCol: Color, borderCol: Color, borderW: Float, useDouble: Bool): Void = {
     drawCard(dl, r, radius, fillCol, fillCol, borderCol, borderW, 0, 0.0, 0.0);
     if (useDouble && r.rw > 10.0 && r.rh > 10.0) {
         let innerCol = if (fillCol != 0 && colorR(fillCol) < 80) rgba(196, 163, 99, 102) else rgba(156, 114, 44, 72);
@@ -418,360 +240,191 @@ def drawPlaqueCard(
     } else ()
 }
 
-def drawRoomPlaque(
-    dl: DrawList,
-    r: MapRoom,
-    sx: Float, sy: Float,
-    fontSz: Float, nw: Float, nh: Float,
-    isCur: Bool, isReachable: Bool, hov: Bool,
-    pulse: Float, effZoom: Float
-): Void = {
-    let rx = sx - nw * 0.5;
-    let ry = sy - nh * 0.5;
-    let kindAccent = match r.mrRoomKind {
-        "landmark" -> colCrimson,
-        "transit" -> hexColor("#a67c37"),
-        "building" -> colWarmStone,
-        _ -> hexColor("#b5aa98"),
-    };
+def drawRoomPlaque(dl: DrawList, r: MapRoom, sx: Float, sy: Float, fontSz: Float, nw: Float, nh: Float, isCur: Bool, isReachable: Bool, hov: Bool, pulse: Float, effZoom: Float): Void = {
+    let rx = sx - nw * 0.5; let ry = sy - nh * 0.5;
+    let kindAccent = match r.mrRoomKind { "landmark" -> colCrimson, "transit" -> hexColor("#a67c37"), "building" -> colWarmStone, _ -> hexColor("#b5aa98") };
     let (fillCol, bdCol, txtCol, lw) =
         if (isCur) (colJadeDeep, hexColor("#a87b35"), colPaperCream, 1.0)
         else if (hov) (colPaperCard, hexColor("#9b2921"), colInk, 1.0)
         else if (isReachable) (colPaperCard, rgba(42, 86, 74, 128), colInk, 0.85)
         else (hexColor("#f1eadc"), rgba(130, 118, 98, 82), colMuted, 0.75);
-
-    if (isCur) {
-        drawCircle(dl, sx, sy, 21.0 * pulse * effZoom, 0, withAlpha(colJadeDeep, 0.24), 0.9)
-    } else ();
+    if (isCur) drawCircle(dl, sx, sy, 21.0 * pulse * effZoom, 0, withAlpha(colJadeDeep, 0.24), 0.9) else ();
     drawPlaqueCard(dl, rect(rx, ry, nw, nh), 3.0, withAlpha(fillCol, 0.99), bdCol, lw, false);
-    if (isCur) {
-        drawCircle(dl, rx + 10.0, sy, 2.5, withAlpha(colSealRed, 0.95), 0, 0.0)
-    } else if (isReachable) {
-        drawFillRect(dl, rect(rx + 1.0, ry + 5.0, 2.4, nh - 10.0), 1.0, withAlpha(colJade, 0.85))
-    } else if (r.mrRoomKind == "landmark" || r.mrRoomKind == "transit") {
-        drawCircle(dl, rx + 8.0, sy, 2.0, withAlpha(kindAccent, 0.55), 0, 0.0)
-    } else ();
-    drawText(
-        dl,
-        if (isCur) sx + 3.0 else sx,
-        sy + fontSz * 0.35,
-        fontSerif(fontSz, if (isCur) 700 else 600),
-        AlignCenter,
-        txtCol,
-        r.mrRoomName
-    )
+    if (isCur) drawCircle(dl, rx + 10.0, sy, 2.5, withAlpha(colSealRed, 0.95), 0, 0.0)
+    else if (isReachable) drawFillRect(dl, rect(rx + 1.0, ry + 5.0, 2.4, nh - 10.0), 1.0, withAlpha(colJade, 0.85))
+    else if (r.mrRoomKind == "landmark" || r.mrRoomKind == "transit") drawCircle(dl, rx + 8.0, sy, 2.0, withAlpha(kindAccent, 0.55), 0, 0.0) else ();
+    drawText(dl, if (isCur) sx + 3.0 else sx, sy + fontSz * 0.35, fontSerif(fontSz, if (isCur) 700 else 600), AlignCenter, txtCol, r.mrRoomName)
 }
 
-pub def renderMapStage(
-    stageRect: Rect,
-    _ptr: Vec2,
-    hoveredKey: String,
-    dl: DrawList,
-    m: ClientModel
-): List (CanvasHit ClientMsg) = {
+pub def renderMapStage(stageRect: Rect, _ptr: Vec2, hoveredKey: String, dl: DrawList, m: ClientModel): List (CanvasHit ClientMsg) = {
     let hitsOut: Vec (CanvasHit ClientMsg) = vecNew();
-    let loc = cellGet(m.cmVp.vpLocale);
-    let isMobile = cellGet(m.cmVp.vpWidth) <= 768.0;
-    let vx = stageRect.rx;
-    let vy = stageRect.ry;
-    let vw = stageRect.rw;
-    let vh = stageRect.rh;
-    let zoom = cellGet(m.cmCam.mapZoom);
-    let effZoom = zoom * (if (isMobile) 0.72 else 1.0);
+    let loc = cellGet(m.cmVp.vpLocale); let isMobile = cellGet(m.cmVp.vpWidth) <= 768.0;
+    let vx = stageRect.rx; let vy = stageRect.ry; let vw = stageRect.rw; let vh = stageRect.rh;
+    let zoom = cellGet(m.cmCam.mapZoom); let effZoom = zoom * (if (isMobile) 0.72 else 1.0);
     let baseCenterY = vy + vh * (if (isMobile) 0.48 else 0.32);
-    let panX = cellGet(m.cmCam.panX);
-    let panY = cellGet(m.cmCam.panY);
+    let panX = cellGet(m.cmCam.panX); let panY = cellGet(m.cmCam.panY);
     let centerX = vx + vw * 0.5 + panX - cellGet(m.cmCam.camX) * effZoom;
     let centerY = baseCenterY + panY - cellGet(m.cmCam.camY) * effZoom;
+    let gridToScreen = (p: (Int, Int)) -> { let (wx, wy) = worldPosFromGrid(p); (centerX + wx * effZoom, centerY + wy * effZoom) };
 
     // Subtle Song-dynasty cartographic grid & compass watermark
-    let gridStep = 64.0 * maxFloat(0.65, minFloat(1.4, effZoom));
-    let gridCol = rgba(116, 102, 82, 18);
-    let gx0 = vx + fmodPos(centerX - vx, gridStep);
-    let gy0 = vy + fmodPos(centerY - vy, gridStep);
-    let gx = cellNew(gx0);
-    while (cellGet(gx) < vx + vw) {
-        drawLine(dl, cellGet(gx), vy, cellGet(gx), vy + vh, 0.7, gridCol, false);
-        cellSet(gx, cellGet(gx) + gridStep)
-    };
-    let gy = cellNew(gy0);
-    while (cellGet(gy) < vy + vh) {
-        drawLine(dl, vx, cellGet(gy), vx + vw, cellGet(gy), 0.7, gridCol, false);
-        cellSet(gy, cellGet(gy) + gridStep)
-    };
-    let compX = vx + 36.0;
-    let compY = vy + vh - 36.0;
-    let compCol = rgba(108, 95, 76, 62);
-    drawCircle(dl, compX, compY, 16.0, 0, compCol, 0.85);
-    drawCircle(dl, compX, compY, 2.2, compCol, 0, 0.0);
+    let gridStep = 64.0 * clampFloat(0.65, 1.4, effZoom); let gridCol = rgba(116, 102, 82, 18);
+    let gx = cellNew(vx + fmodPos(centerX - vx, gridStep));
+    while (cellGet(gx) < vx + vw) { drawLine(dl, cellGet(gx), vy, cellGet(gx), vy + vh, 0.7, gridCol, false); cellSet(gx, cellGet(gx) + gridStep) };
+    let gy = cellNew(vy + fmodPos(centerY - vy, gridStep));
+    while (cellGet(gy) < vy + vh) { drawLine(dl, vx, cellGet(gy), vx + vw, cellGet(gy), 0.7, gridCol, false); cellSet(gy, cellGet(gy) + gridStep) };
+    let compX = vx + 36.0; let compY = vy + vh - 36.0; let compCol = rgba(108, 95, 76, 62);
+    drawCircle(dl, compX, compY, 16.0, 0, compCol, 0.85); drawCircle(dl, compX, compY, 2.2, compCol, 0, 0.0);
     drawLine(dl, compX, compY - 20.0, compX, compY + 20.0, 0.8, compCol, false);
     drawLine(dl, compX - 20.0, compY, compX + 20.0, compY, 0.8, compCol, false);
-    crema.gfx.drawText(dl, compX, compY - 23.0, fontSerif(9.5, 700), AlignCenter, compCol, "北");
-    let tSec = cellGet(m.cmVp.vpClockMs) / 1000.0;
-    let pulse = if (cellGet(m.cmVp.vpReducedMotion)) 1.0 else 1.0 + 0.12 * sin(tSec * 2.8);
-    let storyLocked = cellGet(m.cmWorld.wvStoryActive);
-    let inFrustum = (sx: Float, sy: Float) ->
-        sx >= vx - 180.0 && sx <= vx + vw + 180.0 && sy >= vy - 120.0 && sy <= vy + vh + 120.0;
+    drawText(dl, compX, compY - 23.0, fontSerif(9.5, 700), AlignCenter, compCol, "北");
 
-    let rName = cellGet(m.cmWorld.wvRoomName);
-    let roomExits = cellGet(m.cmWorld.wvRoomExits);
-    let mapValid = (mo: MapOverview) ->
-        !prelude.listIsEmpty(mo.moRooms)
-            && (strLen(rName) == 0 || optIsSome(listFind(mo.moRooms, (r) -> posEq(r.mrPos, mo.moCurrentPos) && r.mrRoomName == rName)));
+    let pulse = if (cellGet(m.cmVp.vpReducedMotion)) 1.0 else 1.0 + 0.12 * sin(cellGet(m.cmVp.vpClockMs) / 1000.0 * 2.8);
+    let storyLocked = cellGet(m.cmWorld.wvStoryActive);
+    let inFrustum = (sx: Float, sy: Float) -> sx >= vx - 180.0 && sx <= vx + vw + 180.0 && sy >= vy - 120.0 && sy <= vy + vh + 120.0;
+    let rName = cellGet(m.cmWorld.wvRoomName); let roomExits = cellGet(m.cmWorld.wvRoomExits);
+    let mapValid = (mo: MapOverview) -> !prelude.listIsEmpty(mo.moRooms)
+        && (strLen(rName) == 0 || optIsSome(listFind(mo.moRooms, (r) -> posEq(r.mrPos, mo.moCurrentPos) && r.mrRoomName == rName)));
 
     match cellGet(m.cmWorld.wvMapOverview) {
         Some(mo) if (mapValid(mo)) -> {
-            let curPos = mo.moCurrentPos;
-            let (curWx, curWy) = worldPosFromGrid(curPos);
-            let curSx = centerX + curWx * effZoom;
-            let curSy = centerY + curWy * effZoom;
-            let curDispName = match listFind(mo.moRooms, (r) -> posEq(r.mrPos, curPos)) {
-                Some(cr) -> cr.mrRoomName,
-                None -> rName,
-            };
-            let (_, curW, curH) = roomPlaqueSize(curDispName, true, isMobile, zoom);
-
-            let sameMapExit = (e: RoomExit) -> strLen(e.reMapId) == 0 || e.reMapId == mo.moMapId;
-            let exitByRoomId: Map String Direction = mapNew();
-            let exitByPos: Map (Int, Int) Direction = mapNew();
-            forEach(roomExits, (e) -> {
-                if (sameMapExit(e)) {
-                    if (strLen(e.reRoomId) > 0) mapInsert(exitByRoomId, e.reRoomId, e.reDirection) else ();
-                    match e.rePos { Some(p) -> mapInsert(exitByPos, p, e.reDirection), None -> () }
-                } else ()
-            });
+            let curPos = mo.moCurrentPos; let (curSx, curSy) = gridToScreen(curPos);
+            let curDispName = match listFind(mo.moRooms, (r) -> posEq(r.mrPos, curPos)) { Some(cr) -> cr.mrRoomName, None -> rName };
+            let (_, curW, curH) = roomPlaqueSize(curDispName, isMobile, zoom);
+            let exitByRoomId: Map String Direction = mapNew(); let exitByPos: Map (Int, Int) Direction = mapNew();
+            forEach(roomExits, (e) -> if (strLen(e.reMapId) == 0 || e.reMapId == mo.moMapId) {
+                if (strLen(e.reRoomId) > 0) mapInsert(exitByRoomId, e.reRoomId, e.reDirection) else ();
+                match e.rePos { Some(p) -> mapInsert(exitByPos, p, e.reDirection), None -> () }
+            } else ());
 
             let preCovered: Cell (List Direction) = cellNew(Nil);
-            forEach(mo.moRooms, (r) -> {
-                let mDir = match mapGet(exitByRoomId, r.mrRoomId) {
-                    Some(d) -> Some(d),
-                    None -> mapGet(exitByPos, r.mrPos),
-                };
-                match mDir {
-                    Some(d) -> cellSet(preCovered, Cons(d, cellGet(preCovered))),
-                    None -> (),
-                }
+            forEach(mo.moRooms, (r) -> match match mapGet(exitByRoomId, r.mrRoomId) { Some(d) -> Some(d), None -> mapGet(exitByPos, r.mrPos) } {
+                Some(d) -> cellSet(preCovered, Cons(d, cellGet(preCovered))), None -> (),
             });
-            forEach(mo.moEdges, (e) -> {
-                if (strLen(e.meToMapId) > 0 && e.meToMapId != mo.moMapId && posEq(e.meFrom, curPos)) {
-                    if (optIsSome(listFind(roomExits, (ex) -> dirEq(ex.reDirection, e.meDirection)))) {
-                        cellSet(preCovered, Cons(e.meDirection, cellGet(preCovered)))
-                    } else ()
-                } else ()
-            });
-            let coveredDirsList = cellGet(preCovered);
+            forEach(mo.moEdges, (e) -> if (strLen(e.meToMapId) > 0 && e.meToMapId != mo.moMapId && posEq(e.meFrom, curPos)
+                && optIsSome(listFind(roomExits, (ex) -> dirEq(ex.reDirection, e.meDirection))))
+                cellSet(preCovered, Cons(e.meDirection, cellGet(preCovered))) else ());
+            let coveredDirs = cellGet(preCovered);
 
             // PASS 1: Roads & cross-map portal dashed lines
             let isSameEdge = (e: MapEdge) -> strLen(e.meToMapId) == 0 || e.meToMapId == mo.moMapId;
             let sameTargets: Map (Int, Int) (List (Int, Int)) = mapNew();
-            forEach(mo.moEdges, (e) -> {
-                if (isSameEdge(e)) {
-                    let prev = optOr(mapGet(sameTargets, e.meFrom), Nil);
-                    mapInsert(sameTargets, e.meFrom, Cons(e.meTo, prev))
+            forEach(mo.moEdges, (e) -> if (isSameEdge(e)) mapInsert(sameTargets, e.meFrom, Cons(e.meTo, optOr(mapGet(sameTargets, e.meFrom), Nil))) else ());
+            forEach(mo.moEdges, (e) -> if (isSameEdge(e)) {
+                let hasRev = optIsSome(listFind(optOr(mapGet(sameTargets, e.meTo), Nil), (p) -> posEq(p, e.meFrom)));
+                if (posLess(e.meFrom, e.meTo) || !hasRev) {
+                    let (sx1, sy1) = gridToScreen(e.meFrom); let (sx2, sy2) = gridToScreen(e.meTo);
+                    if (inFrustum(sx1, sy1) || inFrustum(sx2, sy2)) {
+                        let isNear = posEq(e.meFrom, curPos) || posEq(e.meTo, curPos);
+                        drawLine(dl, sx1, sy1, sx2, sy2, (if (isNear) 1.8 else 0.95) * minFloat(1.2, zoom), withAlpha(if (isNear) colJade else colWarmStone, if (isNear) 0.76 else 0.34), false)
+                    } else ()
+                } else ()
+            } else {
+                let (sx1, sy1) = gridToScreen(e.meFrom);
+                if (inFrustum(sx1, sy1)) {
+                    let (fx, fy) = e.meFrom; let (dgx, dgy) = directionGridDelta(e.meDirection);
+                    let (sx2, sy2) = gridToScreen((fx + dgx, fy + dgy));
+                    let isFromCur = posEq(e.meFrom, curPos) && optIsSome(listFind(roomExits, (ex) -> dirEq(ex.reDirection, e.meDirection)));
+                    drawLine(dl, sx1, sy1, sx2, sy2, if (isFromCur) 1.6 else 1.1, withAlpha(colGold, if (isFromCur) 0.88 else 0.52), true)
                 } else ()
             });
-            forEach(mo.moEdges, (e) -> {
-                if (isSameEdge(e)) {
-                    let hasReverse = optIsSome(listFind(optOr(mapGet(sameTargets, e.meTo), Nil), (p) -> posEq(p, e.meFrom)));
-                    if (posLess(e.meFrom, e.meTo) || !hasReverse) {
-                        let (x1, y1) = worldPosFromGrid(e.meFrom);
-                        let (x2, y2) = worldPosFromGrid(e.meTo);
-                        let sx1 = centerX + x1 * effZoom;
-                        let sy1 = centerY + y1 * effZoom;
-                        let sx2 = centerX + x2 * effZoom;
-                        let sy2 = centerY + y2 * effZoom;
-                        if (inFrustum(sx1, sy1) || inFrustum(sx2, sy2)) {
-                            let isNear = posEq(e.meFrom, curPos) || posEq(e.meTo, curPos);
-                            let col = if (isNear) withAlpha(colJade, 0.76) else withAlpha(colWarmStone, 0.34);
-                            let lw = (if (isNear) 1.8 else 0.95) * minFloat(1.2, zoom);
-                            drawLine(dl, sx1, sy1, sx2, sy2, lw, col, false)
-                        } else ()
-                    } else ()
-                } else {
-                    let (wx0, wy0) = worldPosFromGrid(e.meFrom);
-                    let sx1 = centerX + wx0 * effZoom;
-                    let sy1 = centerY + wy0 * effZoom;
-                    if (inFrustum(sx1, sy1)) {
-                        let (fx, fy) = e.meFrom;
-                        let (dgx, dgy) = directionGridDelta(e.meDirection);
-                        let (x2, y2) = worldPosFromGrid((fx + dgx, fy + dgy));
-                        let sx2 = centerX + x2 * effZoom;
-                        let sy2 = centerY + y2 * effZoom;
-                        let isFromCur = posEq(e.meFrom, curPos)
-                            && optIsSome(listFind(roomExits, (ex) -> dirEq(ex.reDirection, e.meDirection)));
-                        let lw = if (isFromCur) 1.6 else 1.1;
-                        let al = if (isFromCur) 0.88 else 0.52;
-                        drawLine(dl, sx1, sy1, sx2, sy2, lw, withAlpha(colGold, al), true)
-                    } else ()
-                }
-            });
-
-            forEach(roomExits, (ex) -> {
-                let d = ex.reDirection;
-                if (!dirInList(coveredDirsList, d)) {
-                    let (cpx, cpy) = curPos;
-                    let (dgx, dgy) = directionGridDelta(d);
-                    let (tx0, ty0) = worldPosFromGrid((cpx + dgx, cpy + dgy));
-                    let sx2 = centerX + tx0 * effZoom;
-                    let sy2 = centerY + ty0 * effZoom;
-                    let isCross = strLen(ex.reMapId) > 0 && ex.reMapId != mo.moMapId;
-                    let lCol = if (isCross) colGold else colJadeBright;
-                    drawLine(dl, curSx, curSy, sx2, sy2, 1.7, withAlpha(lCol, 0.80), isCross)
-                } else ()
-            });
+            forEach(roomExits, (ex) -> if (!dirInList(coveredDirs, ex.reDirection)) {
+                let (cpx, cpy) = curPos; let (dgx, dgy) = directionGridDelta(ex.reDirection);
+                let (sx2, sy2) = gridToScreen((cpx + dgx, cpy + dgy));
+                let isCross = strLen(ex.reMapId) > 0 && ex.reMapId != mo.moMapId;
+                drawLine(dl, curSx, curSy, sx2, sy2, 1.7, withAlpha(if (isCross) colGold else colJadeBright, 0.80), isCross)
+            } else ());
 
             // PASS 2: Plaques (current room plaque topmost)
-            let badgesVec: Vec DirBadge = vecNew();
-            let curRoomOpt: Cell (Option MapRoom) = cellNew(None);
-
-            forEach(mo.moRooms, (r) -> {
-                let pos = r.mrPos;
-                if (posEq(pos, curPos)) {
-                    cellSet(curRoomOpt, Some(r))
-                } else {
-                    let (wx, wy) = worldPosFromGrid(pos);
-                    let sx = centerX + wx * effZoom;
-                    let sy = centerY + wy * effZoom;
-                    if (inFrustum(sx, sy)) {
-                        let mDir = match mapGet(exitByRoomId, r.mrRoomId) {
-                            Some(d) -> Some(d),
-                            None -> mapGet(exitByPos, pos),
-                        };
-                        let hov = match mDir {
-                            Some(d) -> !storyLocked && hoveredKey == exitHitKey(d),
-                            None -> false,
-                        };
-                        let (fontSz, nw, nh) = roomPlaqueSize(r.mrRoomName, false, isMobile, zoom);
-                        drawRoomPlaque(dl, r, sx, sy, fontSz, nw, nh, false, optIsSome(mDir), hov, pulse, effZoom);
-                        match mDir {
-                            Some(d) -> emitMapExit(badgesVec, hitsOut, loc, storyLocked, curSx, curSy, curW, curH, sx, sy, nw, nh, d, false, hov),
-                            None -> (),
-                        }
-                    } else ()
-                }
-            });
-
-            forEach(mo.moEdges, (e) -> {
-                if (strLen(e.meToMapId) > 0 && e.meToMapId != mo.moMapId) {
-                    let (wx0, wy0) = worldPosFromGrid(e.meFrom);
-                    let sx1 = centerX + wx0 * effZoom;
-                    let sy1 = centerY + wy0 * effZoom;
-                    if (inFrustum(sx1, sy1)) {
-                        let d = e.meDirection;
-                        let (fx, fy) = e.meFrom;
-                        let (dgx, dgy) = directionGridDelta(d);
-                        let (x2, y2) = worldPosFromGrid((fx + dgx, fy + dgy));
-                        let sx2 = centerX + x2 * effZoom;
-                        let sy2 = centerY + y2 * effZoom;
-                        let isFromCur = posEq(e.meFrom, curPos)
-                            && optIsSome(listFind(roomExits, (ex) -> dirEq(ex.reDirection, d)));
-                        let hov = isFromCur && !storyLocked && hoveredKey == exitHitKey(d);
-                        let destRoom =
-                            if (strLen(e.meToRoomName) > 0) e.meToRoomName
-                            else if (strLen(e.meToMapName) > 0) e.meToMapName
-                            else e.meToMapId;
-                        let labelTxt = "⇄ " + destRoom;
-                        let fontSz = (if (isMobile) 11.4 else 12.0) * clampFloat(0.82, 1.14, zoom);
-                        let nw = maxFloat(if (isMobile) 80.0 else 86.0, intToFloat(utf8CharCount(labelTxt)) * (fontSz + 1.2) + 22.0);
-                        let nh = (if (isMobile) 28.0 else 30.0) * clampFloat(0.85, 1.12, zoom);
-                        let rx = sx2 - nw * 0.5;
-                        let ry = sy2 - nh * 0.5;
-                        let bg = if (hov) hexColor("#ebdcb9") else if (isFromCur) colPaperCross else hexColor("#e9dfca");
-                        let bd = if (hov) colCinnabar else if (isFromCur) colGold else hexColor("#9c8760");
-                        let txtCol = if (isFromCur) hexColor("#4f320d") else hexColor("#6f5d42");
-                        let lw = if (isFromCur) 1.5 else 1.05;
-
-                        drawRect(dl, rect(rx, ry, nw, nh), 3.0, withAlpha(bg, 0.99), bd, lw);
-                        drawText(dl, sx2, sy2 + fontSz * 0.36, fontSans(fontSz, 600), AlignCenter, txtCol, labelTxt);
-                        if (strLen(e.meToMapName) > 0 && e.meToMapName != destRoom) {
-                            let subW = maxFloat(44.0, intToFloat(utf8CharCount(e.meToMapName)) * 10.6 + 10.0);
-                            let subY = if (sy2 < sy1 - 4.0) ry - 16.5 else ry + nh + 2.5;
-                            drawFillRect(dl, rect(sx2 - subW * 0.5, subY, subW, 14.0), 2.5, withAlpha(hexColor("#f5efe1"), 0.92));
-                            drawText(dl, sx2, subY + 10.2, fontSans(10.0, 600), AlignCenter, withAlpha(hexColor("#8a5d1c"), 0.92), e.meToMapName)
-                        } else ();
-                        if (isFromCur) {
-                            emitMapExit(badgesVec, hitsOut, loc, storyLocked, curSx, curSy, curW, curH, sx2, sy2, nw, nh, d, true, hov)
-                        } else ()
-                    } else ()
+            let badgesVec: Vec DirBadge = vecNew(); let curRoomOpt: Cell (Option MapRoom) = cellNew(None);
+            forEach(mo.moRooms, (r) -> if (posEq(r.mrPos, curPos)) cellSet(curRoomOpt, Some(r)) else {
+                let (sx, sy) = gridToScreen(r.mrPos);
+                if (inFrustum(sx, sy)) {
+                    let mDir = match mapGet(exitByRoomId, r.mrRoomId) { Some(d) -> Some(d), None -> mapGet(exitByPos, r.mrPos) };
+                    let hov = match mDir { Some(d) -> !storyLocked && hoveredKey == exitHitKey(d), None -> false };
+                    let (fontSz, nw, nh) = roomPlaqueSize(r.mrRoomName, isMobile, zoom);
+                    drawRoomPlaque(dl, r, sx, sy, fontSz, nw, nh, false, optIsSome(mDir), hov, pulse, effZoom);
+                    match mDir { Some(d) -> emitMapExit(badgesVec, hitsOut, loc, storyLocked, curSx, curSy, curW, curH, sx, sy, nw, nh, d, false, hov), None -> () }
                 } else ()
             });
-
-            forEach(roomExits, (ex) -> {
-                let d = ex.reDirection;
-                if (!dirInList(coveredDirsList, d)) {
-                    let (cpx, cpy) = curPos;
-                    let (dgx, dgy) = directionGridDelta(d);
-                    let (tx0, ty0) = worldPosFromGrid((cpx + dgx, cpy + dgy));
-                    let sx2 = centerX + tx0 * effZoom;
-                    let sy2 = centerY + ty0 * effZoom;
-                    let hov = !storyLocked && hoveredKey == exitHitKey(d);
-                    let isCross = strLen(ex.reMapId) > 0 && ex.reMapId != mo.moMapId;
-                    let lbl = (if (isCross) "⇄ " else "") + ex.reRoomName;
-                    let ew = maxFloat(76.0, intToFloat(utf8CharCount(lbl)) * 13.0 + 22.0);
-                    let eh = if (isMobile) 28.0 else 30.0;
-                    let rx = sx2 - ew * 0.5;
-                    let ry = sy2 - eh * 0.5;
-                    let bg = if (hov) hexColor("#efe4cc") else if (isCross) colPaperCross else hexColor("#f8f3e6");
-                    let bd = if (hov) colGold else if (isCross) colGold else colJadeBright;
-                    drawRect(dl, rect(rx, ry, ew, eh), 3.0, withAlpha(bg, 0.99), bd, 1.5);
-                    drawText(dl, sx2, sy2 + 4.3, fontSans(11.8, 600), AlignCenter, colInkDark, lbl);
-                    emitMapExit(badgesVec, hitsOut, loc, storyLocked, curSx, curSy, curW, curH, sx2, sy2, ew, eh, d, isCross, hov)
+            forEach(mo.moEdges, (e) -> if (strLen(e.meToMapId) > 0 && e.meToMapId != mo.moMapId) {
+                let (sx1, sy1) = gridToScreen(e.meFrom);
+                if (inFrustum(sx1, sy1)) {
+                    let d = e.meDirection; let (fx, fy) = e.meFrom; let (dgx, dgy) = directionGridDelta(d);
+                    let (sx2, sy2) = gridToScreen((fx + dgx, fy + dgy));
+                    let isFromCur = posEq(e.meFrom, curPos) && optIsSome(listFind(roomExits, (ex) -> dirEq(ex.reDirection, d)));
+                    let hov = isFromCur && !storyLocked && hoveredKey == exitHitKey(d);
+                    let destRoom = if (strLen(e.meToRoomName) > 0) e.meToRoomName else if (strLen(e.meToMapName) > 0) e.meToMapName else e.meToMapId;
+                    let labelTxt = "⇄ " + destRoom;
+                    let fontSz = (if (isMobile) 11.4 else 12.0) * clampFloat(0.82, 1.14, zoom);
+                    let nw = maxFloat(if (isMobile) 80.0 else 86.0, intToFloat(utf8CharCount(labelTxt)) * (fontSz + 1.2) + 22.0);
+                    let nh = (if (isMobile) 28.0 else 30.0) * clampFloat(0.85, 1.12, zoom);
+                    let rx = sx2 - nw * 0.5; let ry = sy2 - nh * 0.5;
+                    let bg = if (hov) hexColor("#ebdcb9") else if (isFromCur) colPaperCross else hexColor("#e9dfca");
+                    let bd = if (hov) colCinnabar else if (isFromCur) colGold else hexColor("#9c8760");
+                    drawRect(dl, rect(rx, ry, nw, nh), 3.0, withAlpha(bg, 0.99), bd, if (isFromCur) 1.5 else 1.05);
+                    drawText(dl, sx2, sy2 + fontSz * 0.36, fontSans(fontSz, 600), AlignCenter, if (isFromCur) hexColor("#4f320d") else hexColor("#6f5d42"), labelTxt);
+                    if (strLen(e.meToMapName) > 0 && e.meToMapName != destRoom) {
+                        let subW = maxFloat(44.0, intToFloat(utf8CharCount(e.meToMapName)) * 10.6 + 10.0);
+                        let subY = if (sy2 < sy1 - 4.0) ry - 16.5 else ry + nh + 2.5;
+                        drawFillRect(dl, rect(sx2 - subW * 0.5, subY, subW, 14.0), 2.5, withAlpha(hexColor("#f5efe1"), 0.92));
+                        drawText(dl, sx2, subY + 10.2, fontSans(10.0, 600), AlignCenter, withAlpha(hexColor("#8a5d1c"), 0.92), e.meToMapName)
+                    } else ();
+                    if (isFromCur) emitMapExit(badgesVec, hitsOut, loc, storyLocked, curSx, curSy, curW, curH, sx2, sy2, nw, nh, d, true, hov) else ()
                 } else ()
-            });
-
+            } else ());
+            forEach(roomExits, (ex) -> if (!dirInList(coveredDirs, ex.reDirection)) {
+                let d = ex.reDirection; let (cpx, cpy) = curPos; let (dgx, dgy) = directionGridDelta(d);
+                let (sx2, sy2) = gridToScreen((cpx + dgx, cpy + dgy));
+                let hov = !storyLocked && hoveredKey == exitHitKey(d);
+                let isCross = strLen(ex.reMapId) > 0 && ex.reMapId != mo.moMapId;
+                let lbl = (if (isCross) "⇄ " else "") + ex.reRoomName;
+                let ew = maxFloat(76.0, intToFloat(utf8CharCount(lbl)) * 13.0 + 22.0); let eh = if (isMobile) 28.0 else 30.0;
+                drawRect(dl, rect(sx2 - ew * 0.5, sy2 - eh * 0.5, ew, eh), 3.0,
+                    withAlpha(if (hov) hexColor("#efe4cc") else if (isCross) colPaperCross else hexColor("#f8f3e6"), 0.99),
+                    if (hov || isCross) colGold else colJadeBright, 1.5);
+                drawText(dl, sx2, sy2 + 4.3, fontSans(11.8, 600), AlignCenter, colInkDark, lbl);
+                emitMapExit(badgesVec, hitsOut, loc, storyLocked, curSx, curSy, curW, curH, sx2, sy2, ew, eh, d, isCross, hov)
+            } else ());
             match cellGet(curRoomOpt) {
-                Some(cr) ->
-                    if (inFrustum(curSx, curSy)) {
-                        let (fontSz, nw, nh) = roomPlaqueSize(cr.mrRoomName, true, isMobile, zoom);
-                        drawRoomPlaque(dl, cr, curSx, curSy, fontSz, nw, nh, true, false, false, pulse, effZoom)
-                    } else (),
-                None -> (),
+                Some(cr) if (inFrustum(curSx, curSy)) -> {
+                    let (fontSz, nw, nh) = roomPlaqueSize(cr.mrRoomName, isMobile, zoom);
+                    drawRoomPlaque(dl, cr, curSx, curSy, fontSz, nw, nh, true, false, false, pulse, effZoom)
+                },
+                _ -> (),
             };
-
             // PASS 3: Road-midpoint direction seal capsules
-            emitDirBadges(dl, hitsOut, storyLocked, badgesVec)
+            forEach(vecToList(badgesVec), (db) -> emitDirSeal(dl, hitsOut, storyLocked, db))
         },
         _ -> {
-            let cx = vx + vw * 0.5 + panX;
-            let cy = baseCenterY + panY;
+            let cx = vx + vw * 0.5 + panX; let cy = baseCenterY + panY;
             let dispRoom = if (strLen(rName) == 0) tr(loc, "app.title") else rName;
-            let (curFont, curW, curH) = roomPlaqueSize(dispRoom, true, isMobile, zoom);
-
+            let (curFont, curW, curH) = roomPlaqueSize(dispRoom, isMobile, zoom);
             forEach(roomExits, (ex) -> {
                 let (wx, wy) = worldPosFromGrid(directionGridDelta(ex.reDirection));
                 let isCross = strLen(ex.reMapId) > 0;
-                let lCol = if (isCross) colGold else colJade;
-                drawLine(dl, cx, cy, cx + wx * effZoom, cy + wy * effZoom, 1.7, withAlpha(lCol, 0.76), isCross)
+                drawLine(dl, cx, cy, cx + wx * effZoom, cy + wy * effZoom, 1.7, withAlpha(if (isCross) colGold else colJade, 0.76), isCross)
             });
-
             let badgesVec: Vec DirBadge = vecNew();
             forEach(roomExits, (ex) -> {
-                let d = ex.reDirection;
-                let (wx, wy) = worldPosFromGrid(directionGridDelta(d));
-                let exX = cx + wx * effZoom;
-                let exY = cy + wy * effZoom;
-                let (efont, ew, eh) = roomPlaqueSize(ex.reRoomName, false, isMobile, zoom);
-                let rx = exX - ew * 0.5;
-                let ry = exY - eh * 0.5;
+                let d = ex.reDirection; let (wx, wy) = worldPosFromGrid(directionGridDelta(d));
+                let exX = cx + wx * effZoom; let exY = cy + wy * effZoom;
+                let (efont, ew, eh) = roomPlaqueSize(ex.reRoomName, isMobile, zoom);
+                let rx = exX - ew * 0.5; let ry = exY - eh * 0.5;
                 let hov = !storyLocked && hoveredKey == exitHitKey(d);
-                let bg = if (hov) colPaperCard else hexColor("#faf6ee");
-                let bd = if (hov) colCrimson else rgba(42, 86, 74, 118);
-                drawCard(dl, rect(rx, ry, ew, eh), 3.0, withAlpha(bg, 0.99), withAlpha(hexColor("#f2ebdc"), 0.99), bd, 0.9, rgba(28, 22, 16, 24), 3.0, 8.0);
+                drawCard(dl, rect(rx, ry, ew, eh), 3.0, withAlpha(if (hov) colPaperCard else hexColor("#faf6ee"), 0.99), withAlpha(hexColor("#f2ebdc"), 0.99), if (hov) colCrimson else rgba(42, 86, 74, 118), 0.9, rgba(28, 22, 16, 24), 3.0, 8.0);
                 drawFillRect(dl, rect(rx + 1.0, ry + 5.0, 2.4, eh - 10.0), 1.0, withAlpha(colJade, 0.85));
                 drawText(dl, exX, exY + efont * 0.35, fontSerif(efont, 600), AlignCenter, colInkSoft, ex.reRoomName);
                 emitMapExit(badgesVec, hitsOut, loc, storyLocked, cx, cy, curW, curH, exX, exY, ew, eh, d, false, hov)
             });
-
             drawCircle(dl, cx, cy, 24.0 * pulse * effZoom, 0, withAlpha(colGoldLight, 0.28), 1.0);
             drawPlaqueCard(dl, rect(cx - curW * 0.5, cy - curH * 0.5, curW, curH), 3.0, colInkSoft, colGoldLight, 1.1, true);
             drawCircle(dl, cx - curW * 0.5 + 10.0, cy, 2.5, withAlpha(colSealRed, 0.95), 0, 0.0);
             drawText(dl, cx + 3.0, cy + curFont * 0.35, fontSerif(curFont, 700), AlignCenter, hexColor("#f8f4eb"), dispRoom);
-
-            emitDirBadges(dl, hitsOut, storyLocked, badgesVec)
+            forEach(vecToList(badgesVec), (db) -> emitDirSeal(dl, hitsOut, storyLocked, db))
         },
     };
 
-    // Story transition banner inside stage
     match cellGet(m.cmWorld.wvTransitionBanner) {
         None -> (),
         Some((txt, remMs)) -> {
@@ -782,237 +435,140 @@ pub def renderMapStage(
             drawText(dl, vx + vw * 0.5, by + 27.0, fontSerif(16.0, 700), AlignCenter, withAlpha(colInkDark, al), txt)
         },
     };
-
     vecToList(hitsOut)
 }
 
-// ============================================================================
 // 5. Stage 3: Song-Dynasty Ink-Wash Combat Stage
-// ============================================================================
-
 pub def renderBattleStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: ClientModel): List (CanvasHit ClientMsg) = {
-    let w = stageRect.rw;
-    let h = stageRect.rh;
-    let ox = stageRect.rx;
-    let oy = stageRect.ry;
-    let isMobile = cellGet(m.cmVp.vpWidth) <= 768.0;
-    let mSnap = cellGet(m.cmBattle.btSnap);
-    let clockMs = cellGet(m.cmVp.vpClockMs);
-    let lookStyle = cellGet(m.cmVp.vpLookStyle);
+    let w = stageRect.rw; let h = stageRect.rh; let ox = stageRect.rx; let oy = stageRect.ry;
+    let isMobile = cellGet(m.cmVp.vpWidth) <= 768.0; let mSnap = cellGet(m.cmBattle.btSnap);
+    let clockMs = cellGet(m.cmVp.vpClockMs); let lookStyle = cellGet(m.cmVp.vpLookStyle);
     let pStyle = match mSnap { Some(bs) -> parseCombatStyle(bs.bsPlayer.cbStyle), None -> StyleFist };
     let eStyle = match mSnap { Some(bs) -> parseCombatStyle(bs.bsEnemy.cbStyle), None -> StyleSword };
-    let pWeapon = match mSnap { Some(bs) -> parseWeaponVisual(bs.bsPlayer.cbWeaponVisual, pStyle), None -> parseWeaponVisual("", pStyle) };
-    let eWeapon = match mSnap { Some(bs) -> parseWeaponVisual(bs.bsEnemy.cbWeaponVisual, eStyle), None -> parseWeaponVisual("", eStyle) };
-    let pProf = match mSnap {
-        Some(bs) -> parseVisualProfile(bs.bsPlayer.cbGender),
-        None -> parseVisualProfile(cellGet(m.cmHero.hsStats).psGender),
-    };
+    let pWeapon = parseWeaponVisual(match mSnap { Some(bs) -> bs.bsPlayer.cbWeaponVisual, None -> "" }, pStyle);
+    let eWeapon = parseWeaponVisual(match mSnap { Some(bs) -> bs.bsEnemy.cbWeaponVisual, None -> "" }, eStyle);
+    let pProf = parseVisualProfile(match mSnap { Some(bs) -> bs.bsPlayer.cbGender, None -> cellGet(m.cmHero.hsStats).psGender });
     let eProf = match mSnap { Some(bs) -> parseVisualProfile(bs.bsEnemy.cbGender), None -> ProfileMale };
 
-    let idleP = idleVisual(m.cmCatalog, pStyle, pWeapon, pProf);
-    let idleE = idleVisual(m.cmCatalog, eStyle, eWeapon, eProf);
-    let mTl = cellGet(m.cmBattle.btActiveTimeline);
-    let elapsed = cellGet(m.cmBattle.btTimelineElapsedMs);
+    let idleP = idleVisual(m.cmCatalog, pStyle, pWeapon, pProf); let idleE = idleVisual(m.cmCatalog, eStyle, eWeapon, eProf);
+    let mTl = cellGet(m.cmBattle.btActiveTimeline); let elapsed = cellGet(m.cmBattle.btTimelineElapsedMs);
     let reduced = cellGet(m.cmVp.vpReducedMotion);
     let scene = sampleBattleScene(mTl, elapsed, idleP, idleE, reduced);
 
-    // Frame the full retreat on both sides, including the rear foot, weapon,
-    // camera kick and zoom. Also fit low landscape viewports by height.
     let stageScale = minFloat(0.88, minFloat(w / 860.0, h / 372.0)) * scene.scCameraScale;
     let fitScale = stageScale * 0.88;
     let deskFrac = if (h < 680.0) maxFloat(0.55, 0.61 - (680.0 - h) * 0.00025) else 0.61;
     let groundY = oy + (if (isMobile) h * 0.62 else h * deskFrac) + scene.scShakeY * fitScale;
 
-    let pFig = scene.scPlayer;
-    let eFig = scene.scEnemy;
+    let pFig = scene.scPlayer; let eFig = scene.scEnemy;
     let pPose = sampleSvgPose(m.cmPoseLib, mTl, SidePlayer, elapsed, pFig.fsVisual.avStyle, pFig.fsVisual.avWeapon, pFig.fsFrameId, reduced, clockMs);
     let ePose = sampleSvgPose(m.cmPoseLib, mTl, SideEnemy, elapsed, eFig.fsVisual.avStyle, eFig.fsVisual.avWeapon, eFig.fsFrameId, reduced, clockMs);
 
-    let pWorldX = sideHome(SidePlayer) + pFig.fsX;
-    let eWorldX = sideHome(SideEnemy) + eFig.fsX;
-    // Pan a fraction of the way towards the exchange to keep space beyond
-    // the defender, even when an action overrides the standard dodge distance.
+    let pWorldX = sideHome(SidePlayer) + pFig.fsX; let eWorldX = sideHome(SideEnemy) + eFig.fsX;
     let follow = if (reduced) 0.0 else (pWorldX + eWorldX) * 0.15;
     let stageCx = ox + w * 0.5 + (scene.scCameraX - follow) * fitScale;
     let floorAt = (worldX: Float) -> groundY - worldX * 0.026 * fitScale;
-    let px = stageCx + pWorldX * fitScale;
-    let ex = stageCx + eWorldX * fitScale;
-    let py = floorAt(pWorldX) + pFig.fsY * fitScale;
-    let ey = floorAt(eWorldX) + eFig.fsY * fitScale;
+    let px = stageCx + pWorldX * fitScale; let ex = stageCx + eWorldX * fitScale;
+    let py = floorAt(pWorldX) + pFig.fsY * fitScale; let ey = floorAt(eWorldX) + eFig.fsY * fitScale;
 
     let inv = scene.scInvert > 0.5;
-    if (inv) {
-        drawFillRect(dl, stageRect, 0.0, withAlpha(hexColor("#1a1612"), 0.82))
-    } else if (scene.scShade > 0.01) {
-        drawFillRect(dl, stageRect, 0.0, withAlpha(hexColor("#2b241c"), minFloat(0.24, scene.scShade * 0.45)))
-    } else ();
+    if (inv) drawFillRect(dl, stageRect, 0.0, withAlpha(hexColor("#1a1612"), 0.82))
+    else if (scene.scShade > 0.01) drawFillRect(dl, stageRect, 0.0, withAlpha(hexColor("#2b241c"), minFloat(0.24, scene.scShade * 0.45))) else ();
 
-    let moonCol = if (inv) hexColor("#352e26") else hexColor("#dfd4be");
     let shadowCol = if (inv) withAlpha(hexColor("#000000"), 0.35) else withAlpha(colInkDark, 0.18);
-
-    drawCircle(dl, ox + w * 0.5 - follow * fitScale * 0.15, groundY - 90.0 * stageScale, 138.0 * stageScale, withAlpha(moonCol, 0.55), 0, 0.0);
+    drawCircle(dl, ox + w * 0.5 - follow * fitScale * 0.15, groundY - 90.0 * stageScale, 138.0 * stageScale, withAlpha(if (inv) hexColor("#352e26") else hexColor("#dfd4be"), 0.55), 0, 0.0);
     drawEllipse(dl, px, floorAt(pWorldX) + 1.0, 28.0 * fitScale, 5.5 * fitScale, shadowCol, 0, 0.0);
     drawEllipse(dl, ex, floorAt(eWorldX) + 1.0, 28.0 * fitScale, 5.5 * fitScale, shadowCol, 0, 0.0);
 
     if (scene.scGhost > 0.04) {
         match mTl {
             Some(tl) ->
-                if (sideEq(tl.tlTargetSide, SidePlayer)) {
+                if (sideEq(tl.tlTargetSide, SidePlayer))
                     drawInkActor(dl, stageCx + sideHome(SidePlayer) * fitScale, floorAt(sideHome(SidePlayer)), fitScale, 0.0, colJadeBright, colPaper, 0.0, scene.scGhost * 0.65, pPose, pFig.fsVisual.avWeapon, pProf, lookStyle, (0.0, 0.0), (0.0, 0.0), clockMs)
-                } else {
-                    drawInkActor(dl, stageCx + sideHome(SideEnemy) * fitScale, floorAt(sideHome(SideEnemy)), 0.0 - fitScale, 0.0, colDust, colPaper, 0.0, scene.scGhost * 0.65, ePose, eFig.fsVisual.avWeapon, eProf, lookStyle, (0.0, 0.0), (0.0, 0.0), clockMs)
-                },
+                else
+                    drawInkActor(dl, stageCx + sideHome(SideEnemy) * fitScale, floorAt(sideHome(SideEnemy)), 0.0 - fitScale, 0.0, colDust, colPaper, 0.0, scene.scGhost * 0.65, ePose, eFig.fsVisual.avWeapon, eProf, lookStyle, (0.0, 0.0), (0.0, 0.0), clockMs),
             None -> (),
         }
     } else ();
 
-    let (pFill, eFill, outlineCol) =
-        if (inv) (colPaper, hexColor("#e6d8be"), hexColor("#181410"))
-        else (hexColor("#1b2521"), hexColor("#2f221b"), colPaper);
-    // Sample attachments from the action clock so seeking to a frame also
-    // reconstructs the direction of travel leading into it.
-    let eHasHair = profileEq(eProf, ProfileFemale);
-    let pHasHair = profileEq(pProf, ProfileFemale);
-    let eHasTassel = optIsSome(weaponTasselAnchor(ePose, eFig.fsVisual.avWeapon));
-    let pHasTassel = optIsSome(weaponTasselAnchor(pPose, pFig.fsVisual.avWeapon));
+    let (pFill, eFill, outlineCol) = if (inv) (colPaper, hexColor("#e6d8be"), hexColor("#181410")) else (hexColor("#1b2521"), hexColor("#2f221b"), colPaper);
+    let eHasHair = profileEq(eProf, ProfileFemale); let pHasHair = profileEq(pProf, ProfileFemale);
+    let eHasTassel = optIsSome(weaponTasselAnchor(ePose, eFig.fsVisual.avWeapon)); let pHasTassel = optIsSome(weaponTasselAnchor(pPose, pFig.fsVisual.avWeapon));
     let hasActiveTl = !reduced && optIsSome(mTl);
     let needNearMid = hasActiveTl && (eHasHair || pHasHair || eHasTassel || pHasTassel);
-    let needFar = hasActiveTl && (eHasHair || pHasHair);
-    let historyAt = (lag: Float) -> {
-        let t = maxFloat(0.0, elapsed - lag);
-        (t, if (!hasActiveTl) scene else sampleBattleScene(mTl, t, idleP, idleE, false))
-    };
+    let historyAt = (lag: Float) -> { let t = maxFloat(0.0, elapsed - lag); (t, if (!hasActiveTl) scene else sampleBattleScene(mTl, t, idleP, idleE, false)) };
     let near = if (needNearMid) historyAt(52.0) else (elapsed, scene);
     let mid = if (needNearMid) historyAt(115.0) else (elapsed, scene);
-    let far = if (needFar) historyAt(200.0) else (elapsed, scene);
-    let attachmentAngles = (side: BattleSide, pose: SvgPose, fig: battle.FigureSample, hair: Bool, hasTassel: Bool) -> {
+    let far = if (hasActiveTl && (eHasHair || pHasHair)) historyAt(200.0) else (elapsed, scene);
+
+    let attachmentAngles = (side: BattleSide, pose: SvgPose, fig: battle.FigureSample, hair: Bool, hasTassel: Bool) ->
         if (!hasActiveTl || (!hair && !hasTassel)) ((0.0, 0.0), (0.0, 0.0))
         else {
             let sign = if (sideEq(side, SidePlayer)) 1.0 else -1.0;
             let anchors = (p: SvgPose, f: battle.FigureSample) -> {
-                let a = degToRad(sign * f.fsAngle);
-                let c = cos(a);
-                let s = sin(a);
-                let (hx, hy) = p.spHead;
-                let (nx, ny) = p.spNeck;
-                // Back of the skull follows both head rotation and root travel.
-                let x = hx + 0.6 * (hy - ny);
-                let y = hy - 0.6 * (hx - nx);
-                let head = sign * f.fsX + x * c - y * s + 0.22 * (f.fsY + x * s + y * c);
-                let (px, py) = optOr(weaponTasselAnchor(p, f.fsVisual.avWeapon), swordPommelOf(p));
-                (head, sign * f.fsX + px * c - py * s)
+                let a = degToRad(sign * f.fsAngle); let c = cos(a); let s = sin(a);
+                let (hx, hy) = p.spHead; let (nx, ny) = p.spNeck;
+                let x = hx + 0.6 * (hy - ny); let y = hy - 0.6 * (hx - nx);
+                let (px0, py0) = optOr(weaponTasselAnchor(p, f.fsVisual.avWeapon), swordPommelOf(p));
+                (sign * f.fsX + x * c - y * s + 0.22 * (f.fsY + x * s + y * c), sign * f.fsX + px0 * c - py0 * s)
             };
             let priorAnchors = (sample: (Float, battle.SceneSample)) -> match sample {
                 (t, sc) -> {
                     let f = if (sideEq(side, SidePlayer)) sc.scPlayer else sc.scEnemy;
-                    let p = sampleSvgPose(m.cmPoseLib, mTl, side, t, f.fsVisual.avStyle, f.fsVisual.avWeapon, f.fsFrameId, false, clockMs - (elapsed - t));
-                    anchors(p, f)
+                    anchors(sampleSvgPose(m.cmPoseLib, mTl, side, t, f.fsVisual.avStyle, f.fsVisual.avWeapon, f.fsFrameId, false, clockMs - (elapsed - t)), f)
                 },
             };
-            let (h0, p0) = anchors(pose, fig);
-            let (h1, p1) = priorAnchors(near);
-            let (h2, p2) = priorAnchors(mid);
+            let (h0, p0) = anchors(pose, fig); let (h1, p1) = priorAnchors(near); let (h2, p2) = priorAnchors(mid);
             let hairAngles = if (hair) {
-                let (h3, _) = priorAnchors(far);
-                let v1 = h0 - h1;
-                let v2 = h1 - h2;
-                let v3 = h2 - h3;
+                let (h3, _) = priorAnchors(far); let v1 = h0 - h1; let v2 = h1 - h2; let v3 = h2 - h3;
                 let tilt = sign * fig.fsAngle;
-                // The upper lock reacts first. The tip catches up later and
-                // passes through rest as the older impulse decays.
                 let bend = (drive: Float) -> atan2(drive, 39.0) * (if (drive >= 0.0) 48.0 else 24.0) - tilt;
-                (bend(1.25 * v1 + 0.22 * v2 - 0.23 * v3),
-                 bend(0.24 * v1 + 1.05 * v2 - 0.18 * v3))
+                (bend(1.25 * v1 + 0.22 * v2 - 0.23 * v3), bend(0.24 * v1 + 1.05 * v2 - 0.18 * v3))
             } else (0.0, 0.0);
-            let tassel = if (hasTassel) {
-                let d1 = p0 - p1;
-                let d2 = p0 - p2;
-                (clampFloat(-66.0, 66.0, d1 * 1.4), clampFloat(-82.0, 82.0, d1 * 0.36 + d2 * 0.86))
-            } else (0.0, 0.0);
+            let tassel = if (hasTassel) (clampFloat(-66.0, 66.0, (p0 - p1) * 1.4), clampFloat(-82.0, 82.0, (p0 - p1) * 0.36 + (p0 - p2) * 0.86)) else (0.0, 0.0);
             (hairAngles, tassel)
-        }
-    };
+        };
     let (eHair, eTassel) = attachmentAngles(SideEnemy, ePose, eFig, eHasHair, eHasTassel);
     let (pHair, pTassel) = attachmentAngles(SidePlayer, pPose, pFig, pHasHair, pHasTassel);
     let hairClock = if (reduced) 0.0 else if (optIsSome(mTl)) elapsed else clockMs;
     drawInkActor(dl, ex, ey, 0.0 - fitScale, eFig.fsAngle, eFill, outlineCol, eFig.fsFlash, eFig.fsAlpha, ePose, eFig.fsVisual.avWeapon, eProf, lookStyle, eHair, eTassel, hairClock + 360.0);
     drawInkActor(dl, px, py, fitScale, pFig.fsAngle, pFill, outlineCol, pFig.fsFlash, pFig.fsAlpha, pPose, pFig.fsVisual.avWeapon, pProf, lookStyle, pHair, pTassel, hairClock);
 
-    // Tapered slash ribbon (`OP_RIBBON`), parry guard ring & focus aura
+    // Tapered slash ribbon, parry guard ring & focus aura
     match mTl {
         None -> (),
         Some(tl) -> {
             let actorIsP = sideEq(tl.tlActorSide, SidePlayer);
             let aWeapon = if (actorIsP) pFig.fsVisual.avWeapon else eFig.fsVisual.avWeapon;
             let aPose = if (actorIsP) pPose else ePose;
-            let ax = if (actorIsP) px else ex;
-            let ay = if (actorIsP) py else ey;
+            let ax = if (actorIsP) px else ex; let ay = if (actorIsP) py else ey;
             let sgn = if (actorIsP) fitScale else 0.0 - fitScale;
             let pin = reachPointAt(tl, visualTimeAt(tl, elapsed));
-            let (tipLx, tipLy) =
-                if (pinEq(pin, PinFoot)) aPose.spFoot
-                else if (pinEq(pin, PinHand)) aPose.spHand
-                else weaponTipOf(aPose, aWeapon);
-            let tipWx = ax + sgn * tipLx;
-            let tipWy = ay + absFloat(fitScale) * tipLy;
-            let (shLx, shLy) = aPose.spShoulder;
-            let shWx = ax + sgn * shLx;
-            let shWy = ay + absFloat(fitScale) * shLy;
-
+            let (tipLx, tipLy) = if (pinEq(pin, PinFoot)) aPose.spFoot else if (pinEq(pin, PinHand)) aPose.spHand else weaponTipOf(aPose, aWeapon);
+            let tipWx = ax + sgn * tipLx; let tipWy = ay + absFloat(fitScale) * tipLy;
+            let (shLx, shLy) = aPose.spShoulder; let shWx = ax + sgn * shLx; let shWy = ay + absFloat(fitScale) * shLy;
             if (scene.scTrail > 0.04) {
                 let midX = (shWx + tipWx) * 0.5 + (if (actorIsP) 18.0 else -18.0) * fitScale;
-                let midY = minFloat(shWy, tipWy) - 24.0 * fitScale;
-                let col =
-                    if (inv) colPaper
-                    else if (tl.tlStaging.spForce >= 0.85) colCinnabar
-                    else colJadeBright;
-                drawRibbon(
-                    dl,
-                    [(shWx, shWy, 4.0 * fitScale), (midX, midY, 8.5 * fitScale), (tipWx, tipWy, 12.5 * fitScale)],
-                    col,
-                    scene.scTrail * 0.92
-                )
+                let col = if (inv) colPaper else if (tl.tlStaging.spForce >= 0.85) colCinnabar else colJadeBright;
+                drawRibbon(dl, [(shWx, shWy, 4.0 * fitScale), (midX, minFloat(shWy, tipWy) - 24.0 * fitScale, 8.5 * fitScale), (tipWx, tipWy, 12.5 * fitScale)], col, scene.scTrail * 0.92)
             } else ();
-
             let (cx0, cy0) = scene.scContact;
-            let cWx = stageCx + cx0 * fitScale;
-            let cWy = floorAt(cx0) + cy0 * fitScale;
-            if (scene.scGuard > 0.04) {
-                drawCircle(dl, cWx, cWy, (18.0 + (1.0 - scene.scGuard) * 26.0) * fitScale, 0, withAlpha(colGold, scene.scGuard), 2.6)
-            } else ();
-            if (scene.scAura > 0.04) {
-                let ux = if (actorIsP) px else ex;
-                let aFill = withAlpha(colJadeBright, scene.scAura * 0.28);
-                let aStrk = withAlpha(colGreen, scene.scAura * 0.55);
-                drawCircle(dl, ux, groundY - 58.0 * fitScale, 44.0 * fitScale, aFill, aStrk, 1.6)
-            } else ()
+            if (scene.scGuard > 0.04) drawCircle(dl, stageCx + cx0 * fitScale, floorAt(cx0) + cy0 * fitScale, (18.0 + (1.0 - scene.scGuard) * 26.0) * fitScale, 0, withAlpha(colGold, scene.scGuard), 2.6) else ();
+            if (scene.scAura > 0.04) drawCircle(dl, if (actorIsP) px else ex, groundY - 58.0 * fitScale, 44.0 * fitScale, withAlpha(colJadeBright, scene.scAura * 0.28), withAlpha(colGreen, scene.scAura * 0.55), 1.6) else ()
         },
     };
 
     // Shockwave & ink particles
-    let fx = m.cmFx;
-    let shockAge = cellGet(fx.fxShockAge);
-    let shockPower = cellGet(fx.fxShockPower);
+    let fx = m.cmFx; let shockAge = cellGet(fx.fxShockAge); let shockPower = cellGet(fx.fxShockPower);
     if (!reduced && shockAge < 0.44 && shockPower > 0.05) {
-        let age = shockAge;
-        let pwr = minFloat(1.2, shockPower);
-        let (su, sv) = cellGet(fx.fxShockPos);
-        let sx = stageCx + su * fitScale;
-        let sy = floorAt(su) + sv * fitScale;
-        let rad1 = (18.0 + age * 260.0) * fitScale;
-        let rad2 = (10.0 + age * 180.0) * fitScale;
-        let al1 = maxFloat(0.0, 1.0 - age / 0.44) * 0.45 * pwr;
-        let al2 = maxFloat(0.0, 1.0 - age / 0.34) * 0.28 * pwr;
-        let col1 = if (inv) colPaper else colCinnabar;
-        let col2 = if (inv) hexColor("#d6cab2") else colGold;
-        drawCircle(dl, sx, sy, rad1, 0, withAlpha(col1, al1), 2.0);
-        drawCircle(dl, sx, sy, rad2, 0, withAlpha(col2, al2), 1.2)
+        let pwr = minFloat(1.2, shockPower); let (su, sv) = cellGet(fx.fxShockPos);
+        let sx = stageCx + su * fitScale; let sy = floorAt(su) + sv * fitScale;
+        drawCircle(dl, sx, sy, (18.0 + shockAge * 260.0) * fitScale, 0, withAlpha(if (inv) colPaper else colCinnabar, maxFloat(0.0, 1.0 - shockAge / 0.44) * 0.45 * pwr), 2.0);
+        drawCircle(dl, sx, sy, (10.0 + shockAge * 180.0) * fitScale, 0, withAlpha(if (inv) hexColor("#d6cab2") else colGold, maxFloat(0.0, 1.0 - shockAge / 0.34) * 0.28 * pwr), 1.2)
     } else ();
-
     forEach(cellGet(fx.fxParticles), (p) -> {
         let al = maxFloat(0.0, 1.0 - p.ipLife / maxFloat(0.01, p.ipMaxLife));
-        let rad = p.ipRadius * (0.55 + 0.45 * al);
-        drawCircle(dl, stageCx + p.ipX * fitScale, floorAt(p.ipX) + p.ipY * fitScale, rad * fitScale, withAlpha(hexColor(p.ipColor), al), 0, 0.0)
+        drawCircle(dl, stageCx + p.ipX * fitScale, floorAt(p.ipX) + p.ipY * fitScale, p.ipRadius * (0.55 + 0.45 * al) * fitScale, withAlpha(hexColor(p.ipColor), al), 0, 0.0)
     });
 
     // Move Stamp Seal, Floating Damage Callout & Settlement Seal
@@ -1025,70 +581,42 @@ pub def renderBattleStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: ClientMo
                 drawText(dl, ox + w * 0.5, groundY - 70.0 * fitScale, fontSerif(42.0, 700), AlignCenter, withAlpha(colPaper, al), tl.tlLabel)
             } else {
                 if (tl.tlKind != "effect_tick") {
-                    let lbl = tl.tlLabel;
-                    let bw = maxFloat(118.0, intToFloat(utf8CharCount(lbl)) * 18.5 + 40.0);
-                    let hasTopEffs = match mSnap {
-                        Some(bs) -> !prelude.listIsEmpty(bs.bsPlayer.cbEffects) || !prelude.listIsEmpty(bs.bsEnemy.cbEffects),
-                        None -> false,
-                    };
-                    let bannerY = oy + (
-                        if (isMobile) (if (hasTopEffs) 142.0 else 122.0)
-                        else (if (hasTopEffs) 120.0 else 100.0)
-                    );
+                    let bw = maxFloat(118.0, intToFloat(utf8CharCount(tl.tlLabel)) * 18.5 + 40.0);
+                    let hasTopEffs = match mSnap { Some(bs) -> !prelude.listIsEmpty(bs.bsPlayer.cbEffects) || !prelude.listIsEmpty(bs.bsEnemy.cbEffects), None -> false };
+                    let bannerY = oy + (if (isMobile) (if (hasTopEffs) 142.0 else 122.0) else (if (hasTopEffs) 120.0 else 100.0));
                     drawRect(dl, rect(ox + w * 0.5 - bw * 0.5, bannerY, bw, 34.0), 3.0, withAlpha(colPaperLight, 0.95), colCinnabar, 1.5);
-                    drawText(dl, ox + w * 0.5, bannerY + 23.0, fontSerif(15.5, 700), AlignCenter, colInkDark, "「" + lbl + "」")
+                    drawText(dl, ox + w * 0.5, bannerY + 23.0, fontSerif(15.5, 700), AlignCenter, colInkDark, "「" + tl.tlLabel + "」")
                 } else ();
-
                 let hIdx = scene.scHitIndex;
-                let curFloat =
-                    if (hIdx >= 0 && hIdx < listLen(tl.tlHits)) {
-                        match std.list.listNth(tl.tlHits, hIdx) {
-                            Some(rh) -> rh.rhFloatText,
-                            None -> tl.tlFloatText,
-                        }
-                    } else tl.tlFloatText;
+                let curFloat = if (hIdx >= 0 && hIdx < listLen(tl.tlHits)) match std.list.listNth(tl.tlHits, hIdx) { Some(rh) -> rh.rhFloatText, None -> tl.tlFloatText } else tl.tlFloatText;
                 if (scene.scTextAlpha > 0.03 && strLen(curFloat) > 0) {
                     let playerTarget = sideEq(tl.tlTargetSide, SidePlayer);
-                    let tx = if (playerTarget) px else ex;
                     let (_, headY) = if (playerTarget) pPose.spHead else ePose.spHead;
-                    let targetY = if (playerTarget) py else ey;
-                    let ty = minFloat(groundY - 122.0 * fitScale, targetY + (headY - 23.0) * fitScale) - scene.scTextLift * fitScale;
+                    let ty = minFloat(groundY - 122.0 * fitScale, (if (playerTarget) py else ey) + (headY - 23.0) * fitScale) - scene.scTextLift * fitScale;
                     let fCol = match tl.tlResult {
-                        ResParry -> colGold,
-                        ResDodge -> colJadeBright,
-                        ResEffect -> colGreen,
+                        ResParry -> colGold, ResDodge -> colJadeBright, ResEffect -> colGreen,
                         ResHit -> if (inv) hexColor("#ffdf9e") else if (sideEq(tl.tlTargetSide, SideEnemy)) colCinnabar else hexColor("#8f1f16"),
                     };
-                    drawText(dl, tx, ty, fontSans(22.0 * scene.scTextScale, 700), AlignCenter, withAlpha(fCol, scene.scTextAlpha), curFloat)
+                    drawText(dl, if (playerTarget) px else ex, ty, fontSans(22.0 * scene.scTextScale, 700), AlignCenter, withAlpha(fCol, scene.scTextAlpha), curFloat)
                 } else ()
             },
     };
     Nil
 }
 
-// ============================================================================
 // 6. Pose Sheet Inspector Grid (`/pose-sheet.html`)
-// ============================================================================
-
 pub def viewPoseSheet(_vp: Rect, m: ClientModel): Element ClientMsg =
     canvasStage([fillSpace()], (r, _ptr, dl) -> {
-        let w = r.rw;
-        let h = r.rh;
         let pids = allPoseIds(m.cmPoseLib);
-        let cols = maxInt(2, floorInt((w - 40.0) / 176.0));
-        let cellW = (w - 40.0) / intToFloat(cols);
-        let cellH = 168.0;
-        drawText(dl, r.rx + w * 0.5, r.ry + 42.0, fontSerif(18.0, 700), AlignCenter, colInkDark,
+        let cols = maxInt(2, floorInt((r.rw - 40.0) / 176.0)); let cellW = (r.rw - 40.0) / intToFloat(cols);
+        drawText(dl, r.rx + r.rw * 0.5, r.ry + 42.0, fontSerif(18.0, 700), AlignCenter, colInkDark,
             "听风录 · 宣纸剪影姿势总览（svg-poses.json 共 " + intToStr(listLen(pids)) + " 式）");
         forEachIdx(pids, (idx, pid) -> {
-            let colIdx = idx % cols;
-            let rowIdx = idx / cols;
-            let cx = r.rx + 20.0 + intToFloat(colIdx) * cellW + cellW * 0.5;
-            let cy = r.ry + 72.0 + intToFloat(rowIdx) * cellH + 126.0;
-            let pose = svgPose(m.cmPoseLib, pid, StyleSword);
+            let cx = r.rx + 20.0 + intToFloat(idx % cols) * cellW + cellW * 0.5;
+            let cy = r.ry + 72.0 + intToFloat(idx / cols) * 168.0 + 126.0;
             drawRect(dl, rect(cx - cellW * 0.46, cy - 118.0, cellW * 0.92, 150.0), 3.0, withAlpha(colPaper, 0.96), hexColor("#c8bca4"), 1.1);
             drawLine(dl, cx - cellW * 0.36, cy, cx + cellW * 0.36, cy, 1.2, withAlpha(colDust, 0.55), false);
-            drawInkActor(dl, cx, cy, 0.58, 0.0, hexColor("#1e2320"), colPaper, 0.0, 1.0, pose, WeaponJian, ProfileFemale, cellGet(m.cmVp.vpLookStyle), (0.0, 0.0), (0.0, 0.0), 0.0);
+            drawInkActor(dl, cx, cy, 0.58, 0.0, hexColor("#1e2320"), colPaper, 0.0, 1.0, svgPose(m.cmPoseLib, pid, StyleSword), WeaponJian, ProfileFemale, cellGet(m.cmVp.vpLookStyle), (0.0, 0.0), (0.0, 0.0), 0.0);
             drawText(dl, cx, cy + 22.0, fontSans(11.5, 600), AlignCenter, hexColor("#3d352c"), pid)
         });
         Nil

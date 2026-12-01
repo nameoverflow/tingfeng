@@ -7,11 +7,14 @@ BUILD_DIR := $(ROOT_DIR)/server/build
 BIN := $(BUILD_DIR)/tingfeng-server
 SRCS := $(wildcard $(ROOT_DIR)/server/src/*.gsa) $(ROOT_DIR)/server/geisha.toml
 
-.PHONY: all build test run clean
+.PHONY: all content build test run clean
 
 all: build
 
-build: $(BIN)
+content:
+	@node "$(ROOT_DIR)/scripts/compile-content.mjs"
+
+build: content $(BIN)
 
 $(BIN): $(SRCS)
 	@if [ -z "$(GEISHA)" ] || [ ! -x "$(GEISHA)" ]; then \
