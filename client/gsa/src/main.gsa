@@ -179,6 +179,8 @@ def updateTingfengInner(msg: ClientMsg, m0: ClientModel): (ClientModel, Cmd Clie
                     wvStoryQueue: wv0.wvStoryQueue,
                     wvStoryDelayRemMs: wv0.wvStoryDelayRemMs,
                     wvTransitionBanner: wv0.wvTransitionBanner,
+                    wvPendingMapOverview: wv0.wvPendingMapOverview,
+                    wvMapSwitchRemMs: wv0.wvMapSwitchRemMs,
                 }
             ));
             let payload = encodeAuthLogin(

@@ -28,7 +28,7 @@ use protocol.{
     PlayerAction, ActGo, ActTalk, ActAttack, ActPerform, ActPractice, ActLearn,
     ActStudy, ActResearch, ActMeditate, ActEnable, ActBuy, ActUse, ActSay, ActOther,
     CreationBonus, emptyBonus, CreationOption, CreationConfig, CreationChoice, MkCreationChoice,
-    RoomChar, RoomExit, MapRoom, MapOverview, MkMapOverview,
+    RoomChar, RoomExit, MapRoom, MapEdge, MapOverview, MkMapOverview,
     EffectInfo, ActiveSkillInfo, CombatantInfo, MkCombatantInfo, BattleSnap, MkBattleSnap,
     CombatResult, ResHit, ResDodge, ResParry, ResEffect, combatResEq, parseCombatResult,
     CombatEvt, MkCombatEvt, SkillFailReason, FailNeedAp, FailNeedQi, FailCooldown, FailMissingStatus, FailUnavailable,
@@ -213,6 +213,8 @@ pub data WorldView {
         wvStoryQueue: List ServerMsg,
         wvStoryDelayRemMs: Float,
         wvTransitionBanner: Option (String, Float),
+        wvPendingMapOverview: Option MapOverview,
+        wvMapSwitchRemMs: Float,
     },
 }
 
@@ -567,6 +569,8 @@ pub def initClientModel(
         wvStoryQueue: Nil,
         wvStoryDelayRemMs: 0.0,
         wvTransitionBanner: None,
+        wvPendingMapOverview: None,
+        wvMapSwitchRemMs: 0.0,
     },
     cmHero: MkHeroSheets {
         hsStats: defaultStats(),
@@ -1070,7 +1074,18 @@ def setWorldStoryQueue(m: ClientModel, q: List ServerMsg, remMs: Float): ClientM
         wvMapOverview: wv.wvMapOverview, wvMapCache: wv.wvMapCache,
         wvRequestedInit: wv.wvRequestedInit, wvStoryActive: wv.wvStoryActive,
         wvStoryQueue: q, wvStoryDelayRemMs: remMs, wvTransitionBanner: wv.wvTransitionBanner,
+        wvPendingMapOverview: wv.wvPendingMapOverview, wvMapSwitchRemMs: wv.wvMapSwitchRemMs,
     })
+}
+
+def findPortalEdgePos(mo: MapOverview, destRoomName: String): Option (Int, Int) = {
+    let curP = mo.moCurrentPos;
+    let isCrossFromCur = (e: MapEdge) ->
+        e.meFrom == curP && strLen(e.meToMapId) > 0 && e.meToMapId != mo.moMapId;
+    match listFind(mo.moEdges, (e) -> isCrossFromCur(e) && e.meToRoomName == destRoomName) {
+        Some(e) -> Some(e.meTo),
+        None -> None,
+    }
 }
 
 def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
@@ -1145,15 +1160,35 @@ def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
             let wv0 = m0.cmWorld;
             let au0 = m0.cmAuth;
             let ui0 = m0.cmUi;
+            let portalGlidePos = match wv0.wvMapOverview {
+                Some(oldMo) if (!m0.cmVp.vpReducedMotion) ->
+                    if (switchedMap || optIsNone(findInMo(oldMo))) findPortalEdgePos(oldMo, rName)
+                    else None,
+                _ -> None,
+            };
+            let (dispMo, pendMo, switchRemMs, snapImmediate) = match (wv0.wvMapOverview, portalGlidePos) {
+                (Some(oldMo), Some(pPos)) -> (
+                    Some(MkMapOverview {
+                        moMapId: oldMo.moMapId, moMapName: oldMo.moMapName,
+                        moCurrentPos: pPos, moRooms: oldMo.moRooms, moEdges: oldMo.moEdges,
+                    }),
+                    if (switchedMap) nextMo else None,
+                    260.0,
+                    false
+                ),
+                _ -> (nextMo, None, 0.0, switchedMap),
+            };
             let mBase = markDirty(withUi(
                 withAuth(
                     withWorld(m0, MkWorldView {
                         wvRoomName: rName, wvRoomDesc: rDesc,
                         wvRoomChars: chars, wvRoomExits: exits,
-                        wvMapOverview: nextMo, wvMapCache: wv0.wvMapCache,
+                        wvMapOverview: dispMo, wvMapCache: wv0.wvMapCache,
                         wvRequestedInit: true, wvStoryActive: wv0.wvStoryActive,
                         wvStoryQueue: wv0.wvStoryQueue, wvStoryDelayRemMs: wv0.wvStoryDelayRemMs,
                         wvTransitionBanner: wv0.wvTransitionBanner,
+                        wvPendingMapOverview: pendMo,
+                        wvMapSwitchRemMs: switchRemMs,
                     }),
                     MkAuthState {
                         auConnected: true, auConnecting: false,
@@ -1174,7 +1209,7 @@ def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
                 }
             ));
             let m1 = updateCameraTarget(mBase);
-            let m2 = if (switchedMap) snapCamToTarget(m1) else m1;
+            let m2 = if (snapImmediate) snapCamToTarget(m1) else m1;
             put(m2) *>>
             (if (!wv0.wvRequestedInit) {
                 emitCmds([
@@ -1197,15 +1232,30 @@ def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
             let mapChanged = optIsNone(m0.cmWorld.wvMapOverview) || prevId != mo.moMapId;
             let wv0 = m0.cmWorld;
             let cacheNext = mapInsert(wv0.wvMapCache, mo.moMapId, mo);
-            let m1 = updateCameraTarget(markDirty(withWorld(m0, MkWorldView {
-                wvRoomName: wv0.wvRoomName, wvRoomDesc: wv0.wvRoomDesc,
-                wvRoomChars: wv0.wvRoomChars, wvRoomExits: wv0.wvRoomExits,
-                wvMapOverview: Some(mo), wvMapCache: cacheNext,
-                wvRequestedInit: wv0.wvRequestedInit, wvStoryActive: wv0.wvStoryActive,
-                wvStoryQueue: wv0.wvStoryQueue, wvStoryDelayRemMs: wv0.wvStoryDelayRemMs,
-                wvTransitionBanner: wv0.wvTransitionBanner,
-            })));
-            put(if (mapChanged) snapCamToTarget(m1) else m1)
+            if (mapChanged && wv0.wvMapSwitchRemMs > 0.0) {
+                put(withWorld(m0, MkWorldView {
+                    wvRoomName: wv0.wvRoomName, wvRoomDesc: wv0.wvRoomDesc,
+                    wvRoomChars: wv0.wvRoomChars, wvRoomExits: wv0.wvRoomExits,
+                    wvMapOverview: wv0.wvMapOverview, wvMapCache: cacheNext,
+                    wvRequestedInit: wv0.wvRequestedInit, wvStoryActive: wv0.wvStoryActive,
+                    wvStoryQueue: wv0.wvStoryQueue, wvStoryDelayRemMs: wv0.wvStoryDelayRemMs,
+                    wvTransitionBanner: wv0.wvTransitionBanner,
+                    wvPendingMapOverview: Some(mo),
+                    wvMapSwitchRemMs: wv0.wvMapSwitchRemMs,
+                }))
+            } else {
+                let m1 = updateCameraTarget(markDirty(withWorld(m0, MkWorldView {
+                    wvRoomName: wv0.wvRoomName, wvRoomDesc: wv0.wvRoomDesc,
+                    wvRoomChars: wv0.wvRoomChars, wvRoomExits: wv0.wvRoomExits,
+                    wvMapOverview: Some(mo), wvMapCache: cacheNext,
+                    wvRequestedInit: wv0.wvRequestedInit, wvStoryActive: wv0.wvStoryActive,
+                    wvStoryQueue: wv0.wvStoryQueue, wvStoryDelayRemMs: wv0.wvStoryDelayRemMs,
+                    wvTransitionBanner: wv0.wvTransitionBanner,
+                    wvPendingMapOverview: None,
+                    wvMapSwitchRemMs: 0.0,
+                })));
+                put(if (mapChanged) snapCamToTarget(m1) else m1)
+            }
         },
         SmAttack(atk, dfd) -> {
             let txt = atk + (if (isZh(m0.cmVp.vpLocale)) " 对 " else " attacks ") + dfd + "！";
@@ -1348,6 +1398,8 @@ def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
                 wvRequestedInit: wv0.wvRequestedInit, wvStoryActive: active,
                 wvStoryQueue: wv0.wvStoryQueue, wvStoryDelayRemMs: wv0.wvStoryDelayRemMs,
                 wvTransitionBanner: wv0.wvTransitionBanner,
+                wvPendingMapOverview: wv0.wvPendingMapOverview,
+                wvMapSwitchRemMs: wv0.wvMapSwitchRemMs,
             })))
         },
         SmStoryDelay(ms) ->
@@ -1362,6 +1414,8 @@ def applyServerMessageNowM(msg: ServerMsg): ClientM Void =
                 wvRequestedInit: wv0.wvRequestedInit, wvStoryActive: wv0.wvStoryActive,
                 wvStoryQueue: wv0.wvStoryQueue, wvStoryDelayRemMs: wv0.wvStoryDelayRemMs,
                 wvTransitionBanner: Some((txt, intToFloat(maxInt(800, durMs)))),
+                wvPendingMapOverview: wv0.wvPendingMapOverview,
+                wvMapSwitchRemMs: wv0.wvMapSwitchRemMs,
             });
             put(pushLog("story", "—— " + txt + " ——", m1))
         },
@@ -1781,6 +1835,17 @@ pub def stepClientFrame(rawDtMs: Float, rawW: Float, rawH: Float, m0: ClientMode
     let cx1 = cA.camX + (cA.targetCamX - cA.camX) * camAlpha;
     let cy1 = cA.camY + (cA.targetCamY - cA.camY) * camAlpha;
     let camMoving = absFloat(cA.targetCamX - cx1) > 0.05 || absFloat(cA.targetCamY - cy1) > 0.05;
+    let switchRem1 = if (wvA.wvMapSwitchRemMs > 0.0) maxFloat(0.0, wvA.wvMapSwitchRemMs - dtMs) else 0.0;
+    let switchReady = wvA.wvMapSwitchRemMs > 0.0 && (switchRem1 <= 0.0 || !camMoving);
+    let (nextMoOut, nextPendOut, nextSwitchRem, cxOut, cyOut, txOut, tyOut, mapSwitchedNow) =
+        match (switchReady, wvA.wvPendingMapOverview) {
+            (true, Some(pendMo)) -> {
+                let (nx, ny) = worldPosFromGrid(pendMo.moCurrentPos);
+                (Some(pendMo), None, 0.0, nx, ny, nx, ny, true)
+            },
+            (true, None) -> (wvA.wvMapOverview, None, 0.0, cx1, cy1, cA.targetCamX, cA.targetCamY, false),
+            _ -> (wvA.wvMapOverview, wvA.wvPendingMapOverview, switchRem1, cx1, cy1, cA.targetCamX, cA.targetCamY, false),
+        };
     let mOut = withFx(
         withWorld(
             withCam(
@@ -1791,18 +1856,20 @@ pub def stepClientFrame(rawDtMs: Float, rawW: Float, rawH: Float, m0: ClientMode
                     vpLastSyncTickMs: nextSyncTick, vpWasmStepMs: vpA.vpWasmStepMs, vpDrawCmdCount: vpA.vpDrawCmdCount,
                 }),
                 MkCameraState {
-                    camX: cx1, camY: cy1,
-                    targetCamX: cA.targetCamX, targetCamY: cA.targetCamY,
+                    camX: cxOut, camY: cyOut,
+                    targetCamX: txOut, targetCamY: tyOut,
                     panX: cA.panX, panY: cA.panY, mapZoom: cA.mapZoom,
                 }
             ),
             MkWorldView {
                 wvRoomName: wvA.wvRoomName, wvRoomDesc: wvA.wvRoomDesc,
                 wvRoomChars: wvA.wvRoomChars, wvRoomExits: wvA.wvRoomExits,
-                wvMapOverview: wvA.wvMapOverview, wvMapCache: wvA.wvMapCache,
+                wvMapOverview: nextMoOut, wvMapCache: wvA.wvMapCache,
                 wvRequestedInit: wvA.wvRequestedInit, wvStoryActive: wvA.wvStoryActive,
                 wvStoryQueue: wvA.wvStoryQueue, wvStoryDelayRemMs: wvA.wvStoryDelayRemMs,
                 wvTransitionBanner: nextBanner,
+                wvPendingMapOverview: nextPendOut,
+                wvMapSwitchRemMs: nextSwitchRem,
             }
         ),
         MkBattleFxState {
@@ -1826,7 +1893,7 @@ pub def stepClientFrame(rawDtMs: Float, rawW: Float, rawH: Float, m0: ClientMode
     let frameAnim =
         timelineActive || trailMoving || apMoving || flashActive
             || bannerActive || particlesActive || shockActive
-            || tickSyncDue || camMoving;
+            || tickSyncDue || camMoving || wvA.wvMapSwitchRemMs > 0.0 || mapSwitchedNow;
     let finalM = if (frameAnim) markDirty(mOut) else mOut;
     (finalM, cmds)
 }
@@ -2561,6 +2628,8 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                         wvRequestedInit: false, wvStoryActive: wv.wvStoryActive,
                         wvStoryQueue: wv.wvStoryQueue, wvStoryDelayRemMs: wv.wvStoryDelayRemMs,
                         wvTransitionBanner: wv.wvTransitionBanner,
+                        wvPendingMapOverview: wv.wvPendingMapOverview,
+                        wvMapSwitchRemMs: wv.wvMapSwitchRemMs,
                     }
                 ));
                 (m1, [CmdSaveLocal("tingfeng.lastUsername", u), CmdConnectWs(u, pass, None)])
@@ -2614,6 +2683,8 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m0: ClientModel): (
                         wvRequestedInit: false, wvStoryActive: wv.wvStoryActive,
                         wvStoryQueue: wv.wvStoryQueue, wvStoryDelayRemMs: wv.wvStoryDelayRemMs,
                         wvTransitionBanner: wv.wvTransitionBanner,
+                        wvPendingMapOverview: wv.wvPendingMapOverview,
+                        wvMapSwitchRemMs: wv.wvMapSwitchRemMs,
                     }
                 ));
                 (m1, [CmdSaveLocal("tingfeng.lastUsername", u), CmdConnectWs(u, pass, Some(au.auCreateChoice))])
@@ -2887,6 +2958,8 @@ pub def handleLabCommand(
                             wvRequestedInit: wv.wvRequestedInit, wvStoryActive: wv.wvStoryActive,
                             wvStoryQueue: wv.wvStoryQueue, wvStoryDelayRemMs: wv.wvStoryDelayRemMs,
                             wvTransitionBanner: wv.wvTransitionBanner,
+                            wvPendingMapOverview: wv.wvPendingMapOverview,
+                            wvMapSwitchRemMs: wv.wvMapSwitchRemMs,
                         }
                     ),
                     MkBattleStateView {
