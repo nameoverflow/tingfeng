@@ -501,8 +501,8 @@ async function boot() {
         )
       );
     },
-    onAfterFrame: () => {
-      if (stageProbe) pullLabState();
+    onAfterFrame: (rendered) => {
+      if (rendered && stageProbe) pullLabState();
     },
   });
 

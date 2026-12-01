@@ -8,7 +8,7 @@ use std.codec.{
     object, (:=),
     Decoder, run, makeErr
 }
-use std.json.{parse, stringify}
+use json.{parse, stringify}
 use prelude.{
     Ord, Ordering, Lt, EqOrd, Gt, compare,
     Semigroup, (<+>), Monoid, empty,

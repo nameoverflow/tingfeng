@@ -4,7 +4,8 @@ entry = "src/main.gsa"
 tests = ["tests/spec.gsa"]
 
 [deps]
-crema = { git = "github.com/geisha-lang/crema", version = "0.3.0" }
+crema = { git = "github.com/geisha-lang/crema", version = "0.3.1" }
+json = { git = "github.com/geisha-lang/json.gsa", version = "0.1.0" }
 
 [target.wasm32]
 exports = [

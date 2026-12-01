@@ -4,6 +4,20 @@ version = 2
 [[pkg]]
 name = "crema"
 url = "github.com/geisha-lang/crema"
-version = "0.3.0"
-rev = "13bbeb573f15176995f8b5151eab43024308037c"
-sha256 = "de4c7770796182f7d56aed7c87abd1d95deb7a506ebe3e991386416d12849308"
+version = "0.3.1"
+rev = "18db0bc8f1d16ba6ecad7193181a67ae8c3c5d5a"
+sha256 = "962c255b89fdeb725059c2a75106bdcae8debfa99a5d2591d6e65a8ad24ce5c2"
+
+[[pkg]]
+name = "json"
+url = "github.com/geisha-lang/json.gsa"
+version = "0.1.0"
+rev = "7bcfb4ff961c0d047698ec7e728464fe5f140efa"
+sha256 = "09e36063b9dacd3fc4f1d22d039a86bf3bc0c799d408de83f31c52936b7c39a4"
+
+[[pkg]]
+name = "parsec"
+url = "github.com/geisha-lang/parsec.gsa"
+version = "0.3.1"
+rev = "e71eade57792047375b992c7bca21868971b8ca3"
+sha256 = "d940111c343c66d5aa55277bc5648c40090ec39e7bfdfba970c4634014111c46"

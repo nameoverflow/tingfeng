@@ -4,7 +4,7 @@ use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.list.{listRev, listMap}
 use std.codec.{Value, VObj}
-use std.json.parse
+use json.parse
 use prelude.{listIsEmpty, listFilterMap, listConcatMap}
 use ordmap.{OrdMap, mapEmpty, mapSingleton, mapLookup, mapLookupOr, mapKeys, mapFromList}
 use protocol.{

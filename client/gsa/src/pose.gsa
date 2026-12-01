@@ -4,7 +4,7 @@ use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.list.{listLen, listRev, listAppend, listMap}
 use std.codec.{Value, VNull, VStr, VArr, VObj}
-use std.json.parse
+use json.parse
 use prelude.{
     Ord, Ordering, compare,
     sin, cos, acos, atan2, sqrt, degToRad,

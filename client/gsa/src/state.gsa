@@ -6,7 +6,7 @@ use std.option.{Option, Some, None}
 use std.list.{listLen, listAppend, listMap, listRev}
 use std.str.{intToStr, strStartsWith, strEndsWith, strJoin, strSplitChar}
 use std.codec.{Value, VNull, object, (:=)}
-use std.json.stringify
+use json.stringify
 use prelude.{
     Functor, fmap, (<$>),
     Applicative, pure, ap, (<*>),
