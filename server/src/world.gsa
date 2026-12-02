@@ -100,6 +100,14 @@ def validateCharacter(wrld: World, ch: Character): List String =
         (itemId, price) -> checkWhen(!mapContains(wrld.items, itemId), "character " + ch.charId + " shop references missing item " + itemId)
             <+> checkWhen(price <= 0, "character " + ch.charId + " shop has non-positive price for " + itemId),
     })
+    <+> match ch.charNpc.charDrops {
+        None -> Nil,
+        Some(dr) -> checkWhen(dr.dropsMoneyMin < 0 || dr.dropsMoneyMax < dr.dropsMoneyMin, "character " + ch.charId + " drops has invalid money range")
+            <+> foldMapList(dr.dropsItems, (di) ->
+                checkWhen(!mapContains(wrld.items, di.dropItemId), "character " + ch.charId + " drops references missing item " + di.dropItemId)
+                <+> checkWhen(di.dropChance <= 0 || di.dropChance > 100, "character " + ch.charId + " drop " + di.dropItemId + " has chance outside 1..100")
+                <+> checkWhen(di.dropMin <= 0 || di.dropMax < di.dropMin, "character " + ch.charId + " drop " + di.dropItemId + " has invalid amount range")),
+    }
 
 def validateCombatActionTiming(t: CombatActionTiming): List String =
     checkWhen(t.combatActionTimingApproachMs < 0, "combat action " + t.combatActionTimingId + " has a negative approach duration")

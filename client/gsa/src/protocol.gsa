@@ -42,7 +42,7 @@ pub data PlayerAction {
     ActGo(Direction), ActTalk(String), ActAttack(String), ActPerform(String), ActTrain(String),
     ActPractice(String, Int), ActLearn(String, String, Int), ActStudy(String, Int), ActResearch(String, Int),
     ActMeditate(Int, Int), ActEnable(String, String), ActPrepare(String, String), ActEquip(String),
-    ActUnequip(String), ActBuy(Option String, String), ActUse(String), ActSay(String), ActOther(String),
+    ActUnequip(String), ActBuy(Option String, String), ActSell(Option String, String, Int), ActUse(String), ActSay(String), ActOther(String),
 }
 
 pub data CreationBonus { cbStrength: Int, cbAgilityValue: Int, cbVitality: Int, cbMaxQiBonus: Int, cbAppearance: Int }
@@ -92,6 +92,8 @@ def encodeActionBody(act: PlayerAction): Value = match act {
     ActUnequip(slot) -> object(["unequip" := slot]),
     ActBuy(None, iid) -> object(["buy" := object(["item" := iid])]),
     ActBuy(Some(merch), iid) -> object(["buy" := object(["item" := iid, "merchant" := merch])]),
+    ActSell(None, iid, amt) -> object(["sell" := object(["item" := iid, "amount" := amt])]),
+    ActSell(Some(merch), iid, amt) -> object(["sell" := object(["item" := iid, "merchant" := merch, "amount" := amt])]),
     ActUse(iid) -> object(["use" := iid]),
     ActSay(msg) -> object(["say" := msg]),
     ActOther(cmd) -> object(["other" := cmd]),
@@ -100,8 +102,8 @@ pub def encodePlayerAction(act: PlayerAction): String = stringify(object(["tag" 
 
 // Server -> Client Domain Models
 pub data TeachableArt { taId: String, taName: String, taMaxLevel: Int }
-pub data ShopItem { siId: String, siName: String, siPrice: Int }
-pub data RoomChar { rcId: String, rcName: String, rcDesc: String, rcActions: List String, rcTeaches: List TeachableArt, rcShop: List ShopItem }
+pub data ShopItem { siId: String, siName: String, siDesc: String, siStats: String, siSlot: Option String, siPrice: Int }
+pub data RoomChar { rcId: String, rcName: String, rcDesc: String, rcActions: List String, rcTeaches: List TeachableArt, rcShop: List ShopItem, rcBuys: Bool }
 pub data RoomExit { reDirection: Direction, reMapId: String, reRoomId: String, reRoomName: String, rePos: Option (Int, Int) }
 pub data MapRoom { mrRoomId: String, mrRoomName: String, mrRoomKind: String, mrPos: (Int, Int) }
 pub data MapEdge { meDirection: Direction, meFrom: (Int, Int), meTo: (Int, Int), meToRoomId: String, meToRoomName: String, meToMapId: String, meToMapName: String }
@@ -144,7 +146,10 @@ pub data ArtInfo {
     aiNextProgress: Int, aiMaxLevel: Int, aiIsFoundation: Bool, aiEnabled: Bool, aiResearchFrom: Int,
     aiNextCombatExp: Int, aiBlocker: Option String, aiUnlockedMoves: List String, aiUnlockedSkills: List String,
 }
-pub data InvItem { iiId: String, iiName: String, iiAmount: Int, iiUsable: Bool, iiStudyable: Bool, iiEquipped: Bool, iiEquipSlot: Option String }
+pub data InvItem {
+    iiId: String, iiName: String, iiDesc: String, iiStats: String, iiSellPrice: Int,
+    iiAmount: Int, iiUsable: Bool, iiStudyable: Bool, iiEquipped: Bool, iiEquipSlot: Option String,
+}
 pub data RewardInfo { rwKind: String, rwName: String, rwAmount: Int }
 pub data QuestItem { qiId: String, qiName: String, qiStage: String, qiObjective: Option String, qiCompleted: Bool, qiRewards: List RewardInfo }
 
@@ -195,10 +200,14 @@ def decStrMap(v: Value): List (String, String) = match v {
     _ -> Nil,
 }
 def decTeach(v: Value): Option TeachableArt = decObj(v, (fs) -> TeachableArt { taId: fStrOr(fs, "artId", ""), taName: fStrOr(fs, "name", ""), taMaxLevel: fIntOr(fs, "maxLevel", 1) })
-def decShop(v: Value): Option ShopItem = decObj(v, (fs) -> ShopItem { siId: fStrOr(fs, "itemId", ""), siName: fStrOr(fs, "name", ""), siPrice: fIntOr(fs, "price", 0) })
+def decShop(v: Value): Option ShopItem = decObj(v, (fs) -> ShopItem {
+    siId: fStrOr(fs, "itemId", ""), siName: fStrOr(fs, "name", ""), siDesc: fStrOr(fs, "desc", ""),
+    siStats: fStrOr(fs, "stats", ""), siSlot: fStr(fs, "slot"), siPrice: fIntOr(fs, "price", 0),
+})
 def decChar(v: Value): Option RoomChar = decObj(v, (fs) -> RoomChar {
     rcId: fStrOr(fs, "id", ""), rcName: fStrOr(fs, "name", "无名氏"), rcDesc: fStrOr(fs, "desc", ""),
-    rcActions: fStrList(fs, "actions"), rcTeaches: listFilterMap(fArr(fs, "teaches"), decTeach), rcShop: listFilterMap(fArr(fs, "shop"), decShop),
+    rcActions: fStrList(fs, "actions"), rcTeaches: listFilterMap(fArr(fs, "teaches"), decTeach),
+    rcShop: listFilterMap(fArr(fs, "shop"), decShop), rcBuys: fBoolOr(fs, "buys", false),
 })
 def decExit(v: Value): Option RoomExit = decObjOpt(v, (fs) -> match andThenOption(fStr(fs, "direction"), parseDirection) {
     None -> None,
@@ -321,6 +330,8 @@ def decStats(fs: List (String, Value)): PlayerStatsInfo = {
 }
 def decInv(v: Value): Option InvItem = decObj(v, (fs) -> InvItem {
     iiId: fStrOr(fs, "inventoryItemSummaryId", ""), iiName: fStrOr(fs, "inventoryItemSummaryName", ""),
+    iiDesc: fStrOr(fs, "inventoryItemSummaryDesc", ""), iiStats: fStrOr(fs, "inventoryItemSummaryStats", ""),
+    iiSellPrice: fIntOr(fs, "inventoryItemSummarySellPrice", 0),
     iiAmount: fIntOr(fs, "inventoryItemSummaryAmount", 1), iiUsable: fBoolOr(fs, "inventoryItemSummaryUsable", false),
     iiStudyable: fBoolOr(fs, "inventoryItemSummaryStudyable", false), iiEquipped: fBoolOr(fs, "inventoryItemSummaryEquipped", false),
     iiEquipSlot: fStr(fs, "inventoryItemSummaryEquipSlot"),

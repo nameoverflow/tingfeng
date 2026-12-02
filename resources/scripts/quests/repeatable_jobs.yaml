@@ -6,7 +6,7 @@
     - stage: delivered
       text: "回开封驿马院向驿卒小乔复命。"
   reward:
-    money: 28
+    money: 65
     combat_exp: 35
     potential: 25
     items: []
@@ -68,7 +68,7 @@
     - stage: water_fetched
       text: "回东巷铁铺向赵铁匠复命。"
   reward:
-    money: 24
+    money: 55
     combat_exp: 30
     potential: 24
     items: []
@@ -132,7 +132,7 @@
     - stage: baima_checked
       text: "回洛阳牡丹会场向裴文举复命。"
   reward:
-    money: 38
+    money: 95
     combat_exp: 55
     potential: 38
     items: []
@@ -213,7 +213,7 @@
     - stage: cliff_scouted
       text: "回大理茶马车场向茶马护卫复命。"
   reward:
-    money: 40
+    money: 100
     combat_exp: 60
     potential: 40
     items: []
@@ -294,7 +294,7 @@
     - stage: dried
       text: "回水榭外院向药童复命。"
   reward:
-    money: 32
+    money: 80
     combat_exp: 42
     potential: 35
     items: []
@@ -373,7 +373,7 @@
     - stage: report_constable
       text: "回开封府捕房向顾捕头或西市公告墙榜前录事复命领赏。"
   reward:
-    money: 45
+    money: 180
     combat_exp: 65
     potential: 45
     items:
@@ -470,7 +470,7 @@
     - stage: report_tracker
       text: "回苍山冷泉涧向猎山人阿罗复命领赏。"
   reward:
-    money: 60
+    money: 260
     combat_exp: 90
     potential: 60
     items: []
@@ -550,7 +550,7 @@
     - stage: report_steward
       text: "回雾柳栈桥向柳庄管事陆执复命领赏。"
   reward:
-    money: 58
+    money: 240
     combat_exp: 85
     potential: 58
     items: []

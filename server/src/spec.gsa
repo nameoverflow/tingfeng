@@ -5,7 +5,7 @@ use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.list.{listLen, listAppend, listMap, listFilter, listAll, listAny}
 use std.str.{intToStr, i64ToStr}
-use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapRemove}
+use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapRemove, mapLen}
 use std.codec.{at, str}
 use json.decodeString
 use std.rand.fromIntSeed
@@ -20,10 +20,10 @@ use sqlite.{
 use fp.{
     Set, mapFromList, mapClone, mapMapNew, mapUpdateVal,
     mapEntriesSortedStr, mapEntriesList, mapValuesList,
-    setInsert, optOr, listMaxInt, listContainsStr, listFilterMap, listConcatMap
+    setInsert, setRemove, optOr, listMaxInt, listContainsStr, listFilterMap, listConcatMap
 }
 use entity.{
-    EquipSlot, WeaponSlot, ArmorSlot,
+    EquipSlot, WeaponSlot, ArmorSlot, FootwearSlot, AccessorySlot,
     ActiveEffect, AnimationRef, AttackMove,
     ArtType, Foundation, Internal, Sword, Fist,
     ArtRequirement, MartialArt, ArtEntity,
@@ -51,7 +51,7 @@ use quest.{
 }
 use world.{World, validateWorld, lookupWorldRoom}
 use message.{
-    Go, Talk, Practice, Study, Research, Meditate, Equip, Buy, Use,
+    Go, Talk, Practice, Study, Research, Meditate, Equip, Buy, Sell, Use,
     decodePlayerActionJson,
     Login, decodeNetEventJson,
     CombatEffectTick, CombatEventActiveSkill, CombatHit,
@@ -78,7 +78,7 @@ use gameplay.{
     playerKnownArtLevel, combatStyleForCharacter, weaponVisualForCharacter,
     playerArts, playerView, playerMapOverview, movePlayerToRoom,
     addInventoryItem, grantArt, grantQuestReward, storyConditionMet, executeStoryActions,
-    playerMove, playerTalk, playerAttack, playerUseItem,
+    playerMove, playerTalk, playerAttack, startStoryBattle, playerUseItem,
     practiceStep, playerLearnArt, playerStudyItem, playerResearchArt, playerMeditate, tickTraining,
     playerEnableArt, playerPerformActiveSkill,
     updateBattle, tickBattleMaintenance, tickRespawns, tickPlayerRecovery,
@@ -150,6 +150,8 @@ def cloneCharacter(c: Character): Character =
             charTeachBonus: c.charNpc.charTeachBonus,
             charTeachRequires: c.charNpc.charTeachRequires,
             charShop: mapClone(c.charNpc.charShop),
+            charBuys: c.charNpc.charBuys,
+            charDrops: c.charNpc.charDrops,
             charRank: c.charNpc.charRank,
             charRewardExpCeiling: c.charNpc.charRewardExpCeiling,
             charFixedReward: c.charNpc.charFixedReward,
@@ -1190,7 +1192,7 @@ def testKaifengRegionalAndEconomy(tr: TestRunner, baseGs: GameState): Void = {
             charInitiallyHidden: c.charNpc.charInitiallyHidden, charRespawn: c.charNpc.charRespawn,
             charTeaches: c.charNpc.charTeaches, charTeachBonus: c.charNpc.charTeachBonus,
             charTeachRequires: Some(TeachRequirement { teachRequiresFlag: "test.trusted", teachRefusal: "门外人不教。", teachForbidFlags: Nil, teachForbidRefusal: None }),
-            charShop: c.charNpc.charShop, charRank: c.charNpc.charRank,
+            charShop: c.charNpc.charShop, charBuys: c.charNpc.charBuys, charDrops: c.charNpc.charDrops, charRank: c.charNpc.charRank,
             charRewardExpCeiling: c.charNpc.charRewardExpCeiling, charFixedReward: c.charNpc.charFixedReward,
         },
     });
@@ -1239,35 +1241,54 @@ def testKaifengRegionalAndEconomy(tr: TestRunner, baseGs: GameState): Void = {
     let (_, j2) = runOk(tr, "deliver job 1", updateTester((p) -> playerWithPos(p, ("north_post_road", (0, 1))), j1), (ctx) -> processNormalAction(ctx, "tester", Go(North)));
     let (_, j3) = runOk(tr, "finish job 1", updateTester((p) -> playerWithPos(p, ("kaifeng_city", (2, 3))), j2), (ctx) -> processNormalAction(ctx, "tester", Talk("post_runner")));
     let pJ1 = requirePlayer(tr, j3);
-    assertThat(tr, pJ1.playerMoney == 28 && pJ1.playerCombatExp == 35, "streak 1 reward != 28/35");
+    assertThat(tr, pJ1.playerMoney == 65 && pJ1.playerCombatExp == 35, "streak 1 reward != 65/35");
     let (_, j4) = runOk(tr, "start job 2", j3, (ctx) -> processNormalAction(ctx, "tester", Talk("post_runner")));
     let (_, j5) = runOk(tr, "deliver job 2", updateTester((p) -> playerWithPos(p, ("north_post_road", (0, 1))), j4), (ctx) -> processNormalAction(ctx, "tester", Go(North)));
     let (_, j6) = runOk(tr, "finish job 2", updateTester((p) -> playerWithPos(p, ("kaifeng_city", (2, 3))), j5), (ctx) -> processNormalAction(ctx, "tester", Talk("post_runner")));
     let pJ2 = requirePlayer(tr, j6);
-    assertThat(tr, pJ2.playerMoney - 28 == jobStreakScale(2, 28) && pJ2.playerCombatExp - 35 == jobStreakScale(2, 35), "streak 2 reward scaling != 115%");
+    assertThat(tr, pJ2.playerMoney - 65 == jobStreakScale(2, 65) && pJ2.playerCombatExp - 35 == jobStreakScale(2, 35), "streak 2 reward scaling != 115%");
 
-    // 3. Shop, Equipment weapon style filtering, Medicine & Persistence round-trip
+    // 3. Shop, 4-slot Equipment, Selling (Pawnshop), Medicine & Battle Drops
     let gsShop0 = updateTester((p) -> {
         mapInsert(p.playerCharacter.charEnabled, Sword, ArtEntity { artDef: "nameless_trial_sword", artLevel: 5, artProgress: 0 });
         mapInsert(p.playerCharacter.charEnabled, Fist, ArtEntity { artDef: "nameless_trial_fist", artLevel: 5, artProgress: 0 });
-        playerWithMoney(playerWithPos(p, ("kaifeng_city", (3, 1))), 200)
+        playerWithMoney(playerWithPos(p, ("kaifeng_city", (3, 1))), 2500)
     }, gs0);
     let baseD = deriveStats(requirePlayer(tr, gsShop0));
     let (_, sh1) = runOk(tr, "buy sword", gsShop0, (ctx) -> processNormalAction(ctx, "tester", Buy(Some("kaifeng_blacksmith"), "qinggang_sword")));
     let (_, sh2) = runOk(tr, "buy armor", sh1, (ctx) -> processNormalAction(ctx, "tester", Buy(Some("kaifeng_blacksmith"), "patrol_leather_armor")));
-    assertThat(tr, requirePlayer(tr, sh2).playerMoney == 200 - 45 - 48, "shop copper deduction mismatch");
-    let (_, sh3) = runOk(tr, "equip sword", sh2, (ctx) -> processNormalAction(ctx, "tester", Equip("qinggang_sword")));
+    let (_, sh2b) = runOk(tr, "buy boots", sh2, (ctx) -> processNormalAction(ctx, "tester", Buy(Some("kaifeng_blacksmith"), "straw_post_boots")));
+    let (_, sh2c) = runOk(tr, "buy talisman", sh2b, (ctx) -> processNormalAction(ctx, "tester", Buy(Some("kaifeng_blacksmith"), "copper_escort_talisman")));
+    assertThat(tr, requirePlayer(tr, sh2c).playerMoney == 2500 - 420 - 480 - 320 - 350, "shop copper deduction mismatch");
+    let (_, sh3) = runOk(tr, "equip sword", sh2c, (ctx) -> processNormalAction(ctx, "tester", Equip("qinggang_sword")));
     let (_, sh4) = runOk(tr, "equip armor", sh3, (ctx) -> processNormalAction(ctx, "tester", Equip("patrol_leather_armor")));
-    let pEq = requirePlayer(tr, sh4);
+    let (_, sh4b) = runOk(tr, "equip boots", sh4, (ctx) -> processNormalAction(ctx, "tester", Equip("straw_post_boots")));
+    let (_, sh4c) = runOk(tr, "equip talisman", sh4b, (ctx) -> processNormalAction(ctx, "tester", Equip("copper_escort_talisman")));
+    let pEq = requirePlayer(tr, sh4c);
     let eqD = deriveStats(pEq);
-    assertThat(tr, eqD.dsDamageBonus > baseD.dsDamageBonus && eqD.dsMaxHp == baseD.dsMaxHp + 25, "equipped sword/armor stats mismatch");
-    let swordAtks = unlockedPreparedAttacks(sh4.world.martialArts, pEq.playerCharacter);
+    assertThat(tr, eqD.dsDamageBonus > baseD.dsDamageBonus && eqD.dsMaxHp == baseD.dsMaxHp + 45 && eqD.dsDodge > baseD.dsDodge && mapLen(pEq.playerCharacter.charEquipped) == 4, "4-slot equipped stats mismatch");
+    let swordAtks = unlockedPreparedAttacks(sh4c.world.martialArts, pEq.playerCharacter);
     assertThat(tr, listLen(swordAtks) > 0 && listAll(swordAtks, (pa) -> pa.preparedAttackMartialArt.artType == Sword), "sword weapon should filter to Sword moves only");
 
-    let (_, sh5) = runOk(tr, "buy bracers", sh4, (ctx) -> processNormalAction(ctx, "tester", Buy(Some("kaifeng_blacksmith"), "iron_fist_bracers")));
+    // Selling equipped item auto-unequips and refunds 50% base value; quest items cannot be sold
+    let moneyBeforeSell = requirePlayer(tr, sh4c).playerMoney;
+    let (_, shSold) = runOk(tr, "sell boots", sh4c, (ctx) -> processNormalAction(ctx, "tester", Sell(Some("kaifeng_blacksmith"), "straw_post_boots", 1)));
+    assertThat(tr, requirePlayer(tr, shSold).playerMoney == moneyBeforeSell + 160 && !mapContains(requirePlayer(tr, shSold).playerCharacter.charEquipped, FootwearSlot), "sell boots refund/unequip mismatch");
+    let shQuestItem = updateTester((p) -> { mapInsert(p.playerInventory, "soaked_route_note", 1); p }, shSold);
+    expectStructuredError(tr, "sell quest item", "item_cannot_be_sold", shQuestItem, (ctx) -> processNormalAction(ctx, "tester", Sell(Some("kaifeng_blacksmith"), "soaked_route_note", 1)));
+
+    let (_, sh5) = runOk(tr, "buy bracers", shSold, (ctx) -> processNormalAction(ctx, "tester", Buy(Some("kaifeng_blacksmith"), "iron_fist_bracers")));
     let (_, sh6) = runOk(tr, "use bracers", sh5, (ctx) -> processNormalAction(ctx, "tester", Use("iron_fist_bracers")));
     let fistAtks = unlockedPreparedAttacks(sh6.world.martialArts, requirePlayer(tr, sh6).playerCharacter);
     assertThat(tr, listLen(fistAtks) > 0 && listAll(fistAtks, (pa) -> pa.preparedAttackMartialArt.artType == Fist), "fist weapon should filter to Fist moves only");
+
+    // Battle drops: defeating bounty_north_raider grants money within [90, 180]
+    let dropGs0 = updateTester((p) -> playerWithMoney(playerWithPos(p, ("north_post_road", (-1, 3))), 0), gs0);
+    let dropGs1 = updateTesterStory((st) -> setRemove(st.storyHiddenNpcs, "bounty_north_raider"), dropGs0);
+    let (_, dropB) = runOk(tr, "start drop battle", dropGs1, (ctx) -> startStoryBattle(ctx, "tester", "bounty_north_raider", 0));
+    let (_, afterDropWin) = runOk(tr, "win drop battle", updateTesterBattle("tester", (b) -> mapBattleSide(b, EnemySide, (s) -> bsSetHp(s, 0)), dropB), (ctx) -> updateBattle(ctx, 0.0, "tester"));
+    let dropMoney = requirePlayer(tr, afterDropWin).playerMoney;
+    assertThat(tr, dropMoney >= 90 && dropMoney <= 180, "battle drop money outside [90, 180]");
 
     // Medicine heals HP (+45) and reduces injury (-60s)
     let gsMed0 = withRuntime(runtimeWithInjured(newPlayerRuntime(), 120.0), updateTester((p) ->

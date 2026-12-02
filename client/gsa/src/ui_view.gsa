@@ -28,7 +28,7 @@ use prelude.{
     floorMod, optIsSome, optIsNone, listIsEmpty, listNthOr, listFind, listFilter, listTake, listConcatMap,
     utf8Trim, strReplace, listContainsStr
 }
-use i18n.{isZh, tr, trParams, artRankTitle, formatArtType}
+use i18n.{isZh, tr, trParams, artRankTitle, formatArtType, formatEquipSlot, formatMoney}
 use protocol.{
     CreationBonus, CreationOption,
     BusyInfo, EffectInfo
@@ -1105,6 +1105,7 @@ def viewBusyBannerCard(m: ClientModel, zh: Bool): Element ClientMsg =
 
 def viewCharDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
     let st = cellGet(m.cmHero.hsStats);
+    let loc = cellGet(m.cmVp.vpLocale);
     let idle = cellGet(m.cmAuth.auConnected) && !cellGet(m.cmBattle.btInBattle) && !cellGet(m.cmWorld.wvStoryActive) && optIsNone(st.psBusy);
     if (cellGet(m.cmUi.uiCharSubTab) == "inventory") {
         let invList =
@@ -1112,27 +1113,41 @@ def viewCharDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
                 [label(fontSans(12.5, 400), colHint, trBi(zh, "行囊空空如也。", "Inventory is empty."))]
             else
                 listMap(cellGet(m.cmHero.hsInventory), (it) -> {
-                    let lbl = it.iiName + " ×" + intToStr(it.iiAmount) + (if (it.iiEquipped) trBi(zh, " · 已佩带", " · Eq") else "");
+                    let slotTag = match it.iiEquipSlot { Some(sl) -> "[" + formatEquipSlot(loc, sl) + "] ", None -> "" };
+                    let lbl = slotTag + it.iiName + " ×" + intToStr(it.iiAmount) + (if (it.iiEquipped) trBi(zh, " · 已佩带", " · Eq") else "");
                     let useLbl = if (optIsSome(it.iiEquipSlot)) (if (it.iiEquipped) trBi(zh, "卸下", "Unequip") else trBi(zh, "佩带", "Equip")) else trBi(zh, "使用", "Use");
-                    row([
-                        wGrow(1.0), padXY(10.0, 8.0), gap(6.0), alignY(AlignMid),
-                        bg(colPaperWarm), border(1.0, if (it.iiEquipped) colGold else colBorderWarm), rounded(3.0)
+                    col([
+                        wGrow(1.0), padXY(10.0, 8.0), gap(4.0),
+                        bg(if (it.iiEquipped) hexColor("#f3ead6") else colPaperWarm),
+                        border(if (it.iiEquipped) 1.3 else 1.0, if (it.iiEquipped) colGold else colBorderWarm),
+                        rounded(3.0)
                     ], [
-                        box([wGrow(1.0)], label(fontSans(12.5, 600), colInkDark, lbl)),
-                        if (it.iiUsable)
-                            woodBtn("inv-use:" + it.iiId, [wFixed(54.0)], 26.0, 11.5, ToneDefault, cellGet(m.cmBattle.btInBattle) || cellGet(m.cmWorld.wvStoryActive), useLbl, MsgUi("use", it.iiId, ""))
+                        row([wGrow(1.0), gap(6.0), alignY(AlignMid)], [
+                            box([wGrow(1.0)], label(fontSans(12.5, 700), colInkDark, lbl)),
+                            if (it.iiUsable)
+                                woodBtn("inv-use:" + it.iiId, [wFixed(54.0)], 25.0, 11.5, if (it.iiEquipped) ToneGhost else ToneDefault, cellGet(m.cmBattle.btInBattle) || cellGet(m.cmWorld.wvStoryActive), useLbl, MsgUi("use", it.iiId, ""))
+                            else emptyEl(),
+                            if (it.iiStudyable)
+                                woodBtn("inv-study:" + it.iiId, [wFixed(54.0)], 25.0, 11.5, ToneJade, !idle, trBi(zh, "研读", "Study"), MsgUi("study", it.iiId, ""))
+                            else emptyEl()
+                        ]),
+                        if (strLen(it.iiStats) > 0)
+                            label(fontSans(11.5, 600), colJadeBright, it.iiStats)
                         else emptyEl(),
-                        if (it.iiStudyable)
-                            woodBtn("inv-study:" + it.iiId, [wFixed(54.0)], 26.0, 11.5, ToneJade, !idle, trBi(zh, "研读", "Study"), MsgUi("study", it.iiId, ""))
+                        if (strLen(it.iiDesc) > 0)
+                            paragraph(fontSans(11.0, 400), 15.5, colMuted, it.iiDesc)
+                        else emptyEl(),
+                        if (it.iiSellPrice > 0)
+                            label(fontSans(10.5, 500), colGoldMuted, trBi(zh, "典当估价：", "Pawn value: ") + formatMoney(loc, it.iiSellPrice))
                         else emptyEl()
                     ])
                 });
         col([wGrow(1.0), gap(8.0)], listAppend([
             viewBusyBannerCard(m, zh),
             row([wGrow(1.0), padXY(12.0, 8.0), alignY(AlignMid), bg(colPaperTint), border(1.0, colBorderTint), rounded(3.0)], [
-                label(fontSans(13.0, 600), colSubInk, trBi(zh, "随身碎银", "Silver")),
+                label(fontSans(13.0, 600), colSubInk, trBi(zh, "随身银钱", "Money")),
                 growSpacer(),
-                label(fontSans(14.0, 700), colGold, intToStr(cellGet(m.cmHero.hsMoney)))
+                label(fontSans(14.0, 700), colGold, formatMoney(loc, cellGet(m.cmHero.hsMoney)))
             ])
         ], invList))
     } else {
@@ -1142,11 +1157,12 @@ def viewCharDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
         let pEffs = liveEffectsOf(m, true);
         let appTxt = if (strLen(st.psAppearanceText) == 0) "容貌 " + intToStr(st.psAppearance) else st.psAppearanceText;
 
-        let statCell = (k: String, v: Int) ->
+        let statCellStr = (k: String, v: String) ->
             col([wGrow(1.0), padXY(8.0, 6.0), gap(2.0), alignX(AlignMid), bg(colPaperWarm), border(1.0, colBorderWarm), rounded(3.0)], [
                 textAligned(fontSans(11.0, 500), AlignCenter, colStone, k),
-                textAligned(fontSans(14.5, 700), AlignCenter, colInkDark, intToStr(v))
+                textAligned(fontSans(13.5, 700), AlignCenter, colInkDark, v)
             ]);
+        let statCell = (k: String, v: Int) -> statCellStr(k, intToStr(v));
 
         col([wGrow(1.0), gap(10.0)], [
             viewBusyBannerCard(m, zh),
@@ -1175,7 +1191,7 @@ def viewCharDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
                 ])
             ]),
             row([wGrow(1.0), gap(7.0)], [
-                statCell(trBi(zh, "碎银", "Silver"), cellGet(m.cmHero.hsMoney)),
+                statCellStr(trBi(zh, "银钱", "Money"), formatMoney(loc, cellGet(m.cmHero.hsMoney))),
                 statCell(trBi(zh, "潜能", "Potential"), st.psPotential),
                 statCell(trBi(zh, "实战经验", "Exp"), st.psCombatExp)
             ]),
@@ -1264,12 +1280,13 @@ def viewArtsDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
     col([wGrow(1.0), gap(8.0)], listAppend([viewBusyBannerCard(m, zh)], cards))
 }
 
-def viewQuestsDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg =
+def viewQuestsDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
+    let loc = cellGet(m.cmVp.vpLocale);
     if (listIsEmpty(cellGet(m.cmHero.hsQuests)))
         label(fontSans(12.5, 400), colHint, trBi(zh, "暂无江湖轶闻。", "No quests yet."))
     else
         col([wGrow(1.0), gap(8.0)], listMap(cellGet(m.cmHero.hsQuests), (q) -> {
-            let rewTxt = strJoin(listMap(q.qiRewards, (r) -> r.rwName + " ×" + intToStr(r.rwAmount)), "、");
+            let rewTxt = strJoin(listMap(q.qiRewards, (r) -> if (r.rwKind == "money") formatMoney(loc, r.rwAmount) else r.rwName + " ×" + intToStr(r.rwAmount)), "、");
             paperCard([gap(6.0)], colPaperWarm, 1.0, if (q.qiCompleted) colBorderWarm else colGold, [
                 row([wGrow(1.0), alignY(AlignMid)], [
                     box([wGrow(1.0)], label(fontSans(13.0, 700), colInkDark, q.qiName)),
@@ -1285,6 +1302,7 @@ def viewQuestsDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg =
                 else emptyEl()
             ])
         }))
+}
 
 def viewSideDrawerPanel(m: ClientModel, isMob: Bool, drawerKind: String): Element ClientMsg = {
     let zh = isZh(cellGet(m.cmVp.vpLocale));
@@ -1338,7 +1356,8 @@ def viewNpcModal(th: Theme, vp: Rect, m: ClientModel): Element ClientMsg = {
     match mNpc {
         None -> emptyEl(),
         Some(npc) -> {
-            let zh = isZh(cellGet(m.cmVp.vpLocale));
+            let loc = cellGet(m.cmVp.vpLocale);
+            let zh = isZh(loc);
             let idle = !cellGet(m.cmWorld.wvStoryActive) && optIsNone(cellGet(m.cmHero.hsStats).psBusy);
             let canTalk = listContainsStr(npc.rcActions, "talk") || listContainsStr(npc.rcActions, "dialogue") || listIsEmpty(npc.rcActions);
             let canAtk = listContainsStr(npc.rcActions, "attack");
@@ -1366,15 +1385,48 @@ def viewNpcModal(th: Theme, vp: Rect, m: ClientModel): Element ClientMsg = {
                 )),
                 if (listIsEmpty(npc.rcShop)) emptyEl()
                 else col([wGrow(1.0), gap(6.0)], listAppend(
-                    [label(fontSans(11.5, 700), colHint, trBi(zh, "行商货架", "Shop"))],
+                    [row([wGrow(1.0), alignY(AlignMid)], [
+                        label(fontSans(11.5, 700), colHint, trBi(zh, "行商货架", "Shop")),
+                        growSpacer(),
+                        label(fontSans(11.5, 700), colGold, trBi(zh, "随身：", "Purse: ") + formatMoney(loc, cellGet(m.cmHero.hsMoney)))
+                    ])],
                     listMap(npc.rcShop, (s) -> {
                         let canAfford = cellGet(m.cmHero.hsMoney) >= s.siPrice && !cellGet(m.cmWorld.wvStoryActive) && !cellGet(m.cmBattle.btInBattle);
-                        row([wGrow(1.0), gap(6.0), alignY(AlignMid)], [
-                            box([wGrow(1.0)], label(fontSans(12.5, 600), colInkDark, s.siName + " (" + intToStr(s.siPrice) + trBi(zh, "碎银)", "s)"))),
-                            woodBtn("buy:" + s.siId, [wFixed(64.0)], 26.0, 11.5, ToneJade, !canAfford, trBi(zh, "购买", "Buy"), MsgUi("buy", npc.rcId + ":" + s.siId, ""))
+                        let slotTag = match s.siSlot { Some(sl) -> "[" + formatEquipSlot(loc, sl) + "] ", None -> "" };
+                        col([wGrow(1.0), padXY(8.0, 6.0), gap(3.0), bg(colPaperWarm), border(0.9, colBorderWarm), rounded(3.0)], [
+                            row([wGrow(1.0), gap(6.0), alignY(AlignMid)], [
+                                box([wGrow(1.0)], label(fontSans(12.5, 700), colInkDark, slotTag + s.siName)),
+                                label(fontSans(12.0, 700), if (canAfford) colGold else colCinnabar, formatMoney(loc, s.siPrice)),
+                                woodBtn("buy:" + s.siId, [wFixed(52.0)], 24.0, 11.0, ToneJade, !canAfford, trBi(zh, "购买", "Buy"), MsgUi("buy", npc.rcId + ":" + s.siId, ""))
+                            ]),
+                            if (strLen(s.siStats) > 0) label(fontSans(11.0, 600), colJadeBright, s.siStats) else emptyEl(),
+                            if (strLen(s.siDesc) > 0) paragraph(fontSans(10.5, 400), 15.0, colMuted, s.siDesc) else emptyEl()
                         ])
                     })
-                ))
+                )),
+                if (!npc.rcBuys) emptyEl()
+                else {
+                    let sellables = listFilter(cellGet(m.cmHero.hsInventory), (it) -> it.iiSellPrice > 0);
+                    let busyOrBattle = cellGet(m.cmWorld.wvStoryActive) || cellGet(m.cmBattle.btInBattle);
+                    col([wGrow(1.0), gap(6.0)], listAppend(
+                        [label(fontSans(11.5, 700), colHint, trBi(zh, "典当出售", "Sell / Pawn"))],
+                        if (listIsEmpty(sellables))
+                            [label(fontSans(11.5, 400), colHint, trBi(zh, "行囊里暂无可典卖的器物或战利品。", "No sellable items in bag."))]
+                        else
+                            listMap(sellables, (it) ->
+                                row([wGrow(1.0), padXY(8.0, 6.0), gap(6.0), alignY(AlignMid), bg(colPaperWarm), border(0.9, colBorderWarm), rounded(3.0)], [
+                                    box([wGrow(1.0)], col([wGrow(1.0), gap(2.0)], [
+                                        label(fontSans(12.0, 600), colInkDark, it.iiName + " ×" + intToStr(it.iiAmount) + (if (it.iiEquipped) trBi(zh, "（已佩）", " (Eq)") else "")),
+                                        label(fontSans(10.5, 500), colGoldMuted, trBi(zh, "单价 ", "Each ") + formatMoney(loc, it.iiSellPrice))
+                                    ])),
+                                    woodBtn("sell1:" + it.iiId, [wFixed(48.0)], 24.0, 11.0, ToneDefault, busyOrBattle, trBi(zh, "典卖", "Sell"), MsgUi("sell", npc.rcId + ":" + it.iiId, "1")),
+                                    if (it.iiAmount > 1)
+                                        woodBtn("sellall:" + it.iiId, [wFixed(48.0)], 24.0, 11.0, ToneDanger, busyOrBattle, trBi(zh, "全卖", "All"), MsgUi("sell", npc.rcId + ":" + it.iiId, intToStr(it.iiAmount)))
+                                    else emptyEl()
+                                ])
+                            )
+                    ))
+                }
             ]);
 
             zstack([fillSpace()], [

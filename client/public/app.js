@@ -285,7 +285,7 @@ async function boot() {
     beforeInit: ({ exports, writeStr, invokeWasm }) => {
       invokeWasm(() => exports.tf_seed_assets(
         writeStr(pageKind), writeStr(poseTxt), writeStr(stgTxt), writeStr(fistTxt),
-        writeStr(swordTxt), writeStr(weaponsTxt), writeStr(effTxt), reducedMotionQuery.matches ? 1 : 0
+        writeStr(swordTxt), writeStr(weaponsTxt), writeStr(effTxt), reducedMotionQuery.matches ? 1n : 0n
       ));
     },
     onAfterFrame: (rendered) => { if (rendered && stageProbe) pullLabState(); },
@@ -297,7 +297,7 @@ async function boot() {
   reducedMotionQuery.addEventListener("change", syncRm);
   document.addEventListener("visibilitychange", () => {
     if (!cremaApp) return;
-    cremaApp.invokeWasm(() => cremaApp.exports.tf_set_hidden(document.hidden ? 1 : 0));
+    cremaApp.invokeWasm(() => cremaApp.exports.tf_set_hidden(document.hidden ? 1n : 0n));
     if (stageProbe) pullLabState();
   });
   if (pageKind === "game") {

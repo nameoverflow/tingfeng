@@ -14,12 +14,12 @@ use prelude.{
     listFind, listFindIndex, listFilter, listFilterMap, listDrop, intRange,
     utf8Trim, utf8FoldCodepoints, strContains
 }
-use i18n.{Locale, Zh, En, isZh, parseLocale, tr, trParams, formatSystemMsg, formatErrorMsg}
+use i18n.{Locale, Zh, En, isZh, parseLocale, tr, trParams, formatMoney, formatSystemMsg, formatErrorMsg}
 use names.rollWuxiaName
 use protocol.{
     Direction, North, South, East, West, dirEq, parseDirection, directionGridDelta,
     PlayerAction, ActGo, ActTalk, ActAttack, ActPerform, ActPractice, ActLearn,
-    ActStudy, ActResearch, ActMeditate, ActEnable, ActBuy, ActUse, ActSay, ActOther,
+    ActStudy, ActResearch, ActMeditate, ActEnable, ActBuy, ActSell, ActUse, ActSay, ActOther,
     CreationConfig, CreationChoice, RoomChar, RoomExit, MapEdge, MapOverview,
     EffectInfo, ActiveSkillInfo, CombatantInfo, BattleSnap,
     ResHit, ResDodge, ResParry, ResEffect, combatResEq, parseCombatResult,
@@ -517,7 +517,11 @@ def applyServerMessageNow(msg: ServerMsg, m: ClientModel, cmds: Vec ClientCmd): 
         SmInventory(money, items) -> { cellSet(hs.hsMoney, money); cellSet(hs.hsInventory, items); markDirty(m) },
         SmArts(arts) -> { cellSet(hs.hsArts, arts); markDirty(m) },
         SmQuests(qs) -> { cellSet(hs.hsQuests, qs); markDirty(m) },
-        SmReward(rs) -> pushLog("reward", (if (isZh(cellGet(vp.vpLocale))) "获得奖励：" else "Reward: ") + strJoin(listMap(rs, (r) -> r.rwName + " ×" + intToStr(r.rwAmount)), "、"), m),
+        SmReward(rs) -> {
+            let loc = cellGet(vp.vpLocale);
+            let fmtRew = (r: protocol.RewardInfo) -> if (r.rwKind == "money") formatMoney(loc, r.rwAmount) else r.rwName + " ×" + intToStr(r.rwAmount);
+            pushLog("reward", (if (isZh(loc)) "获得奖励：" else "Reward: ") + strJoin(listMap(rs, fmtRew), "、"), m)
+        },
         SmAuthSession(user, tok, _) -> {
             let remMe = cellGet(au.auRememberMe); let effUser = if (strLen(user) > 0) user else cellGet(au.auUsername);
             cellSet(au.auUsername, effUser); cellSet(au.auPassword, ""); cellSet(au.auSessionToken, if (remMe) tok else "");
@@ -849,6 +853,13 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m: ClientModel): Li
         "buy" -> match strSplitChar(a1, ':') {
             Cons(merch, Cons(iid, Nil)) -> sendAct(ActBuy(if (strLen(merch) == 0) None else Some(merch), iid)),
             _ -> sendAct(ActBuy(None, a1)),
+        },
+        "sell" -> {
+            let amt = maxInt(1, parseIntOr(a2, 1));
+            match strSplitChar(a1, ':') {
+                Cons(merch, Cons(iid, Nil)) -> sendAct(ActSell(if (strLen(merch) == 0) None else Some(merch), iid, amt)),
+                _ -> sendAct(ActSell(None, a1, amt)),
+            }
         },
         "perform" -> sendAct(ActPerform(a1)),
         "perform_index" -> {

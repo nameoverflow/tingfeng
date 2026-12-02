@@ -9,10 +9,12 @@
   prepared: {}
   teaches: {}
   shop:
-    qinggang_sword: 42
-    patrol_leather_armor: 45
-    wound_powder: 14
-    clear_spirit_san: 14
+    qinggang_sword: 400
+    patrol_leather_armor: 460
+    straw_post_boots: 300
+    copper_escort_talisman: 340
+    wound_powder: 38
+    clear_spirit_san: 85
   dialogue:
     - "当铺的规矩：只认死当活当，不问东西是谁家的。你要是手里有草药、碎银或闲置旧物，也可以直接拿来估价。"
   respawn: 0
@@ -250,8 +252,12 @@
       level: 8
   teaches: {}
   shop:
-    qinggang_sword: 45
-    luoyang_white_blade: 85
+    qinggang_sword: 420
+    luoyang_cloud_boots: 1650
+    luoyang_peony_pendant: 1800
+    luoyang_white_blade: 2200
+    baolian_longsword: 11000
+    tingfeng_ancient_sword: 68000
   dialogue:
     - "洛阳城里一半人买剑是为了佩着赴宴，另一半人买剑是为了替旧剑找新主。客官是哪一种？"
   respawn: 0
@@ -510,9 +516,13 @@
   prepared: {}
   teaches: {}
   shop:
-    cangshan_rock_gauntlets: 80
-    patrol_leather_armor: 48
-    wound_powder: 12
+    wound_powder: 35
+    dali_ginseng_brew: 240
+    patrol_leather_armor: 480
+    cangshan_mountain_boots: 1700
+    dali_jade_beads: 2000
+    cangshan_rock_gauntlets: 2100
+    wumeng_iron_coat: 12000
   dialogue:
     - "段家替人护路，凭的是一纸保契。契在，哪怕货沉了澜沧江，段家也照赔不误。"
   respawn: 0

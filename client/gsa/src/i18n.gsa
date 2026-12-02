@@ -2,8 +2,9 @@
 
 use std.option.{Option, Some, None}
 use std.list.{listFold, listMap}
+use std.str.intToStr
 use std.map.{Map, mapNew, mapGet, mapInsert}
-use prelude.{strReplace, strToLowerAscii}
+use prelude.{strReplace, strToLowerAscii, parseIntOr}
 
 pub data Locale { Zh, En }
 pub def isZh(loc: Locale): Bool = match loc { Zh -> true, En -> false }
@@ -66,10 +67,14 @@ def dictEntries(): List (String, String, String) = [
     ("error.item_cannot_be_equipped", "{item}不能穿戴。", "{item} cannot be equipped."),
     ("error.slot_not_equipped", "该部位当前未穿戴装备。", "No item equipped in that slot."),
     ("error.merchant_not_carrying_item", "此处没有出售这件物品。", "Merchant does not carry that item."),
-    ("error.not_enough_money", "碎银不足，需要 {required}，当前 {current}。", "Not enough money: need {required}, current {current}."),
+    ("error.merchant_not_buying", "{merchant}不收旧货。", "{merchant} is not buying items."),
+    ("error.item_cannot_be_sold", "{item}无法典卖。", "{item} cannot be sold."),
+    ("error.sell_amount_must_be_positive", "出售数量必须大于 0。", "Sell amount must be positive."),
+    ("error.not_enough_money", "银钱不足，需要 {required}，当前 {current}。", "Not enough money: need {required}, current {current}."),
     ("error.unknown", "错误：{code}", "Error: {code}"),
     ("system.art_enabled", "启用的武功已更换。", "Enabled art changed."),
-    ("system.item_bought", "在{merchant}处花费 {price} 碎银买下了{item}。", "Bought {item} from {merchant} for {price} copper."),
+    ("system.item_bought", "在{merchant}处花费 {price} 买下了{item}。", "Bought {item} from {merchant} for {price}."),
+    ("system.item_sold", "在{merchant}处典卖了{item} ×{amount}，得款 {price}。", "Sold {item} ×{amount} to {merchant} for {price}."),
     ("system.job_completed", "完成了【{job}】（当前连环第 {streak} 趟）。", "Completed {job} (streak {streak})."),
     ("system.combat_insight_gained", "此战略有心得，获得 {stacks} 层实战印证（后续练功/自研受益提升）。", "Gained {stacks} stacks of combat insight."),
     ("system.battle_reward_none", "与{enemy}这一战，已经练不出什么长进了。", "Nothing more to learn from fighting {enemy}."),
@@ -94,6 +99,8 @@ def dictEntries(): List (String, String, String) = [
     ("art.type.foundation", "基础功", "Foundation"), ("art.type.internal", "内功", "Internal"),
     ("art.type.lightness", "轻功", "Lightness"), ("art.type.sword", "剑法", "Sword"), ("art.type.fist", "拳法", "Fist"),
     ("art.type.blade", "刀法", "Saber"), ("art.type.spear", "枪法", "Spear"), ("art.type.staff", "棍法", "Staff"),
+    ("equip.slot.weapon", "兵器", "Weapon"), ("equip.slot.armor", "护甲", "Armor"),
+    ("equip.slot.footwear", "鞋履", "Boots"), ("equip.slot.accessory", "配饰", "Accessory"),
     ("resource.hp", "气血", "HP"), ("gender.male", "男", "Male"), ("gender.female", "女", "Female"), ("gender.unknown", "未定", "Unset"),
 ]
 
@@ -125,6 +132,32 @@ def trOrRaw(loc: Locale, prefix: String, raw: String): String = {
     let k = prefix + raw; let v = tr(loc, k); if (v == k) raw else v
 }
 pub def formatArtType(loc: Locale, raw: String): String = trOrRaw(loc, "art.type.", strToLowerAscii(raw))
+pub def formatEquipSlot(loc: Locale, raw: String): String = trOrRaw(loc, "equip.slot.", strToLowerAscii(raw))
+
+pub def formatMoney(loc: Locale, wen: Int): String = {
+    let amt = if (wen < 0) 0 else wen;
+    let liang = amt / 1000;
+    let rem1 = amt % 1000;
+    let qian = rem1 / 100;
+    let copper = rem1 % 100;
+    if (isZh(loc)) {
+        if (amt == 0) "0 文"
+        else {
+            let p1 = if (liang > 0) intToStr(liang) + "两" else "";
+            let p2 = if (qian > 0) intToStr(qian) + "钱" else "";
+            let p3 = if (copper > 0) intToStr(copper) + "文" else "";
+            p1 + p2 + p3
+        }
+    } else {
+        if (amt == 0) "0w"
+        else {
+            let p1 = if (liang > 0) intToStr(liang) + "L" else "";
+            let p2 = if (qian > 0) (if (strLen(p1) > 0) " " else "") + intToStr(qian) + "q" else "";
+            let p3 = if (copper > 0) (if (strLen(p1) > 0 || strLen(p2) > 0) " " else "") + intToStr(copper) + "w" else "";
+            p1 + p2 + p3
+        }
+    }
+}
 
 def lookupParam(params: List (String, String), key: String): Option String = match params {
     Nil -> None, Cons((k, v), rest) -> if (k == key) Some(v) else lookupParam(rest, key),
@@ -137,7 +170,10 @@ pub def formatSystemMsg(loc: Locale, code: String, params: List (String, String)
     let key = "system." + effCode;
     if (tr(loc, key) == key) trParams(loc, "system.unknown", [("code", code)])
     else trParams(loc, key, listMap(params, (p) -> match p {
-        (k, v) -> (k, if (k == "action") trOrRaw(loc, "training.action.", v) else v),
+        (k, v) -> (k,
+            if (k == "action") trOrRaw(loc, "training.action.", v)
+            else if (k == "price") formatMoney(loc, parseIntOr(v, 0))
+            else v),
     }))
 }
 
@@ -165,6 +201,7 @@ pub def formatErrorMsg(loc: Locale, code: String, params: List (String, String))
             if (k == "direction") (k, localizeDirectionParam(loc, v))
             else if (k == "action") (k, if (v == "attack" || v == "talk" || v == "spar") tr(loc, "action." + v) else v)
             else if (k == "expected" || k == "actual") (k, formatArtType(loc, v))
+            else if (code == "not_enough_money" && (k == "required" || k == "current")) (k, formatMoney(loc, parseIntOr(v, 0)))
             else (k, v),
     }))
 }

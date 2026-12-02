@@ -17,7 +17,7 @@ pub data PlayerAction {
     Go(Direction), Talk(String), Attack(String), Perform(String), Train(String),
     Practice(String, Int), Learn(String, String, Int), Study(String, Int), Research(String, Int),
     Meditate(Int, Int), EnableArt(ArtType, String), PrepareArt(ArtType, String),
-    Equip(String), Unequip(EquipSlot), Buy(Option String, String), Use(String), Say(String), Other(String),
+    Equip(String), Unequip(EquipSlot), Buy(Option String, String), Sell(Option String, String, Int), Use(String), Say(String), Other(String),
 }
 
 def decodeTimedAction(key: String, field: String, valDec: Decoder a, build: (a, Int) -> PlayerAction): Decoder PlayerAction =
@@ -38,6 +38,7 @@ pub def decodePlayerAction(): Decoder PlayerAction = oneOf([
     at("equip", str) |> mapD((i) -> Equip(i)),
     at("unequip", decodeEquipSlot()) |> mapD((s) -> Unequip(s)),
     at("buy", (succeed((m) -> (i) -> Buy(m, i)) |> opt("merchant", str) |> req("item", str)) <|> std.codec.map((i) -> Buy(None, i), str)),
+    at("sell", (succeed((m) -> (i) -> (amt) -> Sell(m, i, amt)) |> opt("merchant", str) |> req("item", str) |> withDefault("amount", int, 1)) <|> std.codec.map((i) -> Sell(None, i, 1), str)),
     at("use", str) |> mapD((i) -> Use(i)),
     at("say", str) |> mapD((m) -> Say(m)),
     at("other", str) |> mapD((c) -> Other(c)),
@@ -134,12 +135,14 @@ instance Encode BattleSnapshot {
 
 pub data RoomCharacterSummary {
     roomCharacterSummaryId: String, roomCharacterSummaryName: String, roomCharacterSummaryDesc: String,
-    roomCharacterSummaryActions: List String, roomCharacterSummaryTeaches: List Value, roomCharacterSummaryShop: List Value,
+    roomCharacterSummaryActions: List String, roomCharacterSummaryTeaches: List Value,
+    roomCharacterSummaryShop: List Value, roomCharacterSummaryBuys: Bool,
 }
 instance Encode RoomCharacterSummary {
     def encode(c) = object([
         "id" := c.roomCharacterSummaryId, "name" := c.roomCharacterSummaryName, "desc" := c.roomCharacterSummaryDesc,
-        "actions" := c.roomCharacterSummaryActions, "teaches" := array(c.roomCharacterSummaryTeaches), "shop" := array(c.roomCharacterSummaryShop),
+        "actions" := c.roomCharacterSummaryActions, "teaches" := array(c.roomCharacterSummaryTeaches),
+        "shop" := array(c.roomCharacterSummaryShop), "buys" := c.roomCharacterSummaryBuys,
     ])
 }
 

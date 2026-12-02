@@ -1,0 +1,203 @@
+# 明代中叶四槽位梯度装备、挂机补给品与战利品杂物（1 两 = 10 钱 = 1000 文）
+
+# --- 挂机补给与日常消耗品 ---
+- id: kaifeng_coarse_tea
+  name: "汴河粗茶"
+  desc: "茶摊现沏的粗叶酽茶，解渴提神，练功或赶路乏了喝上一碗最是划算。"
+  value: 20
+  use:
+    type: medicine
+    qi: 15
+    jing: 25
+    consume: true
+    message: "你端起汴河粗茶饮尽，苦涩过后唇齿生津，精神随之一振。"
+
+- id: focus_incense
+  name: "安神醒脑香"
+  desc: "以白芷、菖蒲与薄荷压成的线香，研读秘籍或久练武艺时点上一支，最能清退倦意。"
+  value: 110
+  use:
+    type: medicine
+    jing: 80
+    consume: true
+    message: "清幽草香袅袅散开，你深吸一口气，识海清明了不少。"
+
+- id: dali_ginseng_brew
+  name: "滇南参汤"
+  desc: "大理药房用滇南野参与三七慢火煨出的滋补药汤，气血内息一并温养。"
+  value: 240
+  use:
+    type: medicine
+    hp: 70
+    qi: 70
+    jing: 40
+    consume: true
+    message: "温热参汤落腹，一股暖流化向四肢百骸，伤乏顿减。"
+
+# --- 战利品杂物（战斗掉落，可在当铺/商铺变现） ---
+- id: salt_bandit_tally
+  name: "私盐竹牌"
+  desc: "盐帮暗桩用来对暗号的焦边竹牌，拿到当铺或暗市也能换几十文酒钱。"
+  value: 70
+  sell_price: 55
+
+- id: crude_iron_ore
+  name: "粗锻生铁块"
+  desc: "贼匪兵刃上拆下的生铁坯料，铁铺与当铺都肯按斤两收买。"
+  value: 120
+  sell_price: 90
+
+- id: bandit_silver_scrap
+  name: "散碎银角"
+  desc: "剪得参差不齐的一小角碎银，重约一钱八分，在商铺钱庄皆可照面兑钱。"
+  value: 180
+  sell_price: 180
+
+- id: wild_wolf_pelt
+  name: "苍山灰狼皮"
+  desc: "山道与苍山一带猎得的厚实灰狼皮，毛色齐整，当铺与皮货商肯出高价收购。"
+  value: 260
+  sell_price: 200
+
+# --- 鞋履槽位（footwear） ---
+- id: straw_post_boots
+  name: "快步麻鞋"
+  desc: "开封驿卒与脚夫常穿的双底麻鞋，轻便跟脚，跑长路与闪避都不拖泥带水。"
+  value: 320
+  use:
+    type: equip
+    slot: footwear
+    agility: 1
+    dodge: 6
+    message: "你换上快步麻鞋，脚底轻快利落了不少。"
+
+- id: luoyang_cloud_boots
+  name: "洛水云纹靴"
+  desc: "洛阳制靴坊以软鹿皮缝制的轻身短靴，靴底薄韧，最合轻功腾挪与抢步出剑。"
+  value: 1650
+  use:
+    type: equip
+    slot: footwear
+    agility: 3
+    dodge: 12
+    hit: 4
+    message: "你踏上洛水云纹靴试走两步，足尖点地悄然无声。"
+
+- id: cangshan_mountain_boots
+  name: "苍山铁钉靴"
+  desc: "大理茶马道护卫穿的厚底牛皮山靴，前掌嵌细铁钉，下盘稳如磐石。"
+  value: 1700
+  use:
+    type: equip
+    slot: footwear
+    vitality: 2
+    damage_reduction: 3
+    parry: 8
+    message: "你系紧苍山铁钉靴，双足落地沉稳厚重。"
+
+- id: taihu_reed_shoes
+  name: "太湖踏波履"
+  desc: "太湖水榭用浸桐油韧丝编制的轻履，踏湿石浮木如履平地，行气亦更顺畅。"
+  value: 8500
+  use:
+    type: equip
+    slot: footwear
+    agility: 4
+    dodge: 18
+    qi_regen: 0.6
+    message: "你换上太湖踏波履，只觉身轻如燕，气息悠长。"
+
+# --- 配饰槽位（accessory） ---
+- id: copper_escort_talisman
+  name: "黄铜护身牌"
+  desc: "镖局趟子手常挂在胸前的厚黄铜牌，既讨个平安彩头，紧要关头也能挡下一记冷箭。"
+  value: 350
+  use:
+    type: equip
+    slot: accessory
+    max_hp: 20
+    parry: 5
+    message: "你将黄铜护身牌贴身系好，心里踏实了几分。"
+
+- id: luoyang_peony_pendant
+  name: "洛阳墨玉坠"
+  desc: "洛阳旧世家流出的温润墨玉佩，坠在腰间令人心静眼明，拆招更易看清破绽。"
+  value: 1800
+  use:
+    type: equip
+    slot: accessory
+    agility: 2
+    hit: 10
+    max_jing: 20
+    message: "你将洛阳墨玉坠悬于腰侧，玉质冰凉温润，令人神思清明。"
+
+- id: dali_jade_beads
+  name: "崇圣菩提串"
+  desc: "大理崇圣寺老僧摩挲多年的菩提佛珠，戴在腕间能稳心神、助吐纳回气。"
+  value: 2000
+  use:
+    type: equip
+    slot: accessory
+    vitality: 2
+    max_qi: 30
+    qi_regen: 0.5
+    jing_regen: 0.4
+    message: "你将崇圣菩提串绕在腕间，呼吸不知不觉沉稳下来。"
+
+- id: taihu_lotus_jade
+  name: "太湖青莲佩"
+  desc: "太湖水榭珍藏的青白玉莲佩，触手生温，久佩可养内息、润精神，价值不菲。"
+  value: 9200
+  use:
+    type: equip
+    slot: accessory
+    max_qi: 60
+    max_jing: 40
+    qi_regen: 1.0
+    jing_regen: 0.8
+    message: "你佩好太湖青莲佩，只觉丹田温煦，神清气朗。"
+
+# --- 三档与四档高阶兵甲（中后期攒钱目标） ---
+- id: baolian_longsword
+  name: "百炼霜锋剑"
+  desc: "洛阳老剑坊以百炼熟钢反复折叠锻成的名剑，剑身隐现寒霜纹，削铁断木不在话下。"
+  value: 11000
+  use:
+    type: equip
+    slot: weapon
+    weapon_kind: sword
+    weapon_visual: narrow_sword
+    damage_bonus: 15
+    hit: 18
+    parry: 10
+    agility: 3
+    message: "百炼霜锋剑出鞘三寸便寒气逼人，你顺手佩在腰间。"
+
+- id: wumeng_iron_coat
+  name: "乌蒙玄铁软甲"
+  desc: "大理段氏旧匠用乌蒙细铁环密织的贴身软甲，外罩青布，寻常刀剑难伤分毫。"
+  value: 12000
+  use:
+    type: equip
+    slot: armor
+    damage_reduction: 9
+    max_hp: 70
+    vitality: 3
+    parry: 10
+    message: "你披上乌蒙玄铁软甲，贴身轻巧却暗藏千钧护持。"
+
+- id: tingfeng_ancient_sword
+  name: "听风古剑"
+  desc: "洛阳旧剑市压箱底的前朝名剑，剑脊细长如秋苇，挥动时隐有松风低鸣，非豪客千金难求。"
+  value: 68000
+  use:
+    type: equip
+    slot: weapon
+    weapon_kind: sword
+    weapon_visual: narrow_sword
+    damage_bonus: 24
+    hit: 28
+    parry: 16
+    agility: 5
+    max_qi: 40
+    message: "听风古剑甫一入手便似与脉息相通，轻抖剑尖，满室风声微动。"

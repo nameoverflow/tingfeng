@@ -121,6 +121,7 @@
 - id: wound_powder
   name: "金创药"
   desc: "仁和药铺与太湖药房常备的外敷止血散，以三七、白及与血竭研成细末，敷上伤口便能收敛血口、缓解伤势。"
+  value: 35
   use:
     type: medicine
     hp: 45
@@ -131,6 +132,7 @@
 - id: returning_qi_pill
   name: "回气丸"
   desc: "以黄芪、党参与陈皮蜜炼而成的乌黑药丸，行路或演武力竭时含服一丸，丹田便有温热真气徐徐回升。"
+  value: 90
   use:
     type: medicine
     qi: 55
@@ -140,6 +142,7 @@
 - id: clear_spirit_san
   name: "清心散"
   desc: "带着薄荷与冰片清香的细散，能澄澈心神、退去苦读或久战后的昏沉。"
+  value: 80
   use:
     type: medicine
     jing: 45
@@ -150,6 +153,7 @@
 - id: taihu_mending_pill
   name: "太湖续脉丹"
   desc: "太湖水榭以湖畔灵药精炼而成的疗伤重药，蜡封严密，专为重伤气弱之人续护经脉。"
+  value: 450
   use:
     type: medicine
     hp: 80
@@ -161,6 +165,7 @@
 - id: qinggang_sword
   name: "青钢剑"
   desc: "开封与洛阳铁铺常见的标准三尺长剑，剑脊厚实、刃口轻快，最合江湖人历练防身。"
+  value: 420
   use:
     type: equip
     slot: weapon
@@ -174,6 +179,7 @@
 - id: luoyang_white_blade
   name: "洛阳白刃剑"
   desc: "洛阳旧剑市名匠精锻的窄刃长剑，剑身映光如秋水，出剑回剑皆比寻常铁剑快上一分。"
+  value: 2200
   use:
     type: equip
     slot: weapon
@@ -188,6 +194,7 @@
 - id: iron_fist_bracers
   name: "精铁护腕"
   desc: "衬着厚牛皮的精铁护腕，扣在双腕上既能架挡兵刃，出拳撞肘时又添三分沉猛。"
+  value: 380
   use:
     type: equip
     slot: weapon
@@ -202,6 +209,7 @@
 - id: cangshan_rock_gauntlets
   name: "苍山裂石护手"
   desc: "大理段氏护院演练重掌时佩戴的乌钢护手，掌指关节处嵌着细密铁纹，发力如山石压顶。"
+  value: 2100
   use:
     type: equip
     slot: weapon
@@ -216,6 +224,7 @@
 - id: yanling_saber
   name: "雁翎刀"
   desc: "汴京兵坊常见的前宽后窄单刃雁翎刀，环首压手，劈砍势大力沉。"
+  value: 460
   use:
     type: equip
     slot: weapon
@@ -230,6 +239,7 @@
 - id: red_tassel_spear
   name: "红缨长枪"
   desc: "白蜡杆配柳叶枪头，枪颈扎着一束鲜红丝缨，刺出时抖动如花，中远距离极占先机。"
+  value: 520
   use:
     type: equip
     slot: weapon
@@ -243,6 +253,7 @@
 - id: qimei_staff
   name: "齐眉熟铜棍"
   desc: "两端箍有厚重铜套的齐眉长棍，攻守兼备，横扫砸击皆能震开兵刃。"
+  value: 450
   use:
     type: equip
     slot: weapon
@@ -258,6 +269,7 @@
 - id: patrol_leather_armor
   name: "巡检皮甲"
   desc: "捕房与商队护卫常穿的熟牛皮短甲，内衬棉布，虽不华丽，却能稳稳卸去刀剑劈砍的劲力。"
+  value: 480
   use:
     type: equip
     slot: armor
@@ -269,6 +281,7 @@
 - id: taihu_cloud_robe
   name: "水榭云纹衫"
   desc: "太湖水榭用湖绸夹织韧麻缝制的轻便外衫，衣摆随风轻扬，不碍步法腾挪，更能敛气护身。"
+  value: 1900
   use:
     type: equip
     slot: armor
@@ -282,11 +295,17 @@
 - id: wild_herb_bundle
   name: "坡上鲜药草"
   desc: "北郊药草坡采得的新鲜车前草与野三七，带着露水清香，可拿到西市当铺典当，或去仁和药铺换清心散。"
+  value: 60
+  sell_price: 45
 
 - id: old_silver_ingot
   name: "旧护院碎银"
   desc: "大理段氏旧府护具房角落拾得的半块碎银，印着早年商队记号，可在西市当铺或开封钱庄兑成铜钱。"
+  value: 200
+  sell_price: 200
 
 - id: kaifeng_silver_note
   name: "通宝百文票"
   desc: "开封通宝钱庄签发的百文银票，盖着算盘孙的朱红私印，随时可回开封钱庄照面兑回铜钱。"
+  value: 100
+  sell_price: 100

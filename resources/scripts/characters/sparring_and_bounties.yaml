@@ -160,6 +160,15 @@
       level: 8
   dialogue:
     - "开封府的悬赏贴到这儿来了？先吃我一掌毒砂再说！"
+  drops:
+    money: [90, 180]
+    items:
+      - id: salt_bandit_tally
+        chance: 80
+      - id: bandit_silver_scrap
+        chance: 40
+      - id: wound_powder
+        chance: 45
   respawn: 0
   attr:
     hp: 130
@@ -192,6 +201,15 @@
       level: 12
   dialogue:
     - "断指麻六栽了，苍山的路就不归我们走了？想领段家的赏钱，先过我这把刀！"
+  drops:
+    money: [160, 320]
+    items:
+      - id: wild_wolf_pelt
+        chance: 70
+      - id: bandit_silver_scrap
+        chance: 55
+      - id: dali_ginseng_brew
+        chance: 30
   respawn: 0
   attr:
     hp: 175
@@ -224,6 +242,15 @@
       level: 11
   dialogue:
     - "翻江鲤答应柳庄不动岸，可没说暗港里的货我们不能拿！多管闲事，找死！"
+  drops:
+    money: [140, 280]
+    items:
+      - id: bandit_silver_scrap
+        chance: 55
+      - id: crude_iron_ore
+        chance: 50
+      - id: clear_spirit_san
+        chance: 35
   respawn: 0
   attr:
     hp: 165

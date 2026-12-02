@@ -6,7 +6,7 @@ use std.result.{Result, Ok, Err}
 use std.list.{listMap, listFilter, listAll, listAny, listLen, listFold}
 use std.str.{intToStr, strJoin}
 use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapRemove, mapLen}
-use std.rand.Rng
+use std.rand.{Rng, nextRange}
 use std.codec.{Value, object, array, (:=)}
 use fp.{
     Set, (<+>), sortListBy, mapFromList, mapUpdateVal, mapEntriesSortedBy, mapEntriesSortedStr,
@@ -15,8 +15,8 @@ use fp.{
     listFind, listForEach, listFilterMap, listConcatMap, listMinInt, listContainsStr, utf8CharCount
 }
 use entity.{
-    EquipSlot, WeaponSlot, equipSlotToText, weaponKindToText, ItemEquip, EquippedItem,
-    LearnArtUse, MedicineUse, EquipUse, Item, effectTypeToText, Effect, ActiveSkill,
+    EquipSlot, WeaponSlot, equipSlotToText, weaponKindToText, DerivedStatModifiers, ItemEquip, EquippedItem,
+    LearnArtUse, MedicineUse, EquipUse, Item, itemSellPrice, effectTypeToText, Effect, ActiveSkill,
     ArtType, Foundation, Internal, Lightness, Sword, Fist, Blade, Spear, Staff,
     artTypeRank, artTypeToText, artTierToText, ArtRequirement, MartialArt, ArtEntity,
     CharAction, Attacking, Dialogue, Sparring, charActionRank, CharStatus, CharAlive, CharDead, CharBattle,
@@ -49,7 +49,7 @@ use quest.{
 use world.{World, lookupWorldRoom}
 use message.{
     PlayerAction, Go, Talk, Attack, Perform, Train, Practice, Learn, Study, Research, Meditate,
-    EnableArt, PrepareArt, Equip, Unequip, Buy, Use, Say, Other,
+    EnableArt, PrepareArt, Equip, Unequip, Buy, Sell, Use, Say, Other,
     ActiveSkillSummary, ArtSummary, BattleSnapshot, RoomCharacterSummary, RoomExitSummary,
     MapRoomSummary, MapOverviewSummary, SystemMessage,
     ActiveSkillFailureReason, ActiveSkillNeedQi, ActiveSkillOnCooldown, ActiveSkillMissingStatus, ActiveSkillUnavailable,
@@ -183,6 +183,52 @@ pub def playerQuestLog(ctx: GameCtx, pid: String): Result Void GameException = {
     Ok(())
 }
 
+def signedInt(n: Int): String = if (n > 0) "+" + intToStr(n) else intToStr(n)
+def addStatPart(parts: List String, lbl: String, v: Int): List String = if (v != 0) parts <+> [lbl + signedInt(v)] else parts
+def addFloatStatPart(parts: List String, lbl: String, v: Float): List String = {
+    let tenths = floorInt(v * 10.0 + (if (v >= 0.0) 0.5 else -0.5));
+    if (tenths == 0) parts
+    else {
+        let sign = if (tenths > 0) "+" else "-";
+        let ab = if (tenths < 0) -tenths else tenths;
+        let whole = floorDiv(ab, 10); let frac = ab - whole * 10;
+        let numTxt = if (frac == 0) intToStr(whole) else intToStr(whole) + "." + intToStr(frac);
+        parts <+> [lbl + sign + numTxt]
+    }
+}
+def formatEquipModifiers(m: DerivedStatModifiers): String = {
+    let p0: List String = Nil;
+    let p1 = addStatPart(p0, "伤害", m.dsmDamageBonus);
+    let p2 = addStatPart(p1, "减伤", m.dsmDamageReduction);
+    let p3 = addStatPart(p2, "气血", m.dsmMaxHp);
+    let p4 = addStatPart(p3, "内力", m.dsmMaxQi);
+    let p5 = addStatPart(p4, "精神", m.dsmMaxJing);
+    let p6 = addStatPart(p5, "命中", m.dsmHit);
+    let p7 = addStatPart(p6, "闪避", m.dsmDodge);
+    let p8 = addStatPart(p7, "招架", m.dsmParry);
+    let p9 = addStatPart(p8, "臂力", m.dsmStrength);
+    let p10 = addStatPart(p9, "身法", m.dsmAgility);
+    let p11 = addStatPart(p10, "根骨", m.dsmVitality);
+    let p12 = addFloatStatPart(p11, "回血", m.dsmHpRegen);
+    let p13 = addFloatStatPart(p12, "回气", m.dsmQiRegen);
+    let p14 = addFloatStatPart(p13, "回精", m.dsmJingRegen);
+    strJoin(p14, " · ")
+}
+def formatItemStats(it: Item): String = match it.itemUse {
+    None -> "",
+    Some(EquipUse(eq)) -> formatEquipModifiers(eq.equipModifiers),
+    Some(MedicineUse(med)) -> {
+        let p0: List String = Nil;
+        let p1 = addStatPart(p0, "气血", med.medicineHp);
+        let p2 = addStatPart(p1, "内力", med.medicineQi);
+        let p3 = addStatPart(p2, "精神", med.medicineJing);
+        let p4 = if (med.medicineCureInjury > 0) p3 <+> ["减重伤" + intToStr(med.medicineCureInjury) + "s"] else p3;
+        strJoin(p4, " · ")
+    },
+    Some(LearnArtUse { itemUseArt: _, itemUseLevel: _, itemUseMinLevel: minL, itemUseMaxLevel: maybeMax, itemUseQuality: _, itemUseConsume: _, itemUseMessage: _, itemUseRepeatMessage: _ }) ->
+        match maybeMax { Some(mx) -> "研读 " + intToStr(minL) + "-" + intToStr(mx) + " 重", None -> "秘籍" },
+}
+
 pub def sendPlayerInventory(ctx: GameCtx, pid: String): Result Void GameException = {
     let player = getsPlayer(ctx.gs, pid)?;
     let eqIds = setFromList(listMap(mapValuesList(player.playerCharacter.charEquipped), (e) -> e.equippedItemId));
@@ -190,6 +236,9 @@ pub def sendPlayerInventory(ctx: GameCtx, pid: String): Result Void GameExceptio
         (iid, amt) -> if (amt <= 0) None else {
             let maybeItem = mapGet(ctx.gs.world.items, iid);
             let dispName = match maybeItem { Some(it) -> it.itemName, None -> iid };
+            let dispDesc = match maybeItem { Some(it) -> it.itemDesc, None -> "" };
+            let dispStats = match maybeItem { Some(it) -> formatItemStats(it), None -> "" };
+            let sellPr = match maybeItem { Some(it) -> itemSellPrice(it), None -> 0 };
             let usable = match maybeItem { Some(it) -> optIsSome(it.itemUse), None -> false };
             let studyable = match maybeItem {
                 Some(it) -> match it.itemUse { Some(LearnArtUse { itemUseArt: _, itemUseLevel: _, itemUseMinLevel: _, itemUseMaxLevel: _, itemUseQuality: _, itemUseConsume: _, itemUseMessage: _, itemUseRepeatMessage: _ }) -> true, _ -> false },
@@ -197,9 +246,11 @@ pub def sendPlayerInventory(ctx: GameCtx, pid: String): Result Void GameExceptio
             };
             let slotOpt = match maybeItem { Some(it) -> match it.itemUse { Some(EquipUse(eq)) -> Some(equipSlotToText(eq.equipSlot)), _ -> None }, None -> None };
             Some(object([
-                "inventoryItemSummaryId" := iid, "inventoryItemSummaryName" := dispName, "inventoryItemSummaryAmount" := amt,
-                "inventoryItemSummaryUsable" := usable, "inventoryItemSummaryStudyable" := studyable,
-                "inventoryItemSummaryEquipped" := mapContains(eqIds, iid), "inventoryItemSummaryEquipSlot" := slotOpt,
+                "inventoryItemSummaryId" := iid, "inventoryItemSummaryName" := dispName, "inventoryItemSummaryDesc" := dispDesc,
+                "inventoryItemSummaryStats" := dispStats, "inventoryItemSummarySellPrice" := sellPr,
+                "inventoryItemSummaryAmount" := amt, "inventoryItemSummaryUsable" := usable,
+                "inventoryItemSummaryStudyable" := studyable, "inventoryItemSummaryEquipped" := mapContains(eqIds, iid),
+                "inventoryItemSummaryEquipSlot" := slotOpt,
             ]))
         },
     });
@@ -274,12 +325,20 @@ pub def playerView(ctx: GameCtx, pid: String): Result Void GameException = {
                     (aid, maxL) -> object(["artId" := aid, "name" := match mapGet(ctx.gs.world.martialArts, aid) { Some(ma) -> ma.artName, None -> aid }, "maxLevel" := maxL]),
                 });
                 let shop = listMap(mapEntriesSortedStr(ch.charNpc.charShop), (sp) -> match sp {
-                    (iid, price) -> object(["itemId" := iid, "name" := match mapGet(ctx.gs.world.items, iid) { Some(it) -> it.itemName, None -> iid }, "price" := price]),
+                    (iid, price) -> {
+                        let maybeIt = mapGet(ctx.gs.world.items, iid);
+                        let nm = match maybeIt { Some(it) -> it.itemName, None -> iid };
+                        let ds = match maybeIt { Some(it) -> it.itemDesc, None -> "" };
+                        let stTxt = match maybeIt { Some(it) -> formatItemStats(it), None -> "" };
+                        let slOpt = match maybeIt { Some(it) -> match it.itemUse { Some(EquipUse(eq)) -> Some(equipSlotToText(eq.equipSlot)), _ -> None }, None -> None };
+                        object(["itemId" := iid, "name" := nm, "desc" := ds, "stats" := stTxt, "slot" := slOpt, "price" := price])
+                    },
                 });
                 let actions = listMap(sortListBy(mapKeysList(ch.charNpc.charActions), (a, b) -> charActionRank(a) - charActionRank(b)), charActionRoomText);
                 Some(RoomCharacterSummary {
                     roomCharacterSummaryId: cid, roomCharacterSummaryName: ch.charProfile.charName, roomCharacterSummaryDesc: ch.charProfile.charDesc,
-                    roomCharacterSummaryActions: actions, roomCharacterSummaryTeaches: teaches, roomCharacterSummaryShop: shop,
+                    roomCharacterSummaryActions: actions, roomCharacterSummaryTeaches: teaches,
+                    roomCharacterSummaryShop: shop, roomCharacterSummaryBuys: ch.charNpc.charBuys,
                 })
             },
             _ -> None,
@@ -812,6 +871,41 @@ pub def playerBuyItem(ctx: GameCtx, pid: String, maybeMerchant: Option String, i
     }
 }
 
+def resolveBuyingMerchant(ctx: GameCtx, pid: String, maybeMerchant: Option String): Result Character GameException = match maybeMerchant {
+    Some(mid) -> {
+        let ch = getsRoomCharacter(ctx, pid, mid, Dialogue)?;
+        if (!ch.charNpc.charBuys) errStructured("merchant_not_buying", [("merchant", ch.charProfile.charName)]) else Ok(ch)
+    },
+    None -> {
+        let p = getsPlayer(ctx.gs, pid)?; let room = getsPlayerRoom(ctx.gs, p)?;
+        match listFilterMap(room.roomChar, (cid) -> if (!npcVisibleToPlayer(ctx, pid, cid)) None else match mapGet(ctx.gs.world.chars, cid) {
+            Some(ch) if (ch.charStatus == CharAlive && ch.charNpc.charBuys) -> Some(ch), _ -> None,
+        }) { Cons(m, _) -> Ok(m), Nil -> errStructured("merchant_not_buying", [("merchant", "此处")]) }
+    },
+}
+
+pub def playerSellItem(ctx: GameCtx, pid: String, maybeMerchant: Option String, iid: String, amount: Int): Result Void GameException =
+    if (amount <= 0) errStructured("sell_amount_must_be_positive", [("amount", intToStr(amount))])
+    else {
+        let merchant = resolveBuyingMerchant(ctx, pid, maybeMerchant)?;
+        let player = getsPlayer(ctx.gs, pid)?;
+        let owned = optOr(mapGet(player.playerInventory, iid), 0);
+        if (owned < amount) errStructured("item_not_in_inventory", [("itemId", iid)])
+        else {
+            let item = getsWorldItem(ctx.gs, iid)?;
+            let unitPrice = itemSellPrice(item);
+            if (unitPrice <= 0) errStructured("item_cannot_be_sold", [("item", item.itemName)])
+            else {
+                let total = unitPrice * amount;
+                consumeInventoryItem(ctx, pid, iid, amount)?;
+                updatePlayer(ctx.gs, pid, (p) -> playerWithMoney(p, p.playerMoney + total));
+                emit(ctx, pid, RewardMsg([moneyRewardSummary(total)]));
+                emitSystem(ctx, pid, "item_sold", [("merchant", merchant.charProfile.charName), ("item", item.itemName), ("amount", intToStr(amount)), ("price", intToStr(total))]);
+                sendPlayerInventory(ctx, pid)?; sendPlayerStats(ctx, pid)?; markPlayerDirty(ctx.gs, pid); Ok(())
+            }
+        }
+    }
+
 // ============================================================================
 // Progression Training Steps & Busy Queue (Validate-Before-Mutate)
 // ============================================================================
@@ -1126,6 +1220,39 @@ def grantBattleGrowthReward(ctx: GameCtx, pid: String, enemy: Character): Result
     Ok(())
 }
 
+def rollRangeCtx(ctx: GameCtx, lo: Int, hi: Int): Int =
+    if (hi <= lo) lo else { let (v, r2) = nextRange(cellGet(ctx.rng), lo, hi); cellSet(ctx.rng, r2); v }
+
+def grantBattleDrops(ctx: GameCtx, pid: String, enemy: Character): Result Void GameException =
+    match enemy.charNpc.charDrops {
+        None -> Ok(()),
+        Some(drops) -> {
+            let moneyGain = if (drops.dropsMoneyMax > 0) rollRangeCtx(ctx, drops.dropsMoneyMin, drops.dropsMoneyMax) else 0;
+            let moneyRews = if (moneyGain > 0) {
+                updatePlayer(ctx.gs, pid, (p) -> playerWithMoney(p, p.playerMoney + moneyGain));
+                [moneyRewardSummary(moneyGain)]
+            } else Nil;
+            let itemRews = cellNew(Nil);
+            forEachRes(drops.dropsItems, (di) -> {
+                if (rollRangeCtx(ctx, 1, 100) <= di.dropChance) {
+                    let qty = rollRangeCtx(ctx, di.dropMin, di.dropMax);
+                    if (qty > 0) {
+                        addInventoryItem(ctx, pid, di.dropItemId, qty)?;
+                        cellSet(itemRews, cellGet(itemRews) <+> [itemRewardSummary(ctx.gs.world, di.dropItemId, qty)])
+                    } else ()
+                } else ();
+                Ok(())
+            })?;
+            let allRews = moneyRews <+> cellGet(itemRews);
+            if (listLen(allRews) > 0) {
+                emit(ctx, pid, RewardMsg(allRews));
+                sendPlayerInventory(ctx, pid)?;
+                markPlayerDirty(ctx.gs, pid)
+            };
+            Ok(())
+        },
+    }
+
 pub def battleSettlement(ctx: GameCtx, won: Bool, battle: Battle): Result Void GameException = {
     let pChar = battle.battleState.battleChar; let eChar = battle.battleEnemyState.battleChar;
     let pid = battle.battleOwner; let isolated = mapContains(ctx.gs.isolatedBattles, pid);
@@ -1141,7 +1268,7 @@ pub def battleSettlement(ctx: GameCtx, won: Bool, battle: Battle): Result Void G
     if (!won) putPlayerRuntime(ctx.gs, pid, runtimeWithInjured(getPlayerRuntime(ctx.gs, pid), 300.0));
     emit(ctx, pid, CombatSettlementMsg(pid, eChar.charProfile.charName, won));
     emit(ctx, pid, StoryDelayMsg(1800));
-    if (won) { let _ = runStoryTrigger(ctx, pid, TriggerKill(eChar.charId))?; grantBattleGrowthReward(ctx, pid, eChar)? };
+    if (won) { let _ = runStoryTrigger(ctx, pid, TriggerKill(eChar.charId))?; grantBattleGrowthReward(ctx, pid, eChar)?; grantBattleDrops(ctx, pid, eChar)? };
     sendPlayerStats(ctx, pid)?; markPlayerDirty(ctx.gs, pid); Ok(())
 }
 
@@ -1266,6 +1393,7 @@ pub def processNormalAction(ctx: GameCtx, pid: String, action: PlayerAction): Re
         Equip(iid) -> { haltTraining(ctx, pid)?; playerEquipItem(ctx, pid, iid) },
         Unequip(slot) -> { haltTraining(ctx, pid)?; playerUnequipSlot(ctx, pid, slot) },
         Buy(maybeMerch, iid) -> { haltTraining(ctx, pid)?; playerBuyItem(ctx, pid, maybeMerch, iid) },
+        Sell(maybeMerch, iid, amt) -> { haltTraining(ctx, pid)?; playerSellItem(ctx, pid, maybeMerch, iid, amt) },
         Train(aid) -> startTraining(ctx, pid, TrainPractice(aid), 1),
         Practice(aid, n) -> startTraining(ctx, pid, TrainPractice(aid), n),
         Learn(tid, aid, n) -> startTraining(ctx, pid, TrainLearn(tid, aid), n),

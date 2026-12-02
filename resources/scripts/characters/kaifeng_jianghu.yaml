@@ -69,6 +69,13 @@
       level: 4
   dialogue:
     - "这根缆桩从今天起姓盐。"
+  drops:
+    money: [45, 90]
+    items:
+      - id: salt_bandit_tally
+        chance: 65
+      - id: wound_powder
+        chance: 35
   respawn: 0
   attr:
     hp: 90

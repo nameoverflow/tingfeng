@@ -4,7 +4,7 @@ use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.list.{listRev, listMap}
 use std.str.intToStr
-use std.map.{Map, Hash, mapNew, mapGet, mapContains, mapInsert, mapEntries}
+use std.map.{Map, Hash, mapNew, mapGet, mapContains, mapInsert, mapEntries, mapLen}
 use std.vec.vecToList
 use std.codec.{
     Value, VArr, DecodeErr, makeErr, Encode, encode, object, array, (:=),
@@ -55,11 +55,13 @@ pub def decodeEnum(label: String, parse: String -> Option a): Decoder a = Decode
     match parse(s) { Some(x) -> Ok(x), None -> Err(makeErr("$", "Invalid " + label + ": " + s)) }
 })
 
-pub data EquipSlot : Eq { WeaponSlot, ArmorSlot }
-pub def equipSlotRank(s: EquipSlot): Int = match s { WeaponSlot -> 0, ArmorSlot -> 1 }
+pub data EquipSlot : Eq { WeaponSlot, ArmorSlot, FootwearSlot, AccessorySlot }
+pub def equipSlotRank(s: EquipSlot): Int = match s { WeaponSlot -> 0, ArmorSlot -> 1, FootwearSlot -> 2, AccessorySlot -> 3 }
 instance Hash EquipSlot { def hash(s) = equipSlotRank(s) }
-pub def equipSlotToText(s: EquipSlot): String = match s { WeaponSlot -> "weapon", ArmorSlot -> "armor" }
-pub def equipSlotFromText(raw: String): Option EquipSlot = match strToLowerAscii(raw) { "weapon" -> Some(WeaponSlot), "armor" -> Some(ArmorSlot), _ -> None }
+pub def equipSlotToText(s: EquipSlot): String = match s { WeaponSlot -> "weapon", ArmorSlot -> "armor", FootwearSlot -> "footwear", AccessorySlot -> "accessory" }
+pub def equipSlotFromText(raw: String): Option EquipSlot = match strToLowerAscii(raw) {
+    "weapon" -> Some(WeaponSlot), "armor" -> Some(ArmorSlot), "footwear" -> Some(FootwearSlot), "accessory" -> Some(AccessorySlot), _ -> None,
+}
 pub def decodeEquipSlot(): Decoder EquipSlot = decodeEnum("EquipSlot", equipSlotFromText)
 instance Encode EquipSlot { def encode(s) = encode(equipSlotToText(s)) }
 
@@ -146,10 +148,26 @@ pub def decodeItemUse(): Decoder ItemUse = tagged("type", [
     })),
 ])
 
-pub data Item { itemId: String, itemName: String, itemDesc: String, itemUse: Option ItemUse }
+pub data Item {
+    itemId: String, itemName: String, itemDesc: String, itemValue: Int,
+    itemSellable: Bool, itemSellPriceOverride: Option Int, itemUse: Option ItemUse,
+}
+pub def itemSellPrice(it: Item): Int =
+    if (!it.itemSellable) 0
+    else match it.itemSellPriceOverride {
+        Some(p) -> maxInt(0, p),
+        None -> if (it.itemValue <= 0) 0 else maxInt(1, floorDiv(it.itemValue, 2)),
+    }
 pub def decodeItem(): Decoder Item = Decoder((v) -> {
     let fs = asObj(v)?;
-    Ok(Item { itemId: reqStr(fs, "id")?, itemName: reqStr(fs, "name")?, itemDesc: defStr(fs, "desc", "")?, itemUse: optField(fs, "use", decodeItemUse())? })
+    let val = defInt(fs, "value", 0)?;
+    let spOpt = optInt(fs, "sell_price")?;
+    let defSell = val > 0 || match spOpt { Some(p) -> p > 0, None -> false };
+    Ok(Item {
+        itemId: reqStr(fs, "id")?, itemName: reqStr(fs, "name")?, itemDesc: defStr(fs, "desc", "")?,
+        itemValue: val, itemSellable: defBool(fs, "sellable", defSell)?, itemSellPriceOverride: spOpt,
+        itemUse: optField(fs, "use", decodeItemUse())?,
+    })
 })
 instance Configurable Item { def configId(i) = i.itemId; def configDecoder() = decodeItem() }
 
@@ -337,12 +355,29 @@ pub def decodeTeachRequirement(): Decoder TeachRequirement = Decoder((v) -> {
     Ok(TeachRequirement { teachRequiresFlag: reqStr(fs, "flag")?, teachRefusal: reqStr(fs, "refusal")?, teachForbidFlags: defList(fs, "forbid_flags", str)?, teachForbidRefusal: optStr(fs, "forbid_refusal")? })
 })
 
+pub data DropItemEntry { dropItemId: String, dropChance: Int, dropMin: Int, dropMax: Int }
+pub def decodeDropItemEntry(): Decoder DropItemEntry = Decoder((v) -> {
+    let fs = asObj(v)?;
+    let mn = defInt(fs, "min", 1)?;
+    Ok(DropItemEntry {
+        dropItemId: reqStr(fs, "id")?, dropChance: defInt(fs, "chance", 100)?,
+        dropMin: mn, dropMax: defInt(fs, "max", mn)?,
+    })
+})
+pub data CharDrops { dropsMoneyMin: Int, dropsMoneyMax: Int, dropsItems: List DropItemEntry }
+pub def decodeCharDrops(): Decoder CharDrops = Decoder((v) -> {
+    let fs = asObj(v)?;
+    let (mMin, mMax) = optOr(optField(fs, "money", decodePos())?, (0, 0));
+    Ok(CharDrops { dropsMoneyMin: mMin, dropsMoneyMax: mMax, dropsItems: defList(fs, "items", decodeDropItemEntry())? })
+})
+
 pub data CharProfile { charName: String, charDesc: String, charGender: Gender, charAppearance: Int }
 pub data CharVitals { charHP: Int, charMaxHP: Int, charQi: Int, charMaxQi: Int, charJing: Int }
 pub data CharNpcConfig {
     charDialogue: List String, charActions: Set CharAction, charInitiallyHidden: Bool, charRespawn: Int,
     charTeaches: Map String Int, charTeachBonus: Int, charTeachRequires: Option TeachRequirement,
-    charShop: Map String Int, charRank: Option Int, charRewardExpCeiling: Option Int, charFixedReward: Option (Int, Int),
+    charShop: Map String Int, charBuys: Bool, charDrops: Option CharDrops,
+    charRank: Option Int, charRewardExpCeiling: Option Int, charFixedReward: Option (Int, Int),
 }
 pub data Character {
     charId: String, charProfile: CharProfile, charVitals: CharVitals, charInnate: InnateAttrs,
@@ -378,6 +413,7 @@ pub def decodeCharacter(): Decoder Character = Decoder((v) -> {
     let prep = defField(fs, "prepared", decodeEnabledArtMap(), mapNew())?;
     let enab = defField(fs, "enabled", decodeEnabledArtMap(), mapNew())?;
     let fixedRew = optField(fs, "reward", Decoder((rv) -> { let rfs = asObj(rv)?; Ok((defInt(rfs, "combat_exp", 0)?, defInt(rfs, "potential", 0)?)) }))?;
+    let shopMap = defField(fs, "shop", decodeStrMap(int), mapNew())?;
     Ok(Character {
         charId: reqStr(fs, "id")?,
         charProfile: CharProfile { charName: reqStr(fs, "name")?, charDesc: reqStr(fs, "desc")?, charGender: optOr(optField(fs, "gender", decodeGender())?, pg), charAppearance: clampAppearanceScore(optOr(optInt(fs, "appearance")?, pa)) },
@@ -388,7 +424,8 @@ pub def decodeCharacter(): Decoder Character = Decoder((v) -> {
             charInitiallyHidden: defBool(fs, "hidden", false)?, charRespawn: reqInt(fs, "respawn")?,
             charTeaches: defField(fs, "teaches", decodeStrMap(int), mapNew())?, charTeachBonus: defInt(fs, "teach_bonus", 0)?,
             charTeachRequires: optField(fs, "teach_requires", decodeTeachRequirement())?,
-            charShop: defField(fs, "shop", decodeStrMap(int), mapNew())?, charRank: optInt(fs, "rank")?,
+            charShop: shopMap, charBuys: defBool(fs, "buys", mapLen(shopMap) > 0)?,
+            charDrops: optField(fs, "drops", decodeCharDrops())?, charRank: optInt(fs, "rank")?,
             charRewardExpCeiling: optInt(fs, "reward_exp_ceiling")?, charFixedReward: fixedRew,
         },
     })

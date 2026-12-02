@@ -720,9 +720,9 @@
       id: salt_venom_palm
       level: 14
   shop:
-    wound_powder: 10
-    returning_qi_pill: 13
-    taihu_mending_pill: 34
+    wound_powder: 30
+    returning_qi_pill: 85
+    taihu_mending_pill: 420
   dialogue:
     - "站得高才能看得清哪条船是官差的、哪条船是杜三的。手痒了也可以跟老刘过两招，别下死手就行。"
   respawn: 12

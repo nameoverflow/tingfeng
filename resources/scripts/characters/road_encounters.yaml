@@ -46,6 +46,15 @@
       level: 6
   dialogue:
     - "山是我们的，路也是我们的。"
+  drops:
+    money: [75, 140]
+    items:
+      - id: crude_iron_ore
+        chance: 55
+      - id: wild_wolf_pelt
+        chance: 30
+      - id: wound_powder
+        chance: 40
   respawn: 0
   attr:
     hp: 120
@@ -78,6 +87,15 @@
       level: 5
   dialogue:
     - "太湖的水路，过一车，留一箱。"
+  drops:
+    money: [65, 130]
+    items:
+      - id: salt_bandit_tally
+        chance: 60
+      - id: bandit_silver_scrap
+        chance: 25
+      - id: returning_qi_pill
+        chance: 30
   respawn: 0
   attr:
     hp: 105
