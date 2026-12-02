@@ -7,7 +7,7 @@ use std.str.{intToStr, strJoin}
 use std.path.pathJoin
 use std.map.{Map, mapGet, mapContains}
 use fp.{Semigroup, (<+>), foldMapList, mapEntriesSortedStr, mapEntriesSortedBy, mapValuesList}
-use yaml.loadConfigurableDir
+use config.loadConfigurableDir
 use entity.{
     Item, LearnArtUse, MedicineUse, EquipUse, Effect, CombatActionTiming, AnimationRef,
     Foundation, EntryTier, MartialArt, Character, directionRank, directionToText, Room, GameMap

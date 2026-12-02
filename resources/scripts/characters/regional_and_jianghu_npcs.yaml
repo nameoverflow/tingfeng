@@ -483,7 +483,6 @@
       - sect.graduated.shaolin
       - sect.betrayed.shaolin
     forbid_refusal: "你我师徒缘分已了，往后禅棍火候全凭你自己悟去吧。"
-  teaches: {}
   dialogue:
     - "纸上的字涂一笔就能改，石头上的字风吹雨打几十年还在。洛阳城里争了一辈子名头的人，到头来往往还不如这碑阴两行修桥记耐看。"
   respawn: 0

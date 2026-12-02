@@ -23,6 +23,13 @@ rev = "7bcfb4ff961c0d047698ec7e728464fe5f140efa"
 sha256 = "09e36063b9dacd3fc4f1d22d039a86bf3bc0c799d408de83f31c52936b7c39a4"
 
 [[pkg]]
+name = "yaml"
+url = "github.com/geisha-lang/yaml.gsa"
+version = "0.1.0"
+rev = "51e030de4cf6e886580aa03570245a259940563f"
+sha256 = "1a91834f070b40297da1e5c6dd950f3ec9cacbaf8b7699627a189596d7557c3b"
+
+[[pkg]]
 name = "sql"
 url = "github.com/geisha-lang/sql.gsa"
 version = "0.1.1"

@@ -17,7 +17,7 @@ use fp.{
     defStr, defInt, defFloat, defBool, defList, minInt, maxInt, clampInt, floorDiv,
     optOr, listMaxInt, listFilterMap, listConcatMap, strToLowerAscii, listForEach
 }
-use yaml.Configurable
+use config.Configurable
 
 pub def mapD(f: a -> b): Decoder a -> Decoder b = (dec) -> std.codec.map(f, dec)
 

@@ -5,7 +5,7 @@ use std.result.{Result, Ok}
 use std.str.strJoin
 use std.codec.{Encode, encode, object, (:=), Decoder, list}
 use fp.{Semigroup, (<+>), Monoid, empty, asObj, reqField, defField, reqStr, defInt, maxInt, listFind}
-use yaml.{Configurable, loadConfigurableFrom}
+use config.{Configurable, loadConfigurableFrom}
 use entity.{
     Gender, UnknownGender, genderToText, decodeGender, InnateAttrs, CharProfile, CharVitals,
     Character, Player, charWithVitals, playerWithChar, clampInnateScore, clampAppearanceScore, deriveStats

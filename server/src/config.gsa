@@ -1,0 +1,94 @@
+// YAML/JSON Asset Loader backed by `github.com/geisha-lang/yaml.gsa` (`yaml`)
+// + `Configurable` Concept for declarative single/list/manifest loading.
+
+use std.result.{Result, Ok, Err}
+use std.list.{listRev, listFilter}
+use std.str.{strEndsWith, strJoin}
+use std.path.pathJoin
+use sys.fs.{isDir, readDir, readFile}
+use std.codec.{Value, Decoder, formatErr, run, at, list, (<|>)}
+use json.parse as parseJson
+use yaml.parse as parseYamlRaw
+use std.map.{Map, mapNew, mapInsert}
+use fp.{compareStr, sortListBy, listForEach}
+
+pub def parseYaml(input: String): Result Value String =
+    parseYamlRaw(input)
+
+pub def parseConfigFile(path: String): Result Value String = {
+    let content = readFile(path)?;
+    if (strEndsWith(path, ".json")) {
+        match parseJson(content) {
+            Ok(v) -> Ok(v),
+            Err(e) -> Err(path + ": " + e),
+        }
+    } else {
+        match parseYamlRaw(content) {
+            Ok(v) -> Ok(v),
+            Err(e) -> Err(path + ": " + e),
+        }
+    }
+}
+
+pub def decodeConfigFile(dec: Decoder a, path: String): Result a String = {
+    let val = parseConfigFile(path)?;
+    match run(dec, val) {
+        Ok(x) -> Ok(x),
+        Err(de) -> Err(path + ": " + formatErr(de)),
+    }
+}
+
+// ============================================================================
+// Declarative `Configurable` Concept (mirrors `Utils.hs` single/list/manifest)
+// ============================================================================
+
+pub concept Configurable a {
+    configId: a -> String
+    configDecoder: () -> Decoder a
+}
+
+def isConfigFilename(name: String): Bool =
+    strEndsWith(name, ".yaml") || strEndsWith(name, ".yml") || strEndsWith(name, ".json")
+
+pub def loadConfigurableFrom(path): forall a. (Configurable a) => String -> Result a String =
+    decodeConfigFile(configDecoder(), path)
+
+def decodeOneOrManyOrManifest(dec: Decoder a, val: Value, path: String): Result (List a) String = {
+    let singleAsList = std.codec.map((x) -> [x], dec);
+    let manyDec = list(dec);
+    let manifestDec = at("actions", list(dec));
+    match run(singleAsList <|> manyDec <|> manifestDec, val) {
+        Ok(items) -> Ok(items),
+        Err(_) -> {
+            let e1 = match run(dec, val) { Ok(_) -> "", Err(e) -> formatErr(e) };
+            let e2 = match run(manyDec, val) { Ok(_) -> "", Err(e) -> formatErr(e) };
+            let e3 = match run(manifestDec, val) { Ok(_) -> "", Err(e) -> formatErr(e) };
+            Err(path + ": " + e1 + "; " + e2 + "; " + e3)
+        },
+    }
+}
+
+pub def loadConfigurableDir(dir): forall a. (Configurable a) => String -> Result (Map String a) String =
+    if (!isDir(dir)) {
+        Err("Directory does not exist: " + dir)
+    } else {
+        let entries = readDir(dir)?;
+        let sortedFiles = sortListBy(listFilter(entries, isConfigFilename), compareStr);
+        let dec = configDecoder();
+        let acc: Map String a = mapNew();
+        let errs: Cell (List String) = cellNew(Nil);
+        listForEach(sortedFiles, (fname) -> {
+            let fullPath = pathJoin(dir, fname);
+            match parseConfigFile(fullPath) {
+                Err(pe) -> cellSet(errs, Cons(pe, cellGet(errs))),
+                Ok(val) -> match decodeOneOrManyOrManifest(dec, val, fullPath) {
+                    Err(de) -> cellSet(errs, Cons(de, cellGet(errs))),
+                    Ok(items) -> listForEach(items, (item) -> mapInsert(acc, configId(item), item)),
+                },
+            }
+        });
+        match listRev(cellGet(errs)) {
+            Nil -> Ok(acc),
+            errList -> Err("Failed loading " + dir + ":\n" + strJoin(errList, "\n")),
+        }
+    }

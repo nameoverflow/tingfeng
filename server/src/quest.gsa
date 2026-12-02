@@ -4,7 +4,7 @@ use std.result.Ok
 use std.map.{Map, mapNew, mapInsert}
 use std.codec.{Encode, encode, object, (:=), Decoder, (|>), succeed, int, str, list, at, req, withDefault, tagged}
 use fp.{Set, mapEntriesList, listForEach, asObj, reqField, defField, reqStr, defInt, defList}
-use yaml.Configurable
+use config.Configurable
 use entity.{Character, mapD, decodePos, decodeStrMap, encodeStrMap, decodeSet, encodeStrSet}
 
 pub data QuestObjective { questObjectiveStage: String, questObjectiveText: String }
