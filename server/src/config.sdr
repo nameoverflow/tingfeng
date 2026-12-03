@@ -1,4 +1,4 @@
-// YAML/JSON Asset Loader backed by `github.com/geisha-lang/yaml.gsa` (`yaml`)
+// YAML/JSON Asset Loader backed by `github.com/sidra-lang/yaml.sdr` (`yaml`)
 // + `Configurable` Concept for declarative single/list/manifest loading.
 
 use std.result.{Result, Ok, Err}

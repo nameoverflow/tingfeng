@@ -143,9 +143,9 @@ def loadOrCreatePlayerInHub(st: HubState, resetPlayer: Bool, saveRes: Result (Op
 pub def spawnServerHubResult(scriptsDir: String, saveDir: String, devMode: Bool): Result (Actor HubState) String = {
     let persist = spawnPersistActor(saveDir)?;
     let hub = actorSpawn(() -> {
-        let (gsOpt, errOpt) = match state.loadGameState(scriptsDir) { Ok(gs) -> (Some(gs), None), Err(e) -> (None, Some(e)) };
+        let (sdrOpt, errOpt) = match state.loadGameState(scriptsDir) { Ok(gs) -> (Some(gs), None), Err(e) -> (None, Some(e)) };
         HubState {
-            gsCell: cellNew(gsOpt), initErr: cellNew(errOpt), rngCell: cellNew(fromEntropy()),
+            gsCell: cellNew(sdrOpt), initErr: cellNew(errOpt), rngCell: cellNew(fromEntropy()),
             sessions: mapNew(), nextSessionId: cellNew(1), onlineUsers: cellNew(Nil),
             persist: persist, saveDir: saveDir, scriptsDir: scriptsDir, devMode: devMode,
         }
@@ -466,7 +466,7 @@ pub def runServer(host: String, port: Int, scriptsDir: String, saveDir: String):
     let runningFlag = atomicNew(1);
     let listener = tcpListen(host, port)?;
     logInfo("Starting game tick (100ms), battle tick (50ms), and SQLite WAL async PersistActor (2000ms batch)...");
-    logInfo("Starting Geisha WebSocket server on " + host + ":" + intToStr(port) + (if (devMode) " [MUD_DEV_MODE=1]" else "") + "...");
+    logInfo("Starting Sidra WebSocket server on " + host + ":" + intToStr(port) + (if (devMode) " [MUD_DEV_MODE=1]" else "") + "...");
     serveOnListener(listener, hub, scriptsDir, runningFlag);
     stopServerHub(hub);
     Ok(())

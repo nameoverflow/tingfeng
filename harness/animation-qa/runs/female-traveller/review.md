@@ -2,6 +2,6 @@
 
 采用带鼻子版本（`0d6ebff`）的头形、额发、下颌和颈部。ImageGen 局部修改鼻尖与嘴唇之间的外缘；在原图 366 × 468 像素上，只替换鼻口局部的 alpha。此区域以外与原稿逐像素一致。身体沿用素剪影，发髻和披发锚点与原版头部对齐。
 
-透明原稿在 `client/src/assets/battle/female-traveller/head.png`。这里的 `convert.py` 用 OpenCV 按原版的头骨注册点与比例生成 `female_head.gsa`。
+透明原稿在 `client/src/assets/battle/female-traveller/head.png`。这里的 `convert.py` 用 OpenCV 按原版的头骨注册点与比例生成 `female_head.sdr`。
 
 用同一演武场站姿放大对照原版和新版，并检查披发重掌与高马尾劈剑。前额到下颌之间的鼻尖和唇形已平滑，发梢与身体仍按原动作运动。

@@ -139,7 +139,7 @@ pub def runBattleSpec(rootDir: String): Result Void String = {
     printLn(
         "✓ Loaded " + intToStr(mapLen(catalog.acActions))
         + " actions & " + intToStr(listLen(allPoseIds(poseLib)))
-        + " SVG poses in Geisha"
+        + " SVG poses in Sidra"
     );
 
     // 1. Every contact lands fist, foot or blade tip on target within 1e-5

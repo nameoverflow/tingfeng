@@ -20,4 +20,4 @@ for name in ("palm", "shoe"):
     for i in range(0, len(pairs), 4):
         lines.append("    " + ", ".join(pairs[i:i + 4]) + ("," if i + 4 < len(pairs) else ""))
     lines += ["]", ""]
-(root / "client/gsa/src/ink_marks.gsa").write_text("\n".join(lines))
+(root / "client/sdr/src/ink_marks.sdr").write_text("\n".join(lines))

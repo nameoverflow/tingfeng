@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { REPO_ROOT, buildNativeClientSpec } from "./geisha-toolchain.mjs";
+import { REPO_ROOT, buildNativeClientSpec } from "./sidra-toolchain.mjs";
 
 const bin = buildNativeClientSpec();
 execFileSync(bin, ["--battle", "--root", REPO_ROOT], { cwd: REPO_ROOT, stdio: "inherit" });

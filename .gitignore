@@ -1,6 +1,6 @@
-# Geisha & Haskell build products
+# Sidra & Haskell build products
 server/build/
-*.gscore
+*.sdrcore
 *.ll
 .stack-work/
 dist-newstyle/
@@ -19,7 +19,7 @@ saves/
 client/node_modules
 client/node_modules/
 client/dist/
-client/gsa/build/
+client/sdr/build/
 client/test-results/
 client/playwright-report/
 client/.svelte-kit/

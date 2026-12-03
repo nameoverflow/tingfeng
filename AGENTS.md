@@ -2,8 +2,8 @@
 
 ## Project and task routing
 
-听风录（Tingfeng）— a Wuxia MUD with a pure-Geisha WebSocket server (`server/src/`), YAML game content (`resources/scripts/`), and a
-pure-Geisha Wasm Canvas2D web client (`client/gsa/`). Player and account persistence uses SQLite WAL (`saves/tingfeng.sqlite` via `PersistActor`, with automatic legacy `.json`/`.auth.json` import).
+听风录（Tingfeng）— a Wuxia MUD with a pure-Sidra WebSocket server (`server/src/`), YAML game content (`resources/scripts/`), and a
+pure-Sidra Wasm Canvas2D web client (`client/sdr/`). Player and account persistence uses SQLite WAL (`saves/tingfeng.sqlite` via `PersistActor`, with automatic legacy `.json`/`.auth.json` import).
 
 Read the documentation relevant to the change; a full documentation pass is
 not required. [docs/README.md](docs/README.md) indexes the rest.
@@ -52,10 +52,10 @@ work without needing a gameplay save.
 
 ## Implementation constraints
 
-- Keep `Combat` pure over `Battle` and read-only `World` (`combat.gsa`); it does not directly mutate `GameState`.
+- Keep `Combat` pure over `Battle` and read-only `World` (`combat.sdr`); it does not directly mutate `GameState`.
 - Use `GameException`, `CombatException`, or `WorldException` and `throwErr` in the corresponding MTL effect layer rather than aborting.
-- Keep shared concurrent server coordination inside the sequential `Actor HubState` (`hub.gsa`) and per-client `Chan OutboxCmd` rather than ad-hoc shared locks.
-- Use YAML/JSON for content supported by the existing schema (`yaml.gsa` + `std.codec.Decoder` pipelines); extend parsing and world validation (`world.gsa`) when adding new content semantics.
+- Keep shared concurrent server coordination inside the sequential `Actor HubState` (`hub.sdr`) and per-client `Chan OutboxCmd` rather than ad-hoc shared locks.
+- Use YAML/JSON for content supported by the existing schema (`yaml.sdr` + `std.codec.Decoder` pipelines); extend parsing and world validation (`world.sdr`) when adding new content semantics.
 
 ## Image Asset Generation Policy
 

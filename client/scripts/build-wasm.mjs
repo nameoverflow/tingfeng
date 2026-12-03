@@ -2,23 +2,19 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { CLIENT_DIR, REPO_ROOT, GSA_DIR, resolveGeishaBin } from "./geisha-toolchain.mjs";
+import { CLIENT_DIR, REPO_ROOT, SDR_DIR, resolveSidraBin } from "./sidra-toolchain.mjs";
 
 const PUBLIC_DIR = path.join(CLIENT_DIR, "public");
 const DIST_DIR = path.join(CLIENT_DIR, "dist");
 const checkOnly = process.argv.includes("--check");
-const geisha = resolveGeishaBin();
+const sidra = resolveSidraBin();
 
 if (checkOnly) {
-  const buildDir = path.join(GSA_DIR, "build");
-  fs.mkdirSync(buildDir, { recursive: true });
-  const checkLl = path.join(buildDir, "check.ll");
-  execFileSync(geisha, ["build", "--target", "wasm32", "-e", "-o", checkLl], {
-    cwd: GSA_DIR,
+  execFileSync(sidra, ["check"], {
+    cwd: SDR_DIR,
     stdio: "inherit",
   });
-  fs.rmSync(checkLl, { force: true });
-  console.log("✓ Crema + Geisha Wasm client typecheck & IR verification passed (0 errors).");
+  console.log("✓ Crema + Sidra WasmGC client typecheck passed (0 errors).");
   process.exit(0);
 }
 
@@ -26,9 +22,9 @@ const outWasmDir = path.join(PUBLIC_DIR, "wasm");
 fs.mkdirSync(outWasmDir, { recursive: true });
 const finalWasm = path.join(outWasmDir, "tingfeng.wasm");
 
-console.log("[1/2] Compiling Tingfeng client via geisha.toml (wasm32 + crema web_assets)...");
-execFileSync(geisha, ["build", "--target", "wasm32", "-o", finalWasm], {
-  cwd: GSA_DIR,
+console.log("[1/2] Compiling Tingfeng client via sidra.toml (wasm-gc + crema web_assets)...");
+execFileSync(sidra, ["build", "--target", "wasm-gc", "-o", finalWasm], {
+  cwd: SDR_DIR,
   stdio: "inherit",
 });
 

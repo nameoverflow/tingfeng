@@ -1,6 +1,6 @@
 # 门派师承、机缘拜师与退门体系完整设计
 
-本文档是《听风录》正式门派（师承）系统的完整策划与制作基准，可直接用于编写 YAML 内容脚本与 Geisha 服务端原语。
+本文档是《听风录》正式门派（师承）系统的完整策划与制作基准，可直接用于编写 YAML 内容脚本与 Sidra 服务端原语。
 
 核心原则与 [主线剧情大纲](./story-outline.md) 一致：**门派不是挂在山门前的“招生办”，而是玩家在过自己的江湖日子时，因性情、处事分寸、出身或某次不经意的善恶选择，机缘巧合撞上的师徒缘分。**
 
@@ -393,16 +393,16 @@ flowchart LR
 
 ---
 
-## 六、Geisha 服务端最小扩展清单
+## 六、Sidra 服务端最小扩展清单
 
 当前引擎已具备 90% 能力，只需补 3 个极轻量的原语（不改存档结构）：
 
-1. **`server/src/quest.gsa` + `gameplay.gsa`**：
+1. **`server/src/quest.sdr` + `gameplay.sdr`**：
    - 新增 `StoryCondition::ArtLevelAtLeast(artId: String, level: Int)`（YAML: `type: art_level_at_least`, `art`, `level`）。
    - 新增 `StoryAction::HalveArtLevel(artId: String)`（YAML: `type: halve_art_level`, `art`，将已知武学层数减半、向下取整且最低保留 1 级，不影响基础功）。
-2. **`server/src/entity.gsa` + `gameplay.gsa`**：
+2. **`server/src/entity.sdr` + `gameplay.sdr`**：
    - `TeachRequirement` 增加可选字段 `forbid_flags: List String`（当玩家带有任一禁止 flag 时，如 `sect.graduated.<id>` 或 `sect.betrayed.<id>`，师父以对应文案婉拒继续传授）。
-3. **世界校验（`server/src/world.gsa`）**：
+3. **世界校验（`server/src/world.sdr`）**：
    - 校验 `ArtLevelAtLeast` 与 `HalveArtLevel` 引用的 `artId` 存在于 `world.martialArts`。
 
 ---

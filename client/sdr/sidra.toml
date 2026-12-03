@@ -1,13 +1,13 @@
 name = "tingfeng_client"
 version = "0.3.0"
-entry = "src/main.gsa"
-tests = ["tests/spec.gsa"]
+entry = "src/main.sdr"
+tests = ["tests/spec.sdr"]
 
 [deps]
-crema = { git = "github.com/geisha-lang/crema", version = "0.3.2" }
-json = { git = "github.com/geisha-lang/json.gsa", version = "0.1.0" }
+crema = { git = "github.com/sidra-lang/crema", version = "0.5.0" }
+json = { git = "github.com/sidra-lang/json.sdr", version = "0.2.0" }
 
-[target.wasm32]
+[target.wasm-gc]
 exports = [
   "tf_seed_assets",
   "tf_ui_action",

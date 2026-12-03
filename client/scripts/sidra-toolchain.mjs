@@ -4,7 +4,7 @@ import path from "node:path";
 
 export const CLIENT_DIR = path.resolve(import.meta.dirname, "..");
 export const REPO_ROOT = path.resolve(CLIENT_DIR, "..");
-export const GSA_DIR = path.join(CLIENT_DIR, "gsa");
+export const SDR_DIR = path.join(CLIENT_DIR, "sdr");
 
 function firstExisting(paths) {
   for (const p of paths) {
@@ -24,36 +24,36 @@ function whichCmd(cmd) {
   }
 }
 
-export function resolveGeishaBin() {
+export function resolveSidraBin() {
   const home = process.env.HOME || "";
-  const geisha =
-    firstExisting([process.env.GEISHA]) ||
-    whichCmd("geisha") ||
+  const sidra =
+    firstExisting([process.env.SIDRA]) ||
+    whichCmd("sidra") ||
     firstExisting([
-      path.join(home, ".geisha/bin/geisha"),
-      path.join(home, ".local/bin/geisha"),
-      path.resolve(REPO_ROOT, "../geisha.gsa/build/geisha3"),
-      path.join(home, "code/geisha.gsa/build/geisha3"),
+      path.join(home, ".sidra/bin/sidra"),
+      path.join(home, ".local/bin/sidra"),
+      path.resolve(REPO_ROOT, "../sidra.sdr/build/sidra3"),
+      path.join(home, "code/sidra.sdr/build/sidra3"),
     ]);
 
-  if (!geisha) {
-    throw new Error("Geisha compiler not found. Install geisha into ~/.geisha/bin or set GEISHA=/path/to/geisha.");
+  if (!sidra) {
+    throw new Error("Sidra compiler not found. Install sidra into ~/.sidra/bin or set SIDRA=/path/to/sidra.");
   }
-  return geisha;
+  return sidra;
 }
 
 export function buildNativeClientSpec() {
-  const geisha = resolveGeishaBin();
-  const bin = path.join(GSA_DIR, "build/tests/test_spec");
+  const sidra = resolveSidraBin();
+  const bin = path.join(SDR_DIR, "build/tests/test_spec");
   const watchFiles = [
-    path.join(GSA_DIR, "geisha.toml"),
-    path.join(GSA_DIR, "geisha.lock"),
+    path.join(SDR_DIR, "sidra.toml"),
+    path.join(SDR_DIR, "sidra.lock"),
   ];
   for (const sub of ["src", "tests"]) {
-    const dir = path.join(GSA_DIR, sub);
+    const dir = path.join(SDR_DIR, sub);
     if (fs.existsSync(dir)) {
       for (const f of fs.readdirSync(dir)) {
-        if (f.endsWith(".gsa")) watchFiles.push(path.join(dir, f));
+        if (f.endsWith(".sdr")) watchFiles.push(path.join(dir, f));
       }
     }
   }
@@ -70,8 +70,8 @@ export function buildNativeClientSpec() {
   }
 
   if (needsBuild) {
-    execFileSync(geisha, ["test"], {
-      cwd: GSA_DIR,
+    execFileSync(sidra, ["test"], {
+      cwd: SDR_DIR,
       env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: "14.0" },
       stdio: "inherit",
     });

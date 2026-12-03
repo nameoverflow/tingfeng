@@ -1,5 +1,5 @@
-// Tingfeng (《听风录》) Pure-Geisha Wasm Client Entry Point (`client/gsa/src/main.gsa`),
-// powered by `geisha-lang/crema` (`crema.gfx`, `crema.ui`, `crema.app`, `crema.host`).
+// Tingfeng (《听风录》) Pure-Sidra Wasm Client Entry Point (`client/sdr/src/main.sdr`),
+// powered by `sidra-lang/crema` (`crema.gfx`, `crema.ui`, `crema.app`, `crema.host`).
 
 use std.option.{Option, Some, None}
 use std.result.{Ok, Err}

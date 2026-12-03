@@ -754,8 +754,8 @@ pub def labActionOrder(m: ClientModel): List String = listFilter(m.cmCatalog.acO
     Some(act) -> isTravelMotion(act.adActorMotion) || act.adActorMotion == "focus" || strStartsWith(aid, "rig.effect."), None -> false,
 })
 def cycleLabWeapon(isPlayer: Bool, m: ClientModel): List ClientCmd = {
-    let ws = allWeaponVisuals(); let cell = if (isPlayer) m.cmLab.labPlayerWeaponIdx else m.cmLab.labEnemyWeaponIdx;
-    let nextIdx = floorMod(cellGet(cell) + 1, maxInt(1, listLen(ws))); cellSet(cell, nextIdx);
+    let ws = allWeaponVisuals(); let wCell = if (isPlayer) m.cmLab.labPlayerWeaponIdx else m.cmLab.labEnemyWeaponIdx;
+    let nextIdx = floorMod(cellGet(wCell) + 1, maxInt(1, listLen(ws))); cellSet(wCell, nextIdx);
     let wv = listNthOr(ws, nextIdx, if (isPlayer) WeaponUnarmed else WeaponJian);
     handleLabCommand("weapon", if (isPlayer) "player" else "enemy", weaponVisualText(wv), "", 0.0, m)
 }

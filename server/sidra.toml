@@ -1,0 +1,10 @@
+name = "tingfeng_server"
+version = "0.2.0"
+src_dir = "src"
+entry = "src/mod.sdr"
+
+[deps]
+net = { git = "github.com/sidra-lang/net.sdr", version = "0.2.0" }
+sqlite = { git = "github.com/sidra-lang/sqlite.sdr", version = "0.2.0" }
+json = { git = "github.com/sidra-lang/json.sdr", version = "0.2.0" }
+yaml = { git = "github.com/sidra-lang/yaml.sdr", version = "0.2.0" }

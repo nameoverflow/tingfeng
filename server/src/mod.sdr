@@ -1,4 +1,4 @@
-// Tingfeng (《听风录》) Pure-Geisha Backend Entry Point (`server/src/mod.gsa`).
+// Tingfeng (《听风录》) Pure-Sidra Backend Entry Point (`server/src/mod.sdr`).
 
 use std.option.{Some, None}
 use std.result.{Ok, Err}

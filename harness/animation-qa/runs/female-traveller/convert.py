@@ -5,7 +5,7 @@ import cv2
 
 root = Path(__file__).resolve().parents[4]
 source = root / "client/src/assets/battle/female-traveller/head.png"
-output = root / "client/gsa/src/female_head.gsa"
+output = root / "client/sdr/src/female_head.sdr"
 alpha = cv2.imread(str(source), cv2.IMREAD_UNCHANGED)[:, :, 3]
 contours, _ = cv2.findContours((alpha >= 128).astype("uint8"), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 # Retain the registration and simplification of the original profile cutout.

@@ -2,7 +2,7 @@
 
 ## 环境
 
-- 服务端与客户端均基于 Geisha 工具链（`geisha` + `sqlite` / `net` / `crema`）及 Node.js（客户端静态与 `/api/bridge` 开发代理）。
+- 服务端与客户端均基于 Sidra 工具链（`sidra` + `sqlite` / `net` / `crema`）及 Node.js（客户端静态与 `/api/bridge` 开发代理）。
 - macOS 构建服务端需 `MACOSX_DEPLOYMENT_TARGET=14.0`（`server/Makefile` 已默认设置）。
 - Server 默认监听 `127.0.0.1:9160`。
 

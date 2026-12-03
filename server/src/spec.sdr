@@ -1789,7 +1789,7 @@ def testSqlitePersistenceAndPersistActor(tr: TestRunner, baseGs: GameState): Voi
 }
 
 pub def runAllTests(): Bool = {
-    printLn("Running Tingfeng Geisha backend test suite...");
+    printLn("Running Tingfeng Sidra backend test suite...");
     match loadGameState("resources/scripts") {
         Err(e) -> {
             printLn("FATAL: loadGameState failed:\n" + e);

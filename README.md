@@ -1,15 +1,15 @@
 # 听风录（Tingfeng）
 
-《听风录》是一款前后端全栈采用 **Geisha** 构建的写实武侠文字 MUD（**Geisha 原生服务端** + **Geisha WebAssembly Canvas2D 网页客户端**）。
+《听风录》是一款前后端全栈采用 **Sidra** 构建的写实武侠文字 MUD（**Sidra 原生服务端** + **Sidra WebAssembly Canvas2D 网页客户端**）。
 
 The project has a playable local flow: WebSocket login, room movement through a clickable map, NPC popup interactions, multi-chapter story lines, AP/Qi combat, martial arts progression, item rewards, manual-based martial art learning, and JSON player saves.
 
 ## Tech Stack
 
-- Pure Geisha backend (`server/src/*.gsa` -> native LLVM 20 binary `server/build/tingfeng-server`)
+- Pure Sidra backend (`server/src/*.sdr` -> native LLVM 20 binary `server/build/tingfeng-server`)
 - WebSocket server on `127.0.0.1:9160`
 - YAML/JSON content under `resources/scripts/`
-- Pure Geisha Wasm Canvas2D client under `client/gsa/` (`client/public/wasm/tingfeng.wasm`)
+- Pure Sidra Wasm Canvas2D client under `client/sdr/` (`client/public/wasm/tingfeng.wasm`)
 - JSON player saves under `saves/`
 
 ## Run
@@ -20,7 +20,7 @@ One-command local test mode:
 make dev-test
 ```
 
-This builds the Geisha server executable if needed, starts the server with `MUD_DEV_MODE=1`, starts the client server, and opens `http://127.0.0.1:8080/?test=1&user=tester`.
+This builds the Sidra server executable if needed, starts the server with `MUD_DEV_MODE=1`, starts the client server, and opens `http://127.0.0.1:8080/?test=1&user=tester`.
 
 Manual commands:
 

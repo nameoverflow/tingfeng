@@ -21,7 +21,7 @@ usage() {
   cat <<EOF
 Usage: scripts/dev-test.sh [options]
 
-Starts the Geisha dev server with MUD_DEV_MODE=1 (SQLite WAL) and the Crema Wasm client dev server,
+Starts the Sidra dev server with MUD_DEV_MODE=1 (SQLite WAL) and the Crema Wasm client dev server,
 then opens the auto-login test URL.
 
 Options:
@@ -222,7 +222,7 @@ if [ "$SKIP_CLIENT_INSTALL" != "1" ] && [ ! -d "$ROOT_DIR/client/node_modules" ]
 fi
 
 if [ "$SKIP_BUILD" != "1" ]; then
-  echo "[dev-test] Building Geisha server executable..."
+  echo "[dev-test] Building Sidra server executable..."
   make -C "$ROOT_DIR/server" build
   echo "[dev-test] Building Crema Wasm client bundle..."
   npm --prefix "$ROOT_DIR/client" run build
@@ -245,7 +245,7 @@ TEST_URL="${BASE_URL}${TEST_QUERY}"
 
 trap cleanup EXIT INT TERM
 
-echo "[dev-test] Starting Geisha server on ${SERVER_HOST}:${SERVER_PORT} with MUD_DEV_MODE=1..."
+echo "[dev-test] Starting Sidra server on ${SERVER_HOST}:${SERVER_PORT} with MUD_DEV_MODE=1..."
 MUD_DEV_MODE=1 "$SERVER_BIN" --host "$SERVER_HOST" --port "$SERVER_PORT" &
 SERVER_PID=$!
 wait_for_tcp "Server" "$SERVER_HOST" "$SERVER_PORT" "$SERVER_PID"

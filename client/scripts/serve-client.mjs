@@ -249,5 +249,5 @@ server.on("upgrade", (req, clientSocket, head) => {
 });
 
 server.listen(portArg, hostArg, () => {
-  console.log(`Tingfeng Pure-Geisha Wasm client listening on http://${hostArg}:${portArg}`);
+  console.log(`Tingfeng Pure-Sidra Wasm client listening on http://${hostArg}:${portArg}`);
 });
