@@ -270,6 +270,7 @@ async function boot() {
       mono: '"SF Mono", "JetBrains Mono", Menlo, Consolas, monospace',
     },
     onClearBg: drawXuanPaperOverlay,
+    cacheClearBg: true,
     extraImports: ({ readStr, writeStr, invokeWasm, getExports }) => {
       const net = createTingfengNet({ writeStr, invokeWasm, getExports });
       return {

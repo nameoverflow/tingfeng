@@ -10,7 +10,7 @@ use crema.app.{
     AppConfig, MkAppConfig, Runtime, runtimeCreate, rtModel, rtDispatch, rtStepFrame, rtSetTickAutoDirty,
     rtPointerMove, rtPointerClick, rtPointerDrag, rtScrollWheel, rtTextInput, rtTextSubmit, rtBlurInput, rtKeyDown, rtIsPinnedBottom
 }
-use crema.host.envHost
+use crema.host.envHostDelta
 use prelude.utf8Trim
 use protocol.{CreationChoice, ActGo, encodeAuthLogin, encodeRequestCreationConfig, encodePlayerAction, decodeServerMsg}
 use pose.{PoseLibrary, parsePoseLibrary}
@@ -166,7 +166,7 @@ pub def tf_seed_assets(pageStr: String, poseStr: String, stgStr: String, fistStr
 pub def crema_init(w: Float, h: Float): Void = match cellGet(seededAssetsRef) {
     None -> printLn("crema_init called before tf_seed_assets"),
     Some((poseLib, cat)) -> {
-        let rt = runtimeCreate(buildAppConfig(poseLib, cat), maxFloat(320.0, w), maxFloat(220.0, h), envHost());
+        let rt = runtimeCreate(buildAppConfig(poseLib, cat), maxFloat(320.0, w), maxFloat(220.0, h), envHostDelta());
         rtSetTickAutoDirty(rt, false); cellSet(runtimeRef, Some(rt))
     },
 }

@@ -44,7 +44,12 @@ export function resolveSidraBin() {
 
 export function buildNativeClientSpec() {
   const sidra = resolveSidraBin();
-  const bin = path.join(SDR_DIR, "build/tests/test_spec");
+  const findBin = () =>
+    firstExisting([
+      path.join(SDR_DIR, "build/tests/test_0_spec"),
+      path.join(SDR_DIR, "build/tests/test_spec"),
+    ]);
+  let bin = findBin();
   const watchFiles = [
     path.join(SDR_DIR, "sidra.toml"),
     path.join(SDR_DIR, "sidra.lock"),
@@ -58,7 +63,7 @@ export function buildNativeClientSpec() {
     }
   }
 
-  let needsBuild = !fs.existsSync(bin);
+  let needsBuild = !bin;
   if (!needsBuild) {
     const binMtime = fs.statSync(bin).mtimeMs;
     for (const f of watchFiles) {
@@ -75,6 +80,7 @@ export function buildNativeClientSpec() {
       env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: "14.0" },
       stdio: "inherit",
     });
+    bin = findBin() || path.join(SDR_DIR, "build/tests/test_0_spec");
   }
   return bin;
 }

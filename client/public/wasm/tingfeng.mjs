@@ -5,31 +5,71 @@ const _sdr_hasOwn = Object.prototype.hasOwnProperty;
 let _sdr_exp = null;
 
 function _sdr_fromWasmBytes(ref) {
-  if (ref == null || !_sdr_exp || !_sdr_exp.__sidra_str_len) return new Uint8Array(0);
+  if (ref == null || !_sdr_exp) return new Uint8Array(0);
+  if (_sdr_exp.__sidra_mem && _sdr_exp.__sidra_str_copy) {
+    const n = _sdr_exp.__sidra_str_copy(ref);
+    return n === 0 ? new Uint8Array(0) : new Uint8Array(_sdr_exp.__sidra_mem.buffer, 0, n).slice();
+  }
+  if (!_sdr_exp.__sidra_str_len) return new Uint8Array(0);
   const n = _sdr_exp.__sidra_str_len(ref);
   const u = new Uint8Array(n);
   for (let i = 0; i < n; i++) u[i] = _sdr_exp.__sidra_str_get(ref, i);
   return u;
 }
 function _sdr_fromWasmStr(ref) {
+  if (ref == null || !_sdr_exp) return "";
+  if (_sdr_exp.__sidra_mem && _sdr_exp.__sidra_str_copy) {
+    const n = _sdr_exp.__sidra_str_copy(ref);
+    return n === 0 ? "" : _sdr_dec.decode(new Uint8Array(_sdr_exp.__sidra_mem.buffer, 0, n));
+  }
   return _sdr_dec.decode(_sdr_fromWasmBytes(ref));
 }
 function _sdr_toWasmStr(s) {
-  if (!_sdr_exp.__sidra_str_new) return null;
+  if (!_sdr_exp) return null;
   const u = _sdr_enc.encode(String(s));
+  if (_sdr_exp.__sidra_mem && _sdr_exp.__sidra_mem_ensure && _sdr_exp.__sidra_str_from_mem) {
+    if (u.length > 0) {
+      _sdr_exp.__sidra_mem_ensure(u.length);
+      new Uint8Array(_sdr_exp.__sidra_mem.buffer, 0, u.length).set(u);
+    }
+    return _sdr_exp.__sidra_str_from_mem(u.length);
+  }
+  if (!_sdr_exp.__sidra_str_new) return null;
   const ref = _sdr_exp.__sidra_str_new(u.length);
   for (let i = 0; i < u.length; i++) _sdr_exp.__sidra_str_set(ref, i, u[i]);
   return ref;
 }
 function _sdr_fromWasmArr_i64(ref) {
-  if (ref == null || !_sdr_exp || !_sdr_exp.__sidra_arr_i64_len) return new BigInt64Array(0);
+  if (ref == null || !_sdr_exp) return new BigInt64Array(0);
+  if (_sdr_exp.__sidra_mem && _sdr_exp.__sidra_arr_i64_copy) {
+    const n = _sdr_exp.__sidra_arr_i64_copy(ref);
+    return n === 0 ? new BigInt64Array(0) : new BigInt64Array(_sdr_exp.__sidra_mem.buffer, 0, n).slice();
+  }
+  if (!_sdr_exp.__sidra_arr_i64_len) return new BigInt64Array(0);
   const n = _sdr_exp.__sidra_arr_i64_len(ref);
   const a = new BigInt64Array(n);
   for (let i = 0; i < n; i++) a[i] = _sdr_exp.__sidra_arr_i64_get(ref, i);
   return a;
 }
 function _sdr_fromWasmArr_str(ref) {
-  if (ref == null || !_sdr_exp || !_sdr_exp.__sidra_arr_str_len) return [];
+  if (ref == null || !_sdr_exp) return [];
+  if (_sdr_exp.__sidra_mem && _sdr_exp.__sidra_arr_str_pack) {
+    const n = _sdr_exp.__sidra_arr_str_pack(ref);
+    const a = new Array(n);
+    if (n === 0) return a;
+    const buf = _sdr_exp.__sidra_mem.buffer;
+    const dv = new DataView(buf);
+    const u8 = new Uint8Array(buf);
+    let off = 0;
+    for (let i = 0; i < n; i++) {
+      const slen = dv.getUint32(off, true);
+      off += 4;
+      a[i] = slen === 0 ? "" : _sdr_dec.decode(u8.subarray(off, off + slen));
+      off += slen;
+    }
+    return a;
+  }
+  if (!_sdr_exp.__sidra_arr_str_len) return [];
   const n = _sdr_exp.__sidra_arr_str_len(ref);
   const a = new Array(n);
   for (let i = 0; i < n; i++) a[i] = _sdr_fromWasmStr(_sdr_exp.__sidra_arr_str_get(ref, i));
@@ -40,7 +80,7 @@ function _sdr_resolveEnv(envSrc, key) {
   if (typeof fn !== "function") throw new Error("Sidra wasm-gc: missing host import 'env." + key + "'");
   return fn;
 }
-let _sdr_seed = 0x243f6a8885a308d3n;
+let _sdr_seed = (() => { try { if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === "function") { const b = new Uint32Array(2); globalThis.crypto.getRandomValues(b); return BigInt.asIntN(64, (BigInt(b[0]) << 32n) | BigInt(b[1])); } } catch (_) {} return BigInt.asIntN(64, (BigInt(Date.now()) * 0x9e3779b97f4a7c15n) ^ BigInt(Math.floor(Math.random() * 0xffffffff))); })();
 function _sdr_putStr(t) {
   if (typeof globalThis.__sidra_write === "function") globalThis.__sidra_write(t);
   else if (typeof globalThis.__sidra_print === "function") globalThis.__sidra_print(t);
@@ -71,6 +111,7 @@ function _sdr_makeImports(extra) {
       time_mono_ms() { return BigInt(Math.trunc(performance.now())); },
       time_mono_ns() { return BigInt(Math.trunc(performance.now() * 1e6)); },
       rand_seed() { _sdr_seed = BigInt.asIntN(64, _sdr_seed + 0x9e3779b97f4a7c15n); return _sdr_seed; },
+      host_os() { const p = (typeof process !== "undefined" && typeof process.platform === "string") ? process.platform : ""; const os = p === "win32" ? "windows" : (p === "darwin" ? "macos" : (p === "linux" ? "linux" : (p || "wasm"))); return _sdr_toWasmStr(os); },
       fd_write(fd, r, n) { const u = _sdr_fromWasmBytes(r); const len = Math.max(0, Math.min(u.length, Number(n))); const slice = u.subarray(0, len); if (fd === 2) { if (typeof globalThis.__sidra_err === "function") globalThis.__sidra_err(_sdr_dec.decode(slice)); else if (typeof process !== "undefined" && process.stderr) process.stderr.write(slice); else console.error(_sdr_dec.decode(slice)); } else { if (typeof globalThis.__sidra_write === "function") globalThis.__sidra_write(_sdr_dec.decode(slice)); else if (typeof globalThis.__sidra_print === "function") globalThis.__sidra_print(_sdr_dec.decode(slice)); else if (typeof process !== "undefined" && process.stdout) process.stdout.write(slice); else console.log(_sdr_dec.decode(slice)); } return BigInt(len); },
       exit(c) { if (typeof process !== "undefined" && typeof process.exit === "function") process.exit(c | 0); throw new Error("Sidra exit(" + (c | 0) + ")"); },
       contract_fail(r) { const msg = "Contract error: " + _sdr_fromWasmStr(r); if (typeof globalThis.__sidra_err === "function") globalThis.__sidra_err(msg + "\n"); else if (typeof process !== "undefined" && process.stderr) process.stderr.write(msg + "\n"); throw new Error(msg); },

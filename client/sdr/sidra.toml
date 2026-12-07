@@ -4,7 +4,7 @@ entry = "src/main.sdr"
 tests = ["tests/spec.sdr"]
 
 [deps]
-crema = { git = "github.com/sidra-lang/crema", version = "0.5.0" }
+crema = { git = "github.com/sidra-lang/crema", version = "0.6.1" }
 json = { git = "github.com/sidra-lang/json.sdr", version = "0.2.0" }
 
 [target.wasm-gc]
