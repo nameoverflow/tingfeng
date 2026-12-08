@@ -4,13 +4,14 @@
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.list.{listLen, listAppend, listMap, listFilter, listAll, listAny}
-use std.str.{intToStr, i64ToStr}
+use std.str.intToStr
 use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapRemove, mapLen}
+use std.vec.{vecNew, vecLen, vecToList}
 use std.codec.{at, str}
 use json.decodeString
-use std.rand.fromIntSeed
-use std.sync.{atomicNew, atomicStore}
-use std.task.sleepMs
+use std.rand.{fromSeed, nextRange}
+use std.conc.{atomicNew, atomicStore}
+use sys.time.sleepMs
 use sys.fs.{fileExists, isDir, mkdirAll, writeFile, removeFile}
 use sys.net.{TcpStream, tcpListen, tcpLocalPort, tcpCloseListener}
 use net.ws.{WsConn, WsText, wsConnect, wsSendText, wsRecv, wsClose}
@@ -30,9 +31,7 @@ use entity.{
     Attacking, CharAlive, CharDead, CharBattle,
     Male, Female, UnknownGender, InnateAttrs, TeachRequirement,
     CharVitals, CharNpcConfig, Character,
-    charWithVitals, charWithHp, charWithQi, charWithJing,
-    PlayerNormal, Player,
-    playerWithChar, playerWithPos, playerWithMoney, playerWithGrowth,
+    PlayerNormal, PlayerInBattle, Player,
     emptyDerivedStatSources, characterDerivedStatSources, deriveCharacterStats, deriveStats,
     Direction, North, South, East, West,
     RoomRef, Room, GameMap
@@ -46,8 +45,8 @@ use progression.{
     battleCombatExpGain, potentialCap
 }
 use quest.{
-    Quest, QuestEvent,
-    HasItem, LacksItem, InMap, GiveMoney, StartBattle, PlayerStoryState
+    Quest, QuestEvent, emptyQuestReward, TriggerKill,
+    HasItem, LacksItem, InMap, SetQuestStage, SetFlag, HideNpc, GiveItem, GiveMoney, StartBattle, MovePlayer, PlayerStoryState
 }
 use world.{World, validateWorld, lookupWorldRoom}
 use message.{
@@ -60,17 +59,18 @@ use message.{
     MoveMsg, ViewMsg, MapOverviewMsg, AttackMsg, CombatEventMsg, CombatSettlementMsg,
     ActiveSkillFailureMsg, BattleStateMsg,
     StoryMsg, StorySequenceMsg, StoryDelayMsg, StoryTransitionMsg,
-    ArtsMsg, RewardMsg, SystemMsg, PlayerResp
+    ArtsMsg, RewardMsg, SystemMsg, ErrorMsg, PlayerResp
 }
 use combat.{
     PlayerSide, EnemySide, BattleState, Battle,
-    getSide, setSide, battleWithActionLock,
+    getSide, setSide,
     unlockedPreparedAttacks, splitByShares
 }
 use state.{
-    newPlayerRuntime, runtimeWithInjured, runtimeWithBusy, runtimeWithInsight,
+    newPlayerRuntime, PlayerRuntime,
     GameState, GameCtx, loadGameState,
     GameException, UnableToInteract, StructuredException, OtherException, gameExceptionText,
+    snapshotCharacter, snapshotPlayer, snapshotStory, snapshotBattle,
     runGameWithRng, pickRandom, updatePlayer,
     createDefaultPlayer, createDefaultPlayerWithCreation
 }
@@ -81,12 +81,12 @@ use gameplay.{
     playerMove, playerTalk, playerAttack, startStoryBattle, playerUseItem,
     practiceStep, playerLearnArt, playerStudyItem, playerResearchArt, playerMeditate, tickTraining,
     playerEnableArt, playerPerformActiveSkill,
-    updateBattle, tickBattleMaintenance, tickRespawns, tickPlayerRecovery,
+    updateBattle, tickBattleMaintenance, tickBattlesWith, tickRespawns, tickPlayerRecovery,
     onGameTick, onBattleTick,
     processNormalAction, processPlayerAction
 }
 use database.{
-    saveWithVersion, decodePlayerSaveJson,
+    PlayerSave, decodePlayerSaveJson,
     loadPlayerSave, savePlayerState, deletePlayerSave, applyPlayerSaveToGameState,
     playerSavePath, accountAuthPath, serverDbPath,
     newAccountAuth, verifyAccountPassword,
@@ -114,14 +114,14 @@ def strContains(haystack: String, needle: String): Bool = {
     if (nl == 0) true
     else if (nl > hl) false
     else {
-        let i = cellNew(0);
-        let found = cellNew(false);
-        while (cellGet(i) <= hl - nl && !cellGet(found)) {
-            let off = cellGet(i);
-            if (strSlice(haystack, off, off + nl) == needle) cellSet(found, true)
-            else cellSet(i, off + 1)
+        let i = cell 0;
+        let found = cell false;
+        while (@i <= hl - nl && !@found) {
+            let off = @i;
+            if (strSlice(haystack, off, off + nl) == needle) found <- true
+            else i <- off + 1
         };
-        cellGet(found)
+        @found
     }
 }
 
@@ -133,105 +133,50 @@ def playerPosEq(a: (String, (Int, Int)), b: (String, (Int, Int))): Bool = match 
     ((m1, p1), (m2, p2)) -> m1 == m2 && posEq(p1, p2),
 }
 
-def cloneCharacter(c: Character): Character =
+def cloneCharacter(c: Character): Character = {
+    let base = snapshotCharacter(c);
     Character {
-        charId: c.charId, charProfile: c.charProfile, charVitals: c.charVitals,
-        charInnate: c.charInnate,
-        charEquipped: mapClone(c.charEquipped),
-        charEnabled: mapClone(c.charEnabled),
-        charArt: mapClone(c.charArt),
-        charStatus: c.charStatus,
+        ..base,
         charNpc: CharNpcConfig {
-            charDialogue: c.charNpc.charDialogue,
+            ..base.charNpc,
             charActions: mapClone(c.charNpc.charActions),
-            charInitiallyHidden: c.charNpc.charInitiallyHidden,
-            charRespawn: c.charNpc.charRespawn,
             charTeaches: mapClone(c.charNpc.charTeaches),
-            charTeachBonus: c.charNpc.charTeachBonus,
-            charTeachRequires: c.charNpc.charTeachRequires,
             charShop: mapClone(c.charNpc.charShop),
-            charBuys: c.charNpc.charBuys,
-            charDrops: c.charNpc.charDrops,
-            charRank: c.charNpc.charRank,
-            charRewardExpCeiling: c.charNpc.charRewardExpCeiling,
-            charFixedReward: c.charNpc.charFixedReward,
         },
     }
+}
 
-def clonePlayer(p: Player): Player =
-    Player {
-        playerId: p.playerId, playerPosition: p.playerPosition,
-        playerConcurrency: mapClone(p.playerConcurrency),
-        playerStatus: p.playerStatus,
-        playerInventory: mapClone(p.playerInventory),
-        playerMoney: p.playerMoney, playerPotential: p.playerPotential,
-        playerCombatExp: p.playerCombatExp,
-        playerCharacter: cloneCharacter(p.playerCharacter),
-    }
+def clonePlayer(p: Player): Player = snapshotPlayer(p)
 
-def cloneRoom(r: Room): Room =
-    Room {
-        roomId: r.roomId, roomPos: r.roomPos, roomName: r.roomName, roomDesc: r.roomDesc,
-        roomDescVariants: r.roomDescVariants, roomKind: r.roomKind, roomRest: r.roomRest,
-        roomInsight: r.roomInsight, roomScript: r.roomScript,
-        roomExits: mapClone(r.roomExits),
-        roomChar: r.roomChar,
-        roomPlayer: mapClone(r.roomPlayer),
-    }
+def cloneRoom(r: Room): Room = Room { ..r, roomExits: mapClone(r.roomExits), roomPlayer: mapClone(r.roomPlayer) }
 
-def cloneWorld(w: World): World =
-    World {
-        items: mapClone(w.items),
-        maps: mapMapNew(w.maps, (mp) -> GameMap {
-            mapId: mp.mapId, mapName: mp.mapName, mapDesc: mp.mapDesc,
-            mapRooms: mapMapNew(mp.mapRooms, cloneRoom),
-        }),
-        chars: mapMapNew(w.chars, cloneCharacter),
-        effects: mapClone(w.effects),
-        quests: mapClone(w.quests),
-        combatActionTimings: mapClone(w.combatActionTimings),
-        martialArts: mapClone(w.martialArts),
-    }
+def cloneWorld(w: World): World = World {
+    ..w,
+    items: mapClone(w.items),
+    maps: mapMapNew(w.maps, (mp) -> GameMap { ..mp, mapRooms: mapMapNew(mp.mapRooms, cloneRoom) }),
+    chars: mapMapNew(w.chars, cloneCharacter),
+    effects: mapClone(w.effects),
+    quests: mapClone(w.quests),
+    combatActionTimings: mapClone(w.combatActionTimings),
+    martialArts: mapClone(w.martialArts),
+}
 
-def cloneBattleState(s: BattleState): BattleState =
-    BattleState {
-        battleActiveSkillCooldowns: mapClone(s.battleActiveSkillCooldowns),
-        battleAp: s.battleAp, battleApProgress: s.battleApProgress,
-        battleQi: s.battleQi, battleCombatExp: s.battleCombatExp,
-        battleChar: cloneCharacter(s.battleChar),
-        battleEffects: mapClone(s.battleEffects),
-    }
+def cloneBattle(b: Battle): Battle = snapshotBattle(b)
 
-def cloneBattle(b: Battle): Battle =
-    Battle {
-        battleOwner: b.battleOwner,
-        battleState: cloneBattleState(b.battleState),
-        battleEnemyState: cloneBattleState(b.battleEnemyState),
-        battleActionLockRemaining: b.battleActionLockRemaining,
-        battlePendingActiveSkill: b.battlePendingActiveSkill,
-    }
+def cloneStory(s: PlayerStoryState): PlayerStoryState = snapshotStory(s)
 
-def cloneStory(s: PlayerStoryState): PlayerStoryState =
-    PlayerStoryState {
-        storyQuestStages: mapClone(s.storyQuestStages),
-        storyFlags: mapClone(s.storyFlags),
-        storyHiddenNpcs: mapClone(s.storyHiddenNpcs),
-        storyJobStreaks: mapClone(s.storyJobStreaks),
-    }
-
-def cloneGameState(gs: GameState): GameState =
-    GameState {
-        world: cloneWorld(gs.world),
-        players: mapMapNew(gs.players, clonePlayer),
-        battles: mapMapNew(gs.battles, cloneBattle),
-        respawn: mapClone(gs.respawn),
-        stories: mapMapNew(gs.stories, cloneStory),
-        isolatedBattles: mapClone(gs.isolatedBattles),
-        dirtyPlayers: mapClone(gs.dirtyPlayers),
-        playerRuntime: mapClone(gs.playerRuntime),
-        gameSortedPlayerIds: cellNew(None),
-        gameSortedBattleIds: cellNew(None),
-    }
+def cloneGameState(gs: GameState): GameState = GameState {
+    world: cloneWorld(gs.world),
+    players: mapMapNew(gs.players, clonePlayer),
+    battles: mapMapNew(gs.battles, cloneBattle),
+    respawn: mapClone(gs.respawn),
+    stories: mapMapNew(gs.stories, cloneStory),
+    isolatedBattles: mapClone(gs.isolatedBattles),
+    dirtyPlayers: mapClone(gs.dirtyPlayers),
+    playerRuntime: mapClone(gs.playerRuntime),
+    gameSortedPlayerIds: cell None,
+    gameSortedBattleIds: cell None,
+}
 
 data TestRunner {
     passedCount: Cell Int,
@@ -241,21 +186,21 @@ data TestRunner {
 def assertThat(tr: TestRunner, cond: Bool, msg: String): Void =
     if (cond) ()
     else {
-        cellSet(tr.failures, listAppend(cellGet(tr.failures), [msg]));
+        tr.failures <- listAppend(@tr.failures, [msg]);
         printLn("  [FAIL] " + msg)
     }
 
 def runTest(tr: TestRunner, name: String, fn: TestRunner -> Void): Void = {
-    let before = listLen(cellGet(tr.failures));
+    let before = listLen(@tr.failures);
     fn(tr);
-    if (listLen(cellGet(tr.failures)) == before) {
-        cellSet(tr.passedCount, cellGet(tr.passedCount) + 1);
+    if (listLen(@tr.failures) == before) {
+        tr.passedCount <- @tr.passedCount + 1;
         printLn("  [PASS] " + name)
     }
 }
 
 def runOkWithSeed(tr: TestRunner, seed: Int, label: String, gs: GameState, action: GameCtx -> Result a GameException): (List PlayerResp, GameState) =
-    match runGameWithRng(cloneGameState(gs), fromIntSeed(seed), action) {
+    match runGameWithRng(cloneGameState(gs), fromSeed(seed), action) {
         Ok((_, gs2, _, resps)) -> (resps, gs2),
         Err(err) -> {
             assertThat(tr, false, label + " failed: " + gameExceptionText(err));
@@ -267,20 +212,13 @@ def runOk(tr: TestRunner, label: String, gs: GameState, action: GameCtx -> Resul
     runOkWithSeed(tr, 42, label, gs, action)
 
 def findRespIndex(resps: List PlayerResp, pred: ActionResp -> Bool): Option Int = {
-    let idx = cellNew(0);
-    let cur = cellNew(resps);
-    let found: Cell (Option Int) = cellNew(None);
-    while (match (cellGet(found), cellGet(cur)) { (None, Cons(_, _)) -> true, _ -> false }) {
-        match cellGet(cur) {
-            Cons((_, r), rest) -> {
-                if (pred(r)) cellSet(found, Some(cellGet(idx)));
-                cellSet(idx, cellGet(idx) + 1);
-                cellSet(cur, rest)
-            },
-            Nil -> (),
-        }
+    let idx = cell 0;
+    let found: Cell (Option Int) = cell None;
+    for (_, r) in resps {
+        if (pred(r)) { found <- Some(@idx); break };
+        idx <- @idx + 1
     };
-    cellGet(found)
+    @found
 }
 
 def requireRespIndex(tr: TestRunner, label: String, resps: List PlayerResp, pred: ActionResp -> Bool): Int =
@@ -333,12 +271,7 @@ def withCombatNpcInStarterRoom(gs: GameState): GameState =
     withRoomUpdated("weiyuan_road", (3, 3), (r) -> {
         let cid = testCombatNpcId();
         let nextChars = if (listContainsStr(r.roomChar, cid)) r.roomChar else Cons(cid, r.roomChar);
-        Room {
-            roomId: r.roomId, roomPos: r.roomPos, roomName: r.roomName, roomDesc: r.roomDesc,
-            roomDescVariants: r.roomDescVariants, roomKind: r.roomKind, roomRest: r.roomRest,
-            roomInsight: r.roomInsight, roomScript: r.roomScript, roomExits: r.roomExits,
-            roomChar: nextChars, roomPlayer: r.roomPlayer,
-        }
+        Room { ..r, roomChar: nextChars }
     }, gs)
 
 def withRoomExit(mid: String, pos: (Int, Int), dir: Direction, ref: RoomRef, gs: GameState): GameState =
@@ -378,7 +311,7 @@ def withRuntime(rt: state.PlayerRuntime, gs: GameState): GameState = {
 
 def idleTester(gs: GameState): GameState = {
     let g = cloneGameState(gs);
-    mapUpdateVal(g.playerRuntime, "tester", (rt) -> runtimeWithBusy(rt, None));
+    mapUpdateVal(g.playerRuntime, "tester", (rt) -> PlayerRuntime { ..rt, runtimeBusy: None });
     g
 }
 
@@ -423,28 +356,16 @@ def mapBattleSide(b: Battle, side: combat.CombatSide, fn: BattleState -> BattleS
     setSide(b, side, fn(getSide(b, side)))
 
 def bsSetHp(s: BattleState, hp: Int): BattleState =
-    BattleState {
-        battleActiveSkillCooldowns: s.battleActiveSkillCooldowns, battleAp: s.battleAp,
-        battleApProgress: s.battleApProgress, battleQi: s.battleQi, battleCombatExp: s.battleCombatExp,
-        battleChar: charWithHp(s.battleChar, hp), battleEffects: s.battleEffects,
-    }
+    BattleState { ..s, battleChar: Character { ..s.battleChar, charVitals: CharVitals { ..s.battleChar.charVitals, charHP: hp } } }
 
 def bsSetQi(s: BattleState, qi: Int): BattleState =
-    BattleState {
-        battleActiveSkillCooldowns: s.battleActiveSkillCooldowns, battleAp: s.battleAp,
-        battleApProgress: s.battleApProgress, battleQi: qi, battleCombatExp: s.battleCombatExp,
-        battleChar: s.battleChar, battleEffects: s.battleEffects,
-    }
+    BattleState { ..s, battleQi: qi }
 
 def bsSetAp(s: BattleState, ap: Int): BattleState =
-    BattleState {
-        battleActiveSkillCooldowns: s.battleActiveSkillCooldowns, battleAp: ap,
-        battleApProgress: intToFloat(ap), battleQi: s.battleQi, battleCombatExp: s.battleCombatExp,
-        battleChar: s.battleChar, battleEffects: s.battleEffects,
-    }
+    BattleState { ..s, battleAp: ap, battleApProgress: intToFloat(ap) }
 
 def expectStructuredError(tr: TestRunner, label: String, expectedCode: String, gs: GameState, action: GameCtx -> Result a GameException): Void =
-    match runGameWithRng(cloneGameState(gs), fromIntSeed(42), action) {
+    match runGameWithRng(cloneGameState(gs), fromSeed(42), action) {
         Err(StructuredException(sum)) ->
             assertThat(tr, sum.errorSummaryCode == expectedCode, label + ": expected " + expectedCode + ", got " + sum.errorSummaryCode),
         Err(other) ->
@@ -468,21 +389,13 @@ def testWorldValidation(tr: TestRunner, baseGs: GameState): Void = {
         Cons((qid, q), _) -> match q.questEvents {
             Cons(ev0, evRest) -> {
                 let badEv = QuestEvent {
-                    questEventId: ev0.questEventId,
-                    questEventTrigger: ev0.questEventTrigger,
-                    questEventConditions: ev0.questEventConditions,
+                    ..ev0,
                     questEventActions: listAppend(ev0.questEventActions, [StartBattle("missing_npc")]),
                 };
-                let badQ = Quest {
-                    questId: q.questId, questName: q.questName, questObjectives: q.questObjectives,
-                    questReward: q.questReward, questEvents: Cons(badEv, evRest),
-                };
+                let badQ = Quest { ..q, questEvents: Cons(badEv, evRest) };
                 let qs = mapClone(w.quests);
                 mapInsert(qs, qid, badQ);
-                let brokenW = World {
-                    items: w.items, maps: w.maps, chars: w.chars, effects: w.effects,
-                    quests: qs, combatActionTimings: w.combatActionTimings, martialArts: w.martialArts,
-                };
+                let brokenW = World { ..w, quests: qs };
                 match validateWorld(brokenW) {
                     Err(err) -> assertThat(tr, strContains(err, "missing_npc"), "world validation did not report missing_npc"),
                     Ok(_) -> assertThat(tr, false, "world validation accepted missing_npc"),
@@ -504,18 +417,12 @@ def testWorldValidation(tr: TestRunner, baseGs: GameState): Void = {
     match mapGet(w.martialArts, "luoyang_sword") {
         Some(ma) -> {
             let badMa = MartialArt {
-                artId: ma.artId, artType: ma.artType, artTier: ma.artTier, artName: ma.artName,
-                artDesc: ma.artDesc, artFoundation: ma.artFoundation,
+                ..ma,
                 artRequires: [ArtRequirement { artRequirementArt: "basic_sword", artRequirementLevel: 1 }],
-                artMaxLevel: ma.artMaxLevel, artResearchFrom: ma.artResearchFrom,
-                artAttackMoves: ma.artAttackMoves, artActiveSkills: ma.artActiveSkills,
             };
             let arts = mapClone(w.martialArts);
             mapInsert(arts, "luoyang_sword", badMa);
-            let brokenArtsW = World {
-                items: w.items, maps: w.maps, chars: w.chars, effects: w.effects, quests: w.quests,
-                combatActionTimings: w.combatActionTimings, martialArts: arts,
-            };
+            let brokenArtsW = World { ..w, martialArts: arts };
             match validateWorld(brokenArtsW) {
                 Err(err) -> assertThat(tr, strContains(err, "luoyang_sword"), "world validation did not report ungated luoyang_sword"),
                 Ok(_) -> assertThat(tr, false, "world validation accepted ungated regional art"),
@@ -528,7 +435,7 @@ def testWorldValidation(tr: TestRunner, baseGs: GameState): Void = {
 def testFoundationCreationAndStats(tr: TestRunner, baseGs: GameState): Void = {
     // Empty `pickRandom` returns `None`
     let emptyList: List Int = Nil;
-    match runGameWithRng(cloneGameState(baseGs), fromIntSeed(1), (ctx) -> Ok(pickRandom(ctx, emptyList))) {
+    match runGameWithRng(cloneGameState(baseGs), fromSeed(1), (ctx) -> Ok(pickRandom(ctx, emptyList))) {
         Ok((None, _, _, _)) -> (),
         _ -> assertThat(tr, false, "pickRandom should return None for empty list"),
     };
@@ -712,7 +619,7 @@ def testCombatLocksSettlementAndRespawn(tr: TestRunner, baseGs: GameState): Void
     // Cannot attack across rooms
     let gsMovedSrc = withStarterExit(East, RoomRef { roomRefMapId: "bianshui_road", roomRefPos: (0, 0) }, withCombatNpcInStarterRoom(gs0));
     let (_, gsMoved) = runOk(tr, "move east", gsMovedSrc, (ctx) -> playerMove(ctx, "tester", East));
-    match runGameWithRng(cloneGameState(gsMoved), fromIntSeed(42), (ctx) -> playerAttack(ctx, "tester", testCombatNpcId())) {
+    match runGameWithRng(cloneGameState(gsMoved), fromSeed(42), (ctx) -> playerAttack(ctx, "tester", testCombatNpcId())) {
         Err(UnableToInteract(_, Attacking)) -> (),
         _ -> assertThat(tr, false, "expected cross-room attack to fail with UnableToInteract Attacking"),
     };
@@ -722,7 +629,7 @@ def testCombatLocksSettlementAndRespawn(tr: TestRunner, baseGs: GameState): Void
     let withRival = withCombatNpcInStarterRoom(withRival0);
     let (_, locked) = runOk(tr, "tester locks npc", withRival, (ctx) -> playerAttack(ctx, "tester", testCombatNpcId()));
     assertThat(tr, getNpc(tr, locked, testCombatNpcId()).charStatus == CharBattle, "NPC not CharBattle");
-    match runGameWithRng(cloneGameState(locked), fromIntSeed(42), (ctx) -> playerAttack(ctx, "rival", testCombatNpcId())) {
+    match runGameWithRng(cloneGameState(locked), fromSeed(42), (ctx) -> playerAttack(ctx, "rival", testCombatNpcId())) {
         Err(UnableToInteract(_, Attacking)) -> (),
         _ -> assertThat(tr, false, "concurrent attack on locked NPC did not fail"),
     };
@@ -776,7 +683,7 @@ def testCombatSkillsTicksAndEffects(tr: TestRunner, baseGs: GameState): Void = {
     assertThat(tr, gotSkEv && gotSnap, "active skill missing CombatEventMsg(37) or BattleStateMsg");
 
     // 3. Active skill queues during action lock and fires when lock expires
-    let lockedSkill = updateTesterBattle("tester", (b) -> battleWithActionLock(mapBattleSide(b, PlayerSide, (s) -> bsSetAp(s, 0)), 0.5), inBattleFist);
+    let lockedSkill = updateTesterBattle("tester", (b) -> Battle { ..mapBattleSide(b, PlayerSide, (s) -> bsSetAp(s, 0)), battleActionLockRemaining: 0.5 }, inBattleFist);
     let (qResps, queued) = runOk(tr, "queue power_strike", lockedSkill, (ctx) -> playerPerformActiveSkill(ctx, "tester", "power_strike"));
     let bQueued = getBattle(tr, queued, "tester");
     assertThat(tr, !listAny(qResps, (pr) -> match pr { (_, CombatEventMsg(_)) -> true, _ -> false }), "queued skill fired early");
@@ -803,33 +710,15 @@ def testCombatSkillsTicksAndEffects(tr: TestRunner, baseGs: GameState): Void = {
     };
 
     let comboArts = mapMapNew(gs0.world.martialArts, (ma) -> MartialArt {
-        artId: ma.artId, artType: ma.artType, artTier: ma.artTier, artName: ma.artName,
-        artDesc: ma.artDesc, artFoundation: ma.artFoundation, artRequires: ma.artRequires,
-        artMaxLevel: ma.artMaxLevel, artResearchFrom: ma.artResearchFrom,
+        ..ma,
         artAttackMoves: listMap(ma.artAttackMoves, (mv) -> AttackMove {
-            attackMoveId: mv.attackMoveId, attackMoveName: mv.attackMoveName,
-            attackMoveDesc: mv.attackMoveDesc, attackMoveMsg: mv.attackMoveMsg,
-            attackMoveUnlockLevel: mv.attackMoveUnlockLevel, attackMoveDamage: mv.attackMoveDamage,
-            attackMoveAnimation: AnimationRef {
-                animationRefAction: "rig.fist.combo_a",
-                animationRefTags: mv.attackMoveAnimation.animationRefTags,
-                animationRefParams: mv.attackMoveAnimation.animationRefParams,
-            },
+            ..mv,
+            attackMoveAnimation: AnimationRef { ..mv.attackMoveAnimation, animationRefAction: "rig.fist.combo_a" },
         }),
-        artActiveSkills: ma.artActiveSkills,
     });
     let comboGs0 = cloneGameState(gs0);
-    let comboW = World {
-        items: comboGs0.world.items, maps: comboGs0.world.maps, chars: comboGs0.world.chars,
-        effects: comboGs0.world.effects, quests: comboGs0.world.quests,
-        combatActionTimings: comboGs0.world.combatActionTimings, martialArts: comboArts,
-    };
-    let comboGs = GameState {
-        world: comboW, players: comboGs0.players, battles: comboGs0.battles, respawn: comboGs0.respawn,
-        stories: comboGs0.stories, isolatedBattles: comboGs0.isolatedBattles,
-        dirtyPlayers: comboGs0.dirtyPlayers, playerRuntime: comboGs0.playerRuntime,
-        gameSortedPlayerIds: cellNew(None), gameSortedBattleIds: cellNew(None),
-    };
+    let comboW = World { ..comboGs0.world, martialArts: comboArts };
+    let comboGs = GameState { ..comboGs0, world: comboW, gameSortedPlayerIds: cell None, gameSortedBattleIds: cell None };
     let (_, inComboBattle) = startTrainingBattle(tr, comboGs);
     let comboReady = updateTesterBattle("tester", (b) ->
         mapBattleSide(mapBattleSide(b, PlayerSide, (s) -> bsSetAp(s, 100)), EnemySide, (s) -> bsSetAp(s, 0)),
@@ -839,20 +728,13 @@ def testCombatSkillsTicksAndEffects(tr: TestRunner, baseGs: GameState): Void = {
     let (comboResps, afterCombo) = runOk(tr, "combo attack", comboReady, (ctx) -> updateBattle(ctx, 0.0, "tester"));
     let comboChecked = listAny(comboResps, (pr) -> match pr {
         (_, CombatEventMsg(ev)) if (listLen(ev.combatEventHits) == 3) -> {
-            let hitSum = cellNew(0);
-            let cur = cellNew(ev.combatEventHits);
-            while (match cellGet(cur) { Nil -> false, _ -> true }) {
-                match cellGet(cur) {
-                    Cons(h, rest) -> {
-                        if (h.combatHitResult == CombatHit) cellSet(hitSum, cellGet(hitSum) + optOr(h.combatHitDamage, 0));
-                        cellSet(cur, rest)
-                    },
-                    Nil -> (),
-                }
+            let hitSum = cell 0;
+            for h in ev.combatEventHits {
+                if (h.combatHitResult == CombatHit) hitSum <- @hitSum + optOr(h.combatHitDamage, 0)
             };
             let bAfter = getBattle(tr, afterCombo, "tester");
-            optOr(ev.combatEventDamage, -1) == cellGet(hitSum)
-            && bAfter.battleEnemyState.battleChar.charVitals.charHP == hpBefore - cellGet(hitSum)
+            optOr(ev.combatEventDamage, -1) == @hitSum
+            && bAfter.battleEnemyState.battleChar.charVitals.charHP == hpBefore - @hitSum
             && bAfter.battleActionLockRemaining >= 1.0
         },
         _ -> false,
@@ -961,7 +843,7 @@ def testProgressionAndTraining(tr: TestRunner, baseGs: GameState): Void = {
         grantArt(ctx, "tester", "weiyuan_sword", 1)?;
         playerEnableArt(ctx, "tester", Sword, "weiyuan_sword")
     });
-    let seasoned = setTesterArt(Foundation, "basic_sword", 10, 0, updateTester((p) -> playerWithGrowth(p, 1000, p.playerPotential), learnedWy));
+    let seasoned = setTesterArt(Foundation, "basic_sword", 10, 0, updateTester((p) -> Player { ..p, playerCombatExp: 1000 }, learnedWy));
     let (lowMsgs, _) = startTrainingBattle(tr, seasoned);
     let hasSkillInMsgs = (sid: String, msgs: List PlayerResp) -> listAny(msgs, (pr) -> match pr {
         (_, BattleStateMsg(snap)) -> listAny(snap.battleSnapshotActiveSkills, (s) -> s.activeSkillSummaryId == sid),
@@ -971,8 +853,8 @@ def testProgressionAndTraining(tr: TestRunner, baseGs: GameState): Void = {
 
     let (_, trained5) = runOk(tr, "practice 44 steps", seasoned, (ctx) -> repeatCtx(ctx, 44, (c) -> {
         updatePlayer(c.gs, "tester", (p) -> {
-            let v = p.playerCharacter.charVitals;
-            playerWithChar(p, charWithVitals(p.playerCharacter, CharVitals { charHP: 999, charMaxHP: v.charMaxHP, charQi: 999, charMaxQi: v.charMaxQi, charJing: 999 }))
+            let ch = p.playerCharacter;
+            Player { ..p, playerCharacter: Character { ..ch, charVitals: CharVitals { ..ch.charVitals, charHP: 999, charQi: 999, charJing: 999 } } }
         });
         practiceStep(c, "tester", "weiyuan_sword")
     }));
@@ -992,10 +874,10 @@ def testProgressionAndTraining(tr: TestRunner, baseGs: GameState): Void = {
     assertThat(tr, pl.playerPotential == 18 && pl.playerCharacter.charVitals.charJing == 96, "learn potential/jing cost mismatch");
 
     expectStructuredError(tr, "research early", "research_too_early", learned, (ctx) -> playerResearchArt(ctx, "tester", "weiyuan_sword"));
-    let atTeachCap = updateTester((p) -> playerWithGrowth(p, 1000, p.playerPotential), setTesterArt(Sword, "weiyuan_sword", 5, 0, learned));
+    let atTeachCap = updateTester((p) -> Player { ..p, playerCombatExp: 1000 }, setTesterArt(Sword, "weiyuan_sword", 5, 0, learned));
     expectStructuredError(tr, "teacher cap", "teacher_art_level_cap", atTeachCap, (ctx) -> playerLearnArt(ctx, "tester", testCombatNpcId(), "weiyuan_sword", 1));
 
-    let researchable = updateTester((p) -> playerWithGrowth(p, 2000, p.playerPotential), setTesterArt(Sword, "weiyuan_sword", 10, 0, learned));
+    let researchable = updateTester((p) -> Player { ..p, playerCombatExp: 2000 }, setTesterArt(Sword, "weiyuan_sword", 10, 0, learned));
     let (_, researched) = runOk(tr, "research", researchable, (ctx) -> playerResearchArt(ctx, "tester", "weiyuan_sword"));
     let pRes = requirePlayer(tr, researched);
     assertThat(tr, match artProgressOf("weiyuan_sword", pRes) { Some(20) -> true, _ -> false } && pRes.playerPotential == 17 && pRes.playerCharacter.charVitals.charJing == 66, "research result mismatch");
@@ -1015,7 +897,7 @@ def testProgressionAndTraining(tr: TestRunner, baseGs: GameState): Void = {
     assertThat(tr, match decodePlayerActionJson("{\"meditate\":40}") { Ok(Meditate(40, 1)) -> true, _ -> false }, "bare meditate decode failed");
     assertThat(tr, match decodePlayerActionJson("{\"study\":{\"item\":\"weiyuan_sword_manual\",\"times\":3}}") { Ok(Study("weiyuan_sword_manual", 3)) -> true, _ -> false }, "timed study decode failed");
 
-    let qReady = setTesterArt(Foundation, "basic_sword", 10, 0, updateTester((p) -> playerWithGrowth(p, 1000, p.playerPotential), gs0));
+    let qReady = setTesterArt(Foundation, "basic_sword", 10, 0, updateTester((p) -> Player { ..p, playerCombatExp: 1000 }, gs0));
     let (_, qStarted) = runOk(tr, "queue 5 practice", qReady, (ctx) -> processPlayerAction(ctx, "tester", Practice("nameless_trial_sword", 5)));
     expectStructuredError(tr, "busy guard", "player_busy", qStarted, (ctx) -> processPlayerAction(ctx, "tester", Practice("nameless_trial_sword", 1)));
     let (qFinResps, qFinished) = runOk(tr, "tick 5 steps", qStarted, (ctx) -> repeatCtx(ctx, 5, (c) -> tickTraining(c, practiceBusySeconds())));
@@ -1025,7 +907,7 @@ def testProgressionAndTraining(tr: TestRunner, baseGs: GameState): Void = {
         _ -> false,
     }), "training_finished completed=5 missing");
 
-    let qTired = updateTester((p) -> playerWithChar(p, charWithJing(p.playerCharacter, 12)), qReady);
+    let qTired = updateTester((p) -> Player { ..p, playerCharacter: Character { ..p.playerCharacter, charVitals: CharVitals { ..p.playerCharacter.charVitals, charJing: 12 } } }, qReady);
     let (_, qTiredStart) = runOk(tr, "queue tired", qTired, (ctx) -> processPlayerAction(ctx, "tester", Practice("nameless_trial_sword", 5)));
     let (qStopResps, qStopped) = runOk(tr, "exhaust jing", qTiredStart, (ctx) -> repeatCtx(ctx, 3, (c) -> tickTraining(c, practiceBusySeconds())));
     assertThat(tr, match artProgressOf("nameless_trial_sword", requirePlayer(tr, qStopped)) { Some(10) -> true, _ -> false }, "failed step undid completed steps");
@@ -1041,7 +923,7 @@ def testProgressionAndTraining(tr: TestRunner, baseGs: GameState): Void = {
     // Atomic rollback regressions:
     // (a) Failed Use(nonexistent) while training must NOT stop training
     let qTryBadUse = cloneGameState(qStarted);
-    match runGameWithRng(qTryBadUse, fromIntSeed(42), (ctx) -> processPlayerAction(ctx, "tester", Use("nonexistent_item_xyz"))) {
+    match runGameWithRng(qTryBadUse, fromSeed(42), (ctx) -> processPlayerAction(ctx, "tester", Use("nonexistent_item_xyz"))) {
         Err(StructuredException(sum)) -> assertThat(tr, sum.errorSummaryCode == "item_not_in_inventory", "bad use error code != item_not_in_inventory"),
         _ -> assertThat(tr, false, "bad use during training should return Err(item_not_in_inventory)"),
     };
@@ -1051,17 +933,17 @@ def testProgressionAndTraining(tr: TestRunner, baseGs: GameState): Void = {
     // (b) Failed executeStoryActions (`GiveMoney(7)` + impossible `StartBattle`) must roll back money to 0
     let gsStoryRollback = cloneGameState(gs0);
     assertThat(tr, requirePlayer(tr, gsStoryRollback).playerMoney == 0, "initial tester money != 0");
-    match runGameWithRng(gsStoryRollback, fromIntSeed(42), (ctx) -> executeStoryActions(ctx, "tester", [GiveMoney(7), StartBattle("nonexistent_story_npc")])) {
+    match runGameWithRng(gsStoryRollback, fromSeed(42), (ctx) -> executeStoryActions(ctx, "tester", [GiveMoney(7), StartBattle("nonexistent_story_npc")])) {
         Err(_) -> (),
         Ok(_) -> assertThat(tr, false, "impossible StartBattle in executeStoryActions should return Err"),
     };
     assertThat(tr, requirePlayer(tr, gsStoryRollback).playerMoney == 0, "failed executeStoryActions did not roll back GiveMoney(7)");
 
     // 5. Growth rewards, soft potentialCap, recovery, injury, room/combat insight & internal art differentiation
-    let (_, questCapped) = runOk(tr, "quest at potential cap", updateTester((p) -> playerWithGrowth(p, p.playerCombatExp, 195), gs0), (ctx) -> grantQuestReward(ctx, "tester", "journey_luoyang"));
+    let (_, questCapped) = runOk(tr, "quest at potential cap", updateTester((p) -> Player { ..p, playerPotential: 195 }, gs0), (ctx) -> grantQuestReward(ctx, "tester", "journey_luoyang"));
     assertThat(tr, requirePlayer(tr, questCapped).playerPotential == 204, "quest potential soft cap != 204");
 
-    let hurt = updateTester((p) -> playerWithChar(p, charWithQi(charWithHp(p.playerCharacter, 1), 0)), gs0);
+    let hurt = updateTester((p) -> Player { ..p, playerCharacter: Character { ..p.playerCharacter, charVitals: CharVitals { ..p.playerCharacter.charVitals, charHP: 1, charQi: 0 } } }, gs0);
     let (_, rec10) = runOk(tr, "recover 10s", hurt, (ctx) -> onGameTick(ctx, 10.0));
     let (_, recCarry) = runOk(tr, "recover 10x1s", hurt, (ctx) -> repeatCtx(ctx, 10, (c) -> onGameTick(c, 1.0)));
     let hp10 = requirePlayer(tr, rec10).playerCharacter.charVitals.charHP;
@@ -1072,10 +954,13 @@ def testProgressionAndTraining(tr: TestRunner, baseGs: GameState): Void = {
 
     // Room + Combat Insight bonuses
     let makeInsightSetup = (pos: (String, (Int, Int)), stacks: Int) ->
-        withRuntime(runtimeWithInsight(newPlayerRuntime(), stacks), updateTester((p) -> {
-            let p1 = playerWithGrowth(playerWithPos(p, pos), 100000, 10);
-            mapInsert(p1.playerCharacter.charArt, Sword, [ArtEntity { artDef: "luoyang_sword", artLevel: 20, artProgress: 0 }]);
-            playerWithChar(p1, charWithJing(p1.playerCharacter, 120))
+        withRuntime(PlayerRuntime { ..newPlayerRuntime(), runtimeCombatInsight: stacks }, updateTester((p) -> {
+            let ch = p.playerCharacter;
+            mapInsert(ch.charArt, Sword, [ArtEntity { artDef: "luoyang_sword", artLevel: 20, artProgress: 0 }]);
+            Player {
+                ..p, playerPosition: pos, playerCombatExp: 100000, playerPotential: 10,
+                playerCharacter: Character { ..ch, charVitals: CharVitals { ..ch.charVitals, charJing: 120 } },
+            }
         }, gs0));
     let (_, insPlain1) = runOk(tr, "res plain", makeInsightSetup(("kaifeng_city", (0, 0)), 0), (ctx) -> processNormalAction(ctx, "tester", Research("luoyang_sword", 1)));
     let (_, insPlainDone) = runOk(tr, "tick plain", insPlain1, (ctx) -> tickTraining(ctx, 5.0));
@@ -1087,11 +972,11 @@ def testProgressionAndTraining(tr: TestRunner, baseGs: GameState): Void = {
     assertThat(tr, requirePlayer(tr, insSteleDone).playerCharacter.charVitals.charJing == requirePlayer(tr, insPlainDone).playerCharacter.charVitals.charJing + 4, "room insight jing_discount != 4");
 
     // Internal art differentiation (`taihu_breath` injury decay vs `duan_zen_breath` mitigation & meditate bonus)
-    let gsTaihu = withRuntime(runtimeWithInjured(newPlayerRuntime(), 60.0), updateTester((p) -> {
+    let gsTaihu = withRuntime(PlayerRuntime { ..newPlayerRuntime(), runtimeInjuredRemaining: 60.0 }, updateTester((p) -> {
         mapInsert(p.playerCharacter.charEnabled, Internal, ArtEntity { artDef: "taihu_breath", artLevel: 15, artProgress: 0 });
         p
     }, gs0));
-    let gsNoInt = withRuntime(runtimeWithInjured(newPlayerRuntime(), 60.0), updateTester((p) -> {
+    let gsNoInt = withRuntime(PlayerRuntime { ..newPlayerRuntime(), runtimeInjuredRemaining: 60.0 }, updateTester((p) -> {
         let _ = mapRemove(p.playerCharacter.charEnabled, Internal);
         p
     }, gs0));
@@ -1102,10 +987,10 @@ def testProgressionAndTraining(tr: TestRunner, baseGs: GameState): Void = {
     assertThat(tr, injTaihu < injPlain, "taihu_breath did not accelerate injury recovery");
 
     let setupInternal20 = (aid: String) -> updateTester((p) -> {
-        mapInsert(p.playerCharacter.charEnabled, Internal, ArtEntity { artDef: aid, artLevel: 20, artProgress: 0 });
-        mapInsert(p.playerCharacter.charArt, Foundation, [ArtEntity { artDef: "basic_internal", artLevel: 20, artProgress: 0 }]);
-        let v = p.playerCharacter.charVitals;
-        playerWithChar(p, charWithVitals(p.playerCharacter, CharVitals { charHP: v.charHP, charMaxHP: v.charMaxHP, charQi: 100, charMaxQi: 100, charJing: v.charJing }))
+        let ch = p.playerCharacter;
+        mapInsert(ch.charEnabled, Internal, ArtEntity { artDef: aid, artLevel: 20, artProgress: 0 });
+        mapInsert(ch.charArt, Foundation, [ArtEntity { artDef: "basic_internal", artLevel: 20, artProgress: 0 }]);
+        Player { ..p, playerCharacter: Character { ..ch, charVitals: CharVitals { ..ch.charVitals, charQi: 100, charMaxQi: 100 } } }
     }, gs0);
     let gsZen = setupInternal20("duan_zen_breath");
     let gsTaihu20 = setupInternal20("taihu_breath");
@@ -1184,16 +1069,10 @@ def testKaifengRegionalAndEconomy(tr: TestRunner, baseGs: GameState): Void = {
     // 1. Teacher story flag gating & room desc variants & ArtsMsg query
     let gatedTeacher = withCombatNpcInStarterRoom(gs0);
     mapUpdateVal(gatedTeacher.world.chars, testCombatNpcId(), (c) -> Character {
-        charId: c.charId, charProfile: c.charProfile, charVitals: c.charVitals,
-        charInnate: c.charInnate, charEquipped: c.charEquipped, charEnabled: c.charEnabled,
-        charArt: c.charArt, charStatus: c.charStatus,
+        ..c,
         charNpc: CharNpcConfig {
-            charDialogue: c.charNpc.charDialogue, charActions: c.charNpc.charActions,
-            charInitiallyHidden: c.charNpc.charInitiallyHidden, charRespawn: c.charNpc.charRespawn,
-            charTeaches: c.charNpc.charTeaches, charTeachBonus: c.charNpc.charTeachBonus,
+            ..c.charNpc,
             charTeachRequires: Some(TeachRequirement { teachRequiresFlag: "test.trusted", teachRefusal: "门外人不教。", teachForbidFlags: Nil, teachForbidRefusal: None }),
-            charShop: c.charNpc.charShop, charBuys: c.charNpc.charBuys, charDrops: c.charNpc.charDrops, charRank: c.charNpc.charRank,
-            charRewardExpCeiling: c.charNpc.charRewardExpCeiling, charFixedReward: c.charNpc.charFixedReward,
         },
     });
     expectStructuredError(tr, "gated teacher", "teacher_refuses", gatedTeacher, (ctx) -> playerLearnArt(ctx, "tester", testCombatNpcId(), "weiyuan_sword", 1));
@@ -1213,10 +1092,7 @@ def testKaifengRegionalAndEconomy(tr: TestRunner, baseGs: GameState): Void = {
         } else Err(OtherException("fresh conditions failed"))
     });
     let varGs = withRoomUpdated("weiyuan_road", (3, 3), (r) -> Room {
-        roomId: r.roomId, roomPos: r.roomPos, roomName: r.roomName, roomDesc: r.roomDesc,
-        roomDescVariants: [("test.later", "庙里只剩冷灰。")],
-        roomKind: r.roomKind, roomRest: r.roomRest, roomInsight: r.roomInsight, roomScript: r.roomScript,
-        roomExits: r.roomExits, roomChar: r.roomChar, roomPlayer: r.roomPlayer,
+        ..r, roomDescVariants: [("test.later", "庙里只剩冷灰。")],
     }, condChecked);
     let (vPlain, _) = runOk(tr, "view plain", varGs, (ctx) -> playerView(ctx, "tester"));
     assertThat(tr, listAny(vPlain, (pr) -> match pr { (_, ViewMsg(_, d, _, _)) -> d != "庙里只剩冷灰。", _ -> false }), "variant shown early");
@@ -1234,17 +1110,17 @@ def testKaifengRegionalAndEconomy(tr: TestRunner, baseGs: GameState): Void = {
 
     // 2. Repeatable jobs & streak scaling (100% -> 115%)
     let gsJob0 = updateTester(
-        (p) -> playerWithGrowth(playerWithMoney(playerWithPos(p, ("kaifeng_city", (2, 3))), 0), 0, 0),
+        (p) -> Player { ..p, playerPosition: ("kaifeng_city", (2, 3)), playerMoney: 0, playerCombatExp: 0, playerPotential: 0 },
         updateTesterStory((st) -> mapInsert(st.storyQuestStages, "first_steps_kaifeng", "completed"), gs0)
     );
     let (_, j1) = runOk(tr, "start job 1", gsJob0, (ctx) -> processNormalAction(ctx, "tester", Talk("post_runner")));
-    let (_, j2) = runOk(tr, "deliver job 1", updateTester((p) -> playerWithPos(p, ("north_post_road", (0, 1))), j1), (ctx) -> processNormalAction(ctx, "tester", Go(North)));
-    let (_, j3) = runOk(tr, "finish job 1", updateTester((p) -> playerWithPos(p, ("kaifeng_city", (2, 3))), j2), (ctx) -> processNormalAction(ctx, "tester", Talk("post_runner")));
+    let (_, j2) = runOk(tr, "deliver job 1", updateTester((p) -> Player { ..p, playerPosition: ("north_post_road", (0, 1)) }, j1), (ctx) -> processNormalAction(ctx, "tester", Go(North)));
+    let (_, j3) = runOk(tr, "finish job 1", updateTester((p) -> Player { ..p, playerPosition: ("kaifeng_city", (2, 3)) }, j2), (ctx) -> processNormalAction(ctx, "tester", Talk("post_runner")));
     let pJ1 = requirePlayer(tr, j3);
     assertThat(tr, pJ1.playerMoney == 65 && pJ1.playerCombatExp == 35, "streak 1 reward != 65/35");
     let (_, j4) = runOk(tr, "start job 2", j3, (ctx) -> processNormalAction(ctx, "tester", Talk("post_runner")));
-    let (_, j5) = runOk(tr, "deliver job 2", updateTester((p) -> playerWithPos(p, ("north_post_road", (0, 1))), j4), (ctx) -> processNormalAction(ctx, "tester", Go(North)));
-    let (_, j6) = runOk(tr, "finish job 2", updateTester((p) -> playerWithPos(p, ("kaifeng_city", (2, 3))), j5), (ctx) -> processNormalAction(ctx, "tester", Talk("post_runner")));
+    let (_, j5) = runOk(tr, "deliver job 2", updateTester((p) -> Player { ..p, playerPosition: ("north_post_road", (0, 1)) }, j4), (ctx) -> processNormalAction(ctx, "tester", Go(North)));
+    let (_, j6) = runOk(tr, "finish job 2", updateTester((p) -> Player { ..p, playerPosition: ("kaifeng_city", (2, 3)) }, j5), (ctx) -> processNormalAction(ctx, "tester", Talk("post_runner")));
     let pJ2 = requirePlayer(tr, j6);
     assertThat(tr, pJ2.playerMoney - 65 == jobStreakScale(2, 65) && pJ2.playerCombatExp - 35 == jobStreakScale(2, 35), "streak 2 reward scaling != 115%");
 
@@ -1252,7 +1128,7 @@ def testKaifengRegionalAndEconomy(tr: TestRunner, baseGs: GameState): Void = {
     let gsShop0 = updateTester((p) -> {
         mapInsert(p.playerCharacter.charEnabled, Sword, ArtEntity { artDef: "nameless_trial_sword", artLevel: 5, artProgress: 0 });
         mapInsert(p.playerCharacter.charEnabled, Fist, ArtEntity { artDef: "nameless_trial_fist", artLevel: 5, artProgress: 0 });
-        playerWithMoney(playerWithPos(p, ("kaifeng_city", (3, 1))), 2500)
+        Player { ..p, playerPosition: ("kaifeng_city", (3, 1)), playerMoney: 2500 }
     }, gs0);
     let baseD = deriveStats(requirePlayer(tr, gsShop0));
     let (_, sh1) = runOk(tr, "buy sword", gsShop0, (ctx) -> processNormalAction(ctx, "tester", Buy(Some("kaifeng_blacksmith"), "qinggang_sword")));
@@ -1283,7 +1159,7 @@ def testKaifengRegionalAndEconomy(tr: TestRunner, baseGs: GameState): Void = {
     assertThat(tr, listLen(fistAtks) > 0 && listAll(fistAtks, (pa) -> pa.preparedAttackMartialArt.artType == Fist), "fist weapon should filter to Fist moves only");
 
     // Battle drops: defeating bounty_north_raider grants money within [90, 180]
-    let dropGs0 = updateTester((p) -> playerWithMoney(playerWithPos(p, ("north_post_road", (-1, 3))), 0), gs0);
+    let dropGs0 = updateTester((p) -> Player { ..p, playerPosition: ("north_post_road", (-1, 3)), playerMoney: 0 }, gs0);
     let dropGs1 = updateTesterStory((st) -> setRemove(st.storyHiddenNpcs, "bounty_north_raider"), dropGs0);
     let (_, dropB) = runOk(tr, "start drop battle", dropGs1, (ctx) -> startStoryBattle(ctx, "tester", "bounty_north_raider", 0));
     let (_, afterDropWin) = runOk(tr, "win drop battle", updateTesterBattle("tester", (b) -> mapBattleSide(b, EnemySide, (s) -> bsSetHp(s, 0)), dropB), (ctx) -> updateBattle(ctx, 0.0, "tester"));
@@ -1291,9 +1167,10 @@ def testKaifengRegionalAndEconomy(tr: TestRunner, baseGs: GameState): Void = {
     assertThat(tr, dropMoney >= 90 && dropMoney <= 180, "battle drop money outside [90, 180]");
 
     // Medicine heals HP (+45) and reduces injury (-60s)
-    let gsMed0 = withRuntime(runtimeWithInjured(newPlayerRuntime(), 120.0), updateTester((p) ->
-        playerWithChar(playerWithPos(p, ("kaifeng_city", (2, -1))), charWithHp(p.playerCharacter, 20)), sh6
-    ));
+    let gsMed0 = withRuntime(PlayerRuntime { ..newPlayerRuntime(), runtimeInjuredRemaining: 120.0 }, updateTester((p) -> {
+        let ch = p.playerCharacter;
+        Player { ..p, playerPosition: ("kaifeng_city", (2, -1)), playerCharacter: Character { ..ch, charVitals: CharVitals { ..ch.charVitals, charHP: 20 } } }
+    }, sh6));
     let (_, gsMed1) = runOk(tr, "buy wound_powder", gsMed0, (ctx) -> processNormalAction(ctx, "tester", Buy(Some("kaifeng_physician"), "wound_powder")));
     let (_, gsMed2) = runOk(tr, "use wound_powder", gsMed1, (ctx) -> processNormalAction(ctx, "tester", Use("wound_powder")));
     assertThat(tr, requirePlayer(tr, gsMed2).playerCharacter.charVitals.charHP == 65, "wound_powder HP != 65");
@@ -1400,7 +1277,7 @@ def testKaifengRegionalAndEconomy(tr: TestRunner, baseGs: GameState): Void = {
     };
 
     let testSaveDir = "server/build/test-saves";
-    let gsToSave = updateTester((p) -> playerWithPos(p, ("kaifeng_city", (0, 1))),
+    let gsToSave = updateTester((p) -> Player { ..p, playerPosition: ("kaifeng_city", (0, 1)) },
         updateTesterStory((st) -> mapInsert(st.storyQuestStages, "fixture_quest", "accepted"), sh6)
     );
     savePlayerState(testSaveDir, "tester", gsToSave);
@@ -1415,7 +1292,7 @@ def testKaifengRegionalAndEconomy(tr: TestRunner, baseGs: GameState): Void = {
             assertThat(tr, playerPosEq(requirePlayer(tr, restored).playerPosition, ("kaifeng_city", (0, 1))), "saved position not restored");
             assertThat(tr, mapContains(roomPlayersAtMap("kaifeng_city", restored, (0, 1)), "tester") && !mapContains(roomPlayersAtMap("weiyuan_road", restored, (3, 3)), "tester"), "restored room occupancy mismatch");
 
-            let legacyRestored = applyPlayerSaveToGameState(saveWithVersion(loadedSave, 5), cloneGameState(fresh));
+            let legacyRestored = applyPlayerSaveToGameState(PlayerSave { ..loadedSave, saveVersion: 5 }, cloneGameState(fresh));
             assertThat(tr, match questStageOf("fixture_quest", legacyRestored) { None -> true, _ -> false }, "v5 save should reset story");
             assertThat(tr, playerPosEq(requirePlayer(tr, legacyRestored).playerPosition, ("weiyuan_road", (3, 3))), "v5 save should keep starter pos")
         },
@@ -1429,18 +1306,18 @@ def testKaifengRegionalAndEconomy(tr: TestRunner, baseGs: GameState): Void = {
 // ============================================================================
 
 def recvWsTextContaining(conn: WsConn TcpStream, maxMsgs: Int, needle: String): Option String = {
-    let i = cellNew(0);
-    let found: Cell (Option String) = cellNew(None);
-    while (cellGet(i) < maxMsgs && match cellGet(found) { None -> true, _ -> false }) {
+    let i = cell 0;
+    let found: Cell (Option String) = cell None;
+    while (@i < maxMsgs && match @found { None -> true, _ -> false }) {
         match wsRecv(conn) {
             Ok(WsText(txt)) -> {
-                if (strContains(txt, needle)) cellSet(found, Some(txt));
-                cellSet(i, cellGet(i) + 1)
+                if (strContains(txt, needle)) found <- Some(txt);
+                i <- @i + 1
             },
-            _ -> cellSet(i, maxMsgs),
+            _ -> i <- maxMsgs,
         }
     };
-    cellGet(found)
+    @found
 }
 
 def testWebSocketActorHubLoopback(tr: TestRunner, baseGs: GameState): Void = {
@@ -1541,13 +1418,13 @@ def testAuthSessionAndPersistence(tr: TestRunner, baseGs: GameState): Void = {
             };
 
             // 3. Register valid account with remember=true -> receives AuthSessionMsg & SaveSyncMsg
-            let issuedTok = cellNew("");
+            let issuedTok = cell "";
             match wsConnect("127.0.0.1", port, "/") {
                 Ok(c2) -> {
                     let _ = wsSendText(c2, "{\"tag\":\"Login\",\"username\":\"auth_hero\",\"password\":\"secret123\",\"auth_mode\":\"register\",\"remember\":true}");
                     match recvWsTextContaining(c2, 10, "\"AuthSessionMsg\"") {
                         Some(msg) -> match decodeString(at("contents", at("token", str)), msg) {
-                            Ok(tok) -> cellSet(issuedTok, tok),
+                            Ok(tok) -> issuedTok <- tok,
                             Err(_) -> assertThat(tr, false, "failed to decode AuthSessionMsg token"),
                         },
                         None -> assertThat(tr, false, "register with remember=true missing AuthSessionMsg"),
@@ -1566,7 +1443,7 @@ def testAuthSessionAndPersistence(tr: TestRunner, baseGs: GameState): Void = {
 
                     // Token login replaces active session & sends SessionReplacedMsg to c2.
                     // Closing stale socket c2 BEFORE cTok acts verifies stale hubDisconnect does NOT evict cTok!
-                    let tokStr = cellGet(issuedTok);
+                    let tokStr = @issuedTok;
                     assertThat(tr, strLen(tokStr) > 10, "issued token should be non-empty");
                     match wsConnect("127.0.0.1", port, "/") {
                         Ok(cTok) -> {
@@ -1606,7 +1483,7 @@ def testAuthSessionAndPersistence(tr: TestRunner, baseGs: GameState): Void = {
             };
             match wsConnect("127.0.0.1", port, "/") {
                 Ok(cOldTok) -> {
-                    let _ = wsSendText(cOldTok, "{\"tag\":\"Login\",\"username\":\"auth_hero\",\"password\":\"\",\"auth_mode\":\"token\",\"token\":\"" + cellGet(issuedTok) + "\"}");
+                    let _ = wsSendText(cOldTok, "{\"tag\":\"Login\",\"username\":\"auth_hero\",\"password\":\"\",\"auth_mode\":\"token\",\"token\":\"" + @issuedTok + "\"}");
                     assertThat(tr, match recvWsTextContaining(cOldTok, 3, "session_expired") { Some(_) -> true, None -> false }, "logged-out token should return session_expired");
                     wsClose(cOldTok)
                 },
@@ -1653,7 +1530,7 @@ def testSqlitePersistenceAndPersistActor(tr: TestRunner, baseGs: GameState): Voi
                 Err(_) -> assertThat(tr, false, "PRAGMA journal_mode query failed"),
             };
             match schemaVersion(db) {
-                Ok(ver) -> assertThat(tr, ver == intToI64(1), "expected SQLite schema version 1, got " + i64ToStr(ver)),
+                Ok(ver) -> assertThat(tr, ver == 1, "expected SQLite schema version 1, got " + intToStr(ver)),
                 Err(_) -> assertThat(tr, false, "schemaVersion query failed"),
             };
             closeDb(db)
@@ -1788,6 +1665,76 @@ def testSqlitePersistenceAndPersistActor(tr: TestRunner, baseGs: GameState): Voi
     removeSqliteDbFiles(sqlDir)
 }
 
+// ============================================================================
+// Atomic PlayerTx Rollback Regressions (Zero State/Out/Rng Pollution on Err)
+// ============================================================================
+
+def testAtomicTxRollback(tr: TestRunner, baseGs: GameState): Void = {
+    let gs0 = newTestPlayerState(tr, baseGs);
+    let seed0 = fromSeed(12345);
+    let (expectedRoll, _) = nextRange(seed0, 1, 1000);
+
+    // 1. Mid-way failure in `executeStoryActions` after mutating player, story, roomPlayer, dirtyPlayers, out & rng
+    let gsStory = cloneGameState(gs0);
+    let ctxStory = GameCtx { gs: gsStory, rng: cell seed0, out: vecNew() };
+    let resStory = executeStoryActions(ctxStory, "tester", [
+        SetQuestStage("rollback_tmp_q", "s1"),
+        SetFlag("rollback.tmp.flag"),
+        HideNpc("wounded_escort"),
+        GiveItem("wound_powder", 2),
+        GiveMoney(77),
+        MovePlayer("bianshui_road", (0, 0)),
+        StartBattle("nonexistent_story_npc")
+    ]);
+    assertThat(tr, match resStory { Err(_) -> true, Ok(_) -> false }, "story rollback test should return Err");
+    let pAfterStory = requirePlayer(tr, gsStory);
+    assertThat(tr, pAfterStory.playerMoney == 0, "rollback leaked playerMoney");
+    assertThat(tr, optOr(mapGet(pAfterStory.playerInventory, "wound_powder"), 0) == 0, "rollback leaked playerInventory");
+    assertThat(tr, playerPosEq(pAfterStory.playerPosition, ("weiyuan_road", (3, 3))), "rollback leaked playerPosition");
+    assertThat(tr, match questStageOf("rollback_tmp_q", gsStory) { None -> true, Some(_) -> false }, "rollback leaked stories.questStages");
+    assertThat(tr, !hasStoryFlag("rollback.tmp.flag", gsStory), "rollback leaked stories.flags");
+    assertThat(tr, match mapGet(gsStory.stories, "tester") { Some(st) -> !mapContains(st.storyHiddenNpcs, "wounded_escort"), None -> true }, "rollback leaked stories.hiddenNpcs");
+    assertThat(tr, mapContains(roomPlayersAtMap("weiyuan_road", gsStory, (3, 3)), "tester"), "rollback lost old roomPlayer membership");
+    assertThat(tr, !mapContains(roomPlayersAtMap("bianshui_road", gsStory, (0, 0)), "tester"), "rollback leaked new roomPlayer membership");
+    assertThat(tr, !mapContains(gsStory.dirtyPlayers, "tester"), "rollback leaked dirtyPlayers");
+    assertThat(tr, vecLen(ctxStory.out) == 0, "rollback leaked ctx.out responses");
+    let (actualRoll1, _) = nextRange(@ctxStory.rng, 1, 1000);
+    assertThat(tr, actualRoll1 == expectedRoll, "rollback leaked ctx.rng");
+
+    // 2. Mid-way failure during non-isolated battle settlement (`9754a3b` NPC/respawn/battle/player/dirty/out/rng rollback)
+    let (_, inBattle0) = startTrainingBattle(tr, gs0);
+    let _ = mapRemove(inBattle0.dirtyPlayers, "tester");
+    let failOnKillQ = Quest {
+        questId: "rollback_kill_trap", questName: "rollback_kill_trap",
+        questObjectives: Nil, questReward: emptyQuestReward(),
+        questEvents: [QuestEvent {
+            questEventId: "trap",
+            questEventTrigger: TriggerKill(testCombatNpcId()),
+            questEventConditions: Nil,
+            questEventActions: [GiveMoney(55), StartBattle("nonexistent_settlement_npc")],
+        }],
+    };
+    let gsSettle = updateTesterBattle("tester", (b) -> mapBattleSide(b, EnemySide, (s) -> bsSetHp(s, 0)), inBattle0);
+    mapInsert(gsSettle.world.quests, "rollback_kill_trap", failOnKillQ);
+    let ctxSettle = GameCtx { gs: gsSettle, rng: cell seed0, out: vecNew() };
+    let resSettle = updateBattle(ctxSettle, 0.0, "tester");
+    assertThat(tr, match resSettle { Err(_) -> true, Ok(_) -> false }, "settlement rollback test should return Err");
+    assertThat(tr, mapContains(gsSettle.battles, "tester"), "settlement rollback lost battle");
+    assertThat(tr, requirePlayer(tr, gsSettle).playerStatus == PlayerInBattle && requirePlayer(tr, gsSettle).playerMoney == 0, "settlement rollback leaked playerStatus/money");
+    assertThat(tr, getNpc(tr, gsSettle, testCombatNpcId()).charStatus == CharBattle, "settlement rollback leaked world.chars NPC status");
+    assertThat(tr, !mapContains(gsSettle.respawn, testCombatNpcId()), "settlement rollback leaked respawn timer");
+    assertThat(tr, !mapContains(gsSettle.dirtyPlayers, "tester"), "settlement rollback leaked dirtyPlayers");
+    assertThat(tr, vecLen(ctxSettle.out) == 0, "settlement rollback leaked ctx.out");
+    let (actualRoll2, _) = nextRange(@ctxSettle.rng, 1, 1000);
+    assertThat(tr, actualRoll2 == expectedRoll, "settlement rollback leaked ctx.rng");
+
+    // 3. `tickBattlesWith` emits `ErrorMsg` on failure while leaving all battle/NPC/respawn/player state untouched
+    let ctxTick = GameCtx { gs: cloneGameState(gsSettle), rng: cell seed0, out: vecNew() };
+    let _ = tickBattlesWith(ctxTick, gameplay.SyncEveryTick, combat.runBattleTick, 0.0);
+    assertThat(tr, mapContains(ctxTick.gs.battles, "tester") && getNpc(tr, ctxTick.gs, testCombatNpcId()).charStatus == CharBattle && !mapContains(ctxTick.gs.respawn, testCombatNpcId()), "tickBattlesWith leaked state on Err");
+    assertThat(tr, listAny(vecToList(ctxTick.out), (pr) -> match pr { (_, ErrorMsg(_)) -> true, _ -> false }), "tickBattlesWith did not emit ErrorMsg on Err")
+}
+
 pub def runAllTests(): Bool = {
     printLn("Running Tingfeng Sidra backend test suite...");
     match loadGameState("resources/scripts") {
@@ -1796,7 +1743,7 @@ pub def runAllTests(): Bool = {
             false
         },
         Ok(baseGs) -> {
-            let tr = TestRunner { passedCount: cellNew(0), failures: cellNew(Nil) };
+            let tr = TestRunner { passedCount: cell 0, failures: cell Nil };
             runTest(tr, "World referential & progression validation", (r) -> testWorldValidation(r, baseGs));
             runTest(tr, "Foundation arts, character creation, Login JSON & derived stats", (r) -> testFoundationCreationAndStats(r, baseGs));
             runTest(tr, "Room occupancy, cross-map movement & MapOverviewMsg graph", (r) -> testMovementAndMapOverview(r, baseGs));
@@ -1805,13 +1752,14 @@ pub def runAllTests(): Bool = {
             runTest(tr, "Progression formulas, training queue, insight & internal art differentiation", (r) -> testProgressionAndTraining(r, baseGs));
             runTest(tr, "Weiyuan chapter narrative pacing & player-isolated story battles", (r) -> testWeiyuanAndStoryIsolation(r, baseGs));
             runTest(tr, "Teacher flags, room variants, repeatable jobs, shop/equipment & v6 saves", (r) -> testKaifengRegionalAndEconomy(r, baseGs));
+            runTest(tr, "Atomic PlayerTx rollback (zero state/out/rng pollution on Err)", (r) -> testAtomicTxRollback(r, baseGs));
             runTest(tr, "Live WebSocket + Actor Hub loopback protocol & persistence", (r) -> testWebSocketActorHubLoopback(r, baseGs));
             runTest(tr, "Auth password verification, session token persistence & stale disconnect guard", (r) -> testAuthSessionAndPersistence(r, baseGs));
             runTest(tr, "SQLite WAL schema, legacy JSON auto-import & PersistActor coalescing", (r) -> testSqlitePersistenceAndPersistActor(r, baseGs));
 
-            let failCount = listLen(cellGet(tr.failures));
+            let failCount = listLen(@tr.failures);
             if (failCount == 0) {
-                printLn("All tests passed (" + intToStr(cellGet(tr.passedCount)) + " suites, 0 failures)");
+                printLn("All tests passed (" + intToStr(@tr.passedCount) + " suites, 0 failures)");
                 true
             } else {
                 printLn("FAILED: " + intToStr(failCount) + " assertion(s) failed");

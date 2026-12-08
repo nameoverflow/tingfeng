@@ -4,28 +4,28 @@ use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.list.{listRev, listMap}
 use std.str.intToStr
-use std.map.{Map, Hash, mapNew, mapGet, mapContains, mapInsert, mapEntries, mapLen}
-use std.vec.vecToList
+use std.hash.Hash
+use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapEntries, mapLen}
 use std.codec.{
-    Value, VArr, DecodeErr, makeErr, Encode, encode, object, array, (:=),
+    Value, VArr, VObj, DecodeErr, makeErr, Encode, encode, (:=),
     Decoder, run, (<|>), value, int, float, str, list, at, atOr, tagged
 }
 use fp.{
     Semigroup, (<+>), Monoid, empty, foldMapList, Set, mapFromList, mapUnionLeft,
     mapEntriesSortedBy, mapEntriesSortedStr, mapValuesList, setFromList, setToSortedStrList,
-    asObj, reqField, optField, defField, reqStr, reqInt, reqFloat, optStr, optInt,
+    asObj, decoderFrom, reqField, optField, defField, reqStr, reqInt, reqFloat, optStr, optInt,
     defStr, defInt, defFloat, defBool, defList, minInt, maxInt, clampInt, floorDiv,
-    optOr, listMaxInt, listFilterMap, listConcatMap, strToLowerAscii, listForEach
+    optOr, listMaxInt, listFilterMap, listConcatMap, strToLowerAscii
 }
 use config.Configurable
 
 pub def mapD(f: a -> b): Decoder a -> Decoder b = (dec) -> std.codec.map(f, dec)
 
-pub def decodePos(): Decoder (Int, Int) = Decoder((v) -> match v {
+pub def decodePos(): Decoder (Int, Int) = decoderFrom((v) -> match v {
     VArr(Cons(a, Cons(b, Nil))) -> Ok((run(int, a)?, run(int, b)?)),
     _ -> Err(makeErr("$", "expected [x, y] coordinate pair")),
 })
-pub def encodePos(p: (Int, Int)): Value = match p { (x, y) -> array([encode(x), encode(y)]) }
+pub def encodePos(p: (Int, Int)): Value = match p { (x, y) -> VArr([encode(x), encode(y)]) }
 
 def decodeObjPairs(fields: List (String, Value), keyParse: String -> Result k String, valDec: Decoder v, acc: List (k, v)): Result (List (k, v)) DecodeErr = match fields {
     Nil -> Ok(listRev(acc)),
@@ -38,19 +38,19 @@ def decodeObjPairs(fields: List (String, Value), keyParse: String -> Result k St
     },
 }
 
-pub def decodeTypedMap(keyParse, valDec): forall k v. (Hash k) => (String -> Result k String, Decoder v) -> Decoder (Map k v) =
-    Decoder((v) -> Ok(mapFromList(decodeObjPairs(asObj(v)?, keyParse, valDec, Nil)?)))
+pub def (Hash k) => decodeTypedMap(keyParse: String -> Result k String, valDec: Decoder v): Decoder (Map k v) =
+    decoderFrom((v) -> Ok(mapFromList(decodeObjPairs(asObj(v)?, keyParse, valDec, Nil)?)))
 pub def decodeStrMap(valDec: Decoder v): Decoder (Map String v) = decodeTypedMap((k) -> Ok(k), valDec)
 
 pub def encodeTypedMapSorted(cmp: (k, k) -> Int, keyToStr: k -> String, valEnc: v -> Value, m: Map k v): Value =
-    object(listMap(mapEntriesSortedBy(m, cmp), (p) -> match p { (k, v) -> (keyToStr(k), valEnc(v)) }))
-pub def encodeStrMap(m): forall v. (Encode v) => Map String v -> Value =
-    object(listMap(mapEntriesSortedStr(m), (p) -> match p { (k, v) -> (k, encode(v)) }))
+    VObj(listMap(mapEntriesSortedBy(m, cmp), (p) -> match p { (k, v) -> (keyToStr(k), valEnc(v)) }))
+pub def (Encode v) => encodeStrMap(m: Map String v): Value =
+    VObj(listMap(mapEntriesSortedStr(m), (p) -> match p { (k, v) -> (k, encode(v)) }))
 
-pub def decodeSet(elemDec): forall a. (Hash a) => Decoder a -> Decoder (Set a) = std.codec.map((xs) -> setFromList(xs), list(elemDec))
+pub def (Hash a) => decodeSet(elemDec: Decoder a): Decoder (Set a) = std.codec.map((xs) -> setFromList(xs), list(elemDec))
 pub def encodeStrSet(s: Set String): Value = encode(setToSortedStrList(s))
 
-pub def decodeEnum(label: String, parse: String -> Option a): Decoder a = Decoder((v) -> {
+pub def decodeEnum(label: String, parse: String -> Option a): Decoder a = decoderFrom((v) -> {
     let s = run(str, v)?;
     match parse(s) { Some(x) -> Ok(x), None -> Err(makeErr("$", "Invalid " + label + ": " + s)) }
 })
@@ -123,7 +123,7 @@ pub data ItemUse {
 }
 
 pub def decodeItemUse(): Decoder ItemUse = tagged("type", [
-    ("learn_art", Decoder((v) -> {
+    ("learn_art", decoderFrom((v) -> {
         let fs = asObj(v)?;
         Ok(LearnArtUse {
             itemUseArt: reqStr(fs, "art")?, itemUseLevel: defInt(fs, "level", 1)?, itemUseMinLevel: defInt(fs, "min_level", 1)?,
@@ -131,14 +131,14 @@ pub def decodeItemUse(): Decoder ItemUse = tagged("type", [
             itemUseConsume: defBool(fs, "consume", false)?, itemUseMessage: optStr(fs, "message")?, itemUseRepeatMessage: optStr(fs, "repeat_message")?,
         })
     })),
-    ("medicine", Decoder((v) -> {
+    ("medicine", decoderFrom((v) -> {
         let fs = asObj(v)?;
         Ok(MedicineUse(ItemMedicine {
             medicineHp: defInt(fs, "hp", 0)?, medicineQi: defInt(fs, "qi", 0)?, medicineJing: defInt(fs, "jing", 0)?,
             medicineCureInjury: defInt(fs, "cure_injury", 0)?, medicineConsume: defBool(fs, "consume", true)?, medicineMessage: optStr(fs, "message")?,
         }))
     })),
-    ("equip", Decoder((v) -> {
+    ("equip", decoderFrom((v) -> {
         let fs = asObj(v)?;
         Ok(EquipUse(ItemEquip {
             equipSlot: reqField(fs, "slot", decodeEquipSlot())?, equipWeaponKind: optField(fs, "weapon_kind", decodeWeaponKind())?,
@@ -158,7 +158,7 @@ pub def itemSellPrice(it: Item): Int =
         Some(p) -> maxInt(0, p),
         None -> if (it.itemValue <= 0) 0 else maxInt(1, floorDiv(it.itemValue, 2)),
     }
-pub def decodeItem(): Decoder Item = Decoder((v) -> {
+pub def decodeItem(): Decoder Item = decoderFrom((v) -> {
     let fs = asObj(v)?;
     let val = defInt(fs, "value", 0)?;
     let spOpt = optInt(fs, "sell_price")?;
@@ -177,7 +177,7 @@ pub def effectTypeToText(et: EffectType): String = match et { DoT -> "dot", HoT 
 pub def decodeEffectType(): Decoder EffectType = decodeEnum("EffectType", (s) -> match s { "dot" -> Some(DoT), "hot" -> Some(HoT), "buff" -> Some(Buff), "debuff" -> Some(DeBuff), _ -> None })
 
 pub data Effect { effectId: String, effectName: String, effectType: EffectType, effectDesc: String }
-pub def decodeEffect(): Decoder Effect = Decoder((v) -> {
+pub def decodeEffect(): Decoder Effect = decoderFrom((v) -> {
     let fs = asObj(v)?;
     Ok(Effect { effectId: reqStr(fs, "id")?, effectName: reqStr(fs, "name")?, effectType: reqField(fs, "type", decodeEffectType())?, effectDesc: reqStr(fs, "desc")? })
 })
@@ -186,7 +186,7 @@ instance Configurable Effect { def configId(e) = e.effectId; def configDecoder()
 pub data ActiveEffect { activeEffectDef: String, activeEffectRemaining: Float, activeEffectValue: Int }
 
 pub data CombatActionTiming { combatActionTimingId: String, combatActionTimingLockMs: Int, combatActionTimingApproachMs: Int, combatActionTimingHitShares: List Float }
-pub def decodeCombatActionTiming(): Decoder CombatActionTiming = Decoder((v) -> {
+pub def decodeCombatActionTiming(): Decoder CombatActionTiming = decoderFrom((v) -> {
     let fs = asObj(v)?;
     let rawShares = defList(fs, "hits", atOr("share", float, 1.0))?;
     Ok(CombatActionTiming {
@@ -204,17 +204,17 @@ pub def decodeActiveSkillTarget(): Decoder ActiveSkillTarget = decodeEnum("Activ
 })
 
 pub data AnimationRef { animationRefAction: String, animationRefTags: List String, animationRefParams: Option Value }
-pub def decodeAnimationRef(): Decoder AnimationRef = Decoder((v) -> {
+pub def decodeAnimationRef(): Decoder AnimationRef = decoderFrom((v) -> {
     let fs = asObj(v)?;
     Ok(AnimationRef { animationRefAction: reqStr(fs, "action")?, animationRefTags: defList(fs, "tags", str)?, animationRefParams: optField(fs, "params", value)? })
 })
 
 pub data CombatVisualHint { combatVisualActionId: String, combatVisualTags: List String, combatVisualDurationMs: Option Int, combatVisualParams: Option Value }
 instance Encode CombatVisualHint {
-    def encode(v) = object(["actionId" := v.combatVisualActionId, "tags" := v.combatVisualTags, "durationMs" := v.combatVisualDurationMs, "params" := v.combatVisualParams])
+    def encode(v) = VObj(["actionId" := v.combatVisualActionId, "tags" := v.combatVisualTags, "durationMs" := v.combatVisualDurationMs, "params" := v.combatVisualParams])
 }
 
-def decodeSkillEffectEntry(): Decoder (String, Float, Int) = Decoder((v) -> {
+def decodeSkillEffectEntry(): Decoder (String, Float, Int) = decoderFrom((v) -> {
     let fs = asObj(v)?; Ok((defStr(fs, "id", "")?, defFloat(fs, "duration", 0.0)?, defInt(fs, "value", 0)?))
 })
 
@@ -225,9 +225,9 @@ pub data ActiveSkill {
     activeSkillHeal: Option Int, activeSkillDamage: Option Int, activeSkillCleanse: List EffectType,
     activeSkillAnimation: AnimationRef, activeSkillEffSelf: List (String, Float, Int), activeSkillEffTarget: List (String, Float, Int),
 }
-pub def decodeActiveSkill(): Decoder ActiveSkill = Decoder((v) -> {
+pub def decodeActiveSkill(): Decoder ActiveSkill = decoderFrom((v) -> {
     let fs = asObj(v)?;
-    let (effS, effT) = reqField(fs, "effect", Decoder((ev) -> {
+    let (effS, effT) = reqField(fs, "effect", decoderFrom((ev) -> {
         let efs = asObj(ev)?; Ok((defList(efs, "self", decodeSkillEffectEntry())?, defList(efs, "target", decodeSkillEffectEntry())?))
     }))?;
     Ok(ActiveSkill {
@@ -245,7 +245,7 @@ pub data AttackMove {
     attackMoveId: String, attackMoveName: String, attackMoveDesc: String, attackMoveMsg: String,
     attackMoveUnlockLevel: Int, attackMoveDamage: Int, attackMoveAnimation: AnimationRef,
 }
-pub def decodeAttackMove(): Decoder AttackMove = Decoder((v) -> {
+pub def decodeAttackMove(): Decoder AttackMove = decoderFrom((v) -> {
     let fs = asObj(v)?;
     Ok(AttackMove {
         attackMoveId: reqStr(fs, "id")?, attackMoveName: reqStr(fs, "name")?, attackMoveDesc: reqStr(fs, "desc")?,
@@ -270,7 +270,7 @@ pub def decodeArtType(): Decoder ArtType = decodeEnum("ArtType in MartialArt", a
 instance Encode ArtType { def encode(t) = encode(artTypeToText(t)) }
 
 pub data ArtRequirement { artRequirementArt: String, artRequirementLevel: Int }
-pub def decodeArtRequirement(): Decoder ArtRequirement = Decoder((v) -> {
+pub def decodeArtRequirement(): Decoder ArtRequirement = decoderFrom((v) -> {
     let fs = asObj(v)?; Ok(ArtRequirement { artRequirementArt: reqStr(fs, "art")?, artRequirementLevel: reqInt(fs, "level")? })
 })
 
@@ -283,7 +283,7 @@ pub data MartialArt {
     artFoundation: Option String, artRequires: List ArtRequirement, artMaxLevel: Int,
     artResearchFrom: Int, artAttackMoves: List AttackMove, artActiveSkills: List ActiveSkill,
 }
-pub def decodeMartialArt(): Decoder MartialArt = Decoder((v) -> {
+pub def decodeMartialArt(): Decoder MartialArt = decoderFrom((v) -> {
     let fs = asObj(v)?; let maxL = defInt(fs, "max_level", 100)?;
     Ok(MartialArt {
         artId: reqStr(fs, "id")?, artType: reqField(fs, "type", decodeArtType())?, artTier: defField(fs, "tier", decodeArtTier(), EntryTier)?,
@@ -296,10 +296,10 @@ pub def decodeMartialArt(): Decoder MartialArt = Decoder((v) -> {
 instance Configurable MartialArt { def configId(a) = a.artId; def configDecoder() = decodeMartialArt() }
 
 pub data ArtEntity { artDef: String, artLevel: Int, artProgress: Int }
-pub def decodeArtEntity(): Decoder ArtEntity = Decoder((v) -> {
+pub def decodeArtEntity(): Decoder ArtEntity = decoderFrom((v) -> {
     let fs = asObj(v)?; Ok(ArtEntity { artDef: reqStr(fs, "id")?, artLevel: reqInt(fs, "level")?, artProgress: defInt(fs, "progress", 0)? })
 })
-instance Encode ArtEntity { def encode(a) = object(["id" := a.artDef, "level" := a.artLevel, "progress" := a.artProgress]) }
+instance Encode ArtEntity { def encode(a) = VObj(["id" := a.artDef, "level" := a.artLevel, "progress" := a.artProgress]) }
 
 pub data CharAction : Eq { Attacking, Dialogue, Sparring }
 pub def charActionRank(a: CharAction): Int = match a { Attacking -> 0, Dialogue -> 1, Sparring -> 2 }
@@ -328,7 +328,7 @@ pub def legacyInnateAttrs(ls: Option Int, la: Option Int, lv: Option Int): Innat
     innateVitality: match lv { Some(x) -> clampLegacyInnateScore(x), None -> 18 },
 }
 
-pub def decodeInnateAttrs(): Decoder InnateAttrs = Decoder((v) -> {
+pub def decodeInnateAttrs(): Decoder InnateAttrs = decoderFrom((v) -> {
     let fs = asObj(v)?;
     Ok(InnateAttrs {
         innateStrength: clampInnateScore(reqInt(fs, "strength")?),
@@ -336,7 +336,7 @@ pub def decodeInnateAttrs(): Decoder InnateAttrs = Decoder((v) -> {
         innateVitality: clampInnateScore(reqInt(fs, "vitality")?),
     })
 })
-instance Encode InnateAttrs { def encode(ia) = object(["strength" := ia.innateStrength, "agility" := ia.innateAgility, "vitality" := ia.innateVitality]) }
+instance Encode InnateAttrs { def encode(ia) = VObj(["strength" := ia.innateStrength, "agility" := ia.innateAgility, "vitality" := ia.innateVitality]) }
 
 pub def appearanceDescription(score: Int): String = match clampAppearanceScore(score) {
     0 -> "面貌残破，令人不敢细看", 1 -> "形貌粗陋，眉眼多有乖戾", 2 -> "容色黯淡，不易令人记住",
@@ -350,13 +350,13 @@ pub def appearancePortraitKey(score: Int): String = {
 }
 
 pub data TeachRequirement { teachRequiresFlag: String, teachRefusal: String, teachForbidFlags: List String, teachForbidRefusal: Option String }
-pub def decodeTeachRequirement(): Decoder TeachRequirement = Decoder((v) -> {
+pub def decodeTeachRequirement(): Decoder TeachRequirement = decoderFrom((v) -> {
     let fs = asObj(v)?;
     Ok(TeachRequirement { teachRequiresFlag: reqStr(fs, "flag")?, teachRefusal: reqStr(fs, "refusal")?, teachForbidFlags: defList(fs, "forbid_flags", str)?, teachForbidRefusal: optStr(fs, "forbid_refusal")? })
 })
 
 pub data DropItemEntry { dropItemId: String, dropChance: Int, dropMin: Int, dropMax: Int }
-pub def decodeDropItemEntry(): Decoder DropItemEntry = Decoder((v) -> {
+pub def decodeDropItemEntry(): Decoder DropItemEntry = decoderFrom((v) -> {
     let fs = asObj(v)?;
     let mn = defInt(fs, "min", 1)?;
     Ok(DropItemEntry {
@@ -365,7 +365,7 @@ pub def decodeDropItemEntry(): Decoder DropItemEntry = Decoder((v) -> {
     })
 })
 pub data CharDrops { dropsMoneyMin: Int, dropsMoneyMax: Int, dropsItems: List DropItemEntry }
-pub def decodeCharDrops(): Decoder CharDrops = Decoder((v) -> {
+pub def decodeCharDrops(): Decoder CharDrops = decoderFrom((v) -> {
     let fs = asObj(v)?;
     let (mMin, mMax) = optOr(optField(fs, "money", decodePos())?, (0, 0));
     Ok(CharDrops { dropsMoneyMin: mMin, dropsMoneyMax: mMax, dropsItems: defList(fs, "items", decodeDropItemEntry())? })
@@ -385,34 +385,22 @@ pub data Character {
     charArt: Map ArtType (List ArtEntity), charStatus: CharStatus, charNpc: CharNpcConfig,
 }
 
-pub def charWithVitals(c: Character, v: CharVitals): Character = Character {
-    charId: c.charId, charProfile: c.charProfile, charVitals: v, charInnate: c.charInnate,
-    charEquipped: c.charEquipped, charEnabled: c.charEnabled, charArt: c.charArt, charStatus: c.charStatus, charNpc: c.charNpc,
-}
-pub def charWithHp(c: Character, hp: Int): Character = { let v = c.charVitals; charWithVitals(c, CharVitals { charHP: hp, charMaxHP: v.charMaxHP, charQi: v.charQi, charMaxQi: v.charMaxQi, charJing: v.charJing }) }
-pub def charWithQi(c: Character, qi: Int): Character = { let v = c.charVitals; charWithVitals(c, CharVitals { charHP: v.charHP, charMaxHP: v.charMaxHP, charQi: qi, charMaxQi: v.charMaxQi, charJing: v.charJing }) }
-pub def charWithJing(c: Character, jing: Int): Character = { let v = c.charVitals; charWithVitals(c, CharVitals { charHP: v.charHP, charMaxHP: v.charMaxHP, charQi: v.charQi, charMaxQi: v.charMaxQi, charJing: jing }) }
-pub def charWithStatus(c: Character, st: CharStatus): Character = Character {
-    charId: c.charId, charProfile: c.charProfile, charVitals: c.charVitals, charInnate: c.charInnate,
-    charEquipped: c.charEquipped, charEnabled: c.charEnabled, charArt: c.charArt, charStatus: st, charNpc: c.charNpc,
-}
-
 pub def decodeEnabledArtMap(): Decoder (Map ArtType ArtEntity) = decodeTypedMap(parseArtTypeKey, decodeArtEntity())
 
-pub def decodeCharacter(): Decoder Character = Decoder((v) -> {
+pub def decodeCharacter(): Decoder Character = decoderFrom((v) -> {
     let fs = asObj(v)?;
-    let (pg, pa) = optOr(optField(fs, "profile", Decoder((pv) -> {
+    let (pg, pa) = optOr(optField(fs, "profile", decoderFrom((pv) -> {
         let pfs = asObj(pv)?;
         Ok((defField(pfs, "gender", decodeGender(), UnknownGender)?, clampAppearanceScore(defInt(pfs, "appearance", defaultAppearanceScore())?)))
     }))?, (UnknownGender, defaultAppearanceScore()));
-    let (vitals, innate) = reqField(fs, "attr", Decoder((av) -> {
+    let (vitals, innate) = reqField(fs, "attr", decoderFrom((av) -> {
         let afs = asObj(av)?; let hp = reqInt(afs, "hp")?; let _ = defFloat(afs, "qi_regen", 0.0)?;
         let inn = optOr(optField(afs, "innate", decodeInnateAttrs())?, legacyInnateAttrs(optInt(afs, "str")?, optInt(afs, "agi")?, optInt(afs, "vit")?));
         Ok((CharVitals { charHP: hp, charMaxHP: optOr(optInt(afs, "max_hp")?, hp), charQi: defInt(afs, "qi", 0)?, charMaxQi: defInt(afs, "max_qi", 0)?, charJing: defInt(afs, "jing", defaultJing())? }, inn))
     }))?;
     let prep = defField(fs, "prepared", decodeEnabledArtMap(), mapNew())?;
     let enab = defField(fs, "enabled", decodeEnabledArtMap(), mapNew())?;
-    let fixedRew = optField(fs, "reward", Decoder((rv) -> { let rfs = asObj(rv)?; Ok((defInt(rfs, "combat_exp", 0)?, defInt(rfs, "potential", 0)?)) }))?;
+    let fixedRew = optField(fs, "reward", decoderFrom((rv) -> { let rfs = asObj(rv)?; Ok((defInt(rfs, "combat_exp", 0)?, defInt(rfs, "potential", 0)?)) }))?;
     let shopMap = defField(fs, "shop", decodeStrMap(int), mapNew())?;
     Ok(Character {
         charId: reqStr(fs, "id")?,
@@ -442,17 +430,12 @@ pub data Player {
     playerStatus: PlayerStatus, playerInventory: Map String Int, playerMoney: Int,
     playerPotential: Int, playerCombatExp: Int, playerCharacter: Character,
 }
-pub def playerWithChar(p: Player, ch: Character): Player = Player { playerId: p.playerId, playerPosition: p.playerPosition, playerConcurrency: p.playerConcurrency, playerStatus: p.playerStatus, playerInventory: p.playerInventory, playerMoney: p.playerMoney, playerPotential: p.playerPotential, playerCombatExp: p.playerCombatExp, playerCharacter: ch }
-pub def playerWithPos(p: Player, pos: (String, (Int, Int))): Player = Player { playerId: p.playerId, playerPosition: pos, playerConcurrency: p.playerConcurrency, playerStatus: p.playerStatus, playerInventory: p.playerInventory, playerMoney: p.playerMoney, playerPotential: p.playerPotential, playerCombatExp: p.playerCombatExp, playerCharacter: p.playerCharacter }
-pub def playerWithStatus(p: Player, st: PlayerStatus): Player = Player { playerId: p.playerId, playerPosition: p.playerPosition, playerConcurrency: p.playerConcurrency, playerStatus: st, playerInventory: p.playerInventory, playerMoney: p.playerMoney, playerPotential: p.playerPotential, playerCombatExp: p.playerCombatExp, playerCharacter: p.playerCharacter }
-pub def playerWithMoney(p: Player, money: Int): Player = Player { playerId: p.playerId, playerPosition: p.playerPosition, playerConcurrency: p.playerConcurrency, playerStatus: p.playerStatus, playerInventory: p.playerInventory, playerMoney: money, playerPotential: p.playerPotential, playerCombatExp: p.playerCombatExp, playerCharacter: p.playerCharacter }
-pub def playerWithGrowth(p: Player, combatExp: Int, potential: Int): Player = Player { playerId: p.playerId, playerPosition: p.playerPosition, playerConcurrency: p.playerConcurrency, playerStatus: p.playerStatus, playerInventory: p.playerInventory, playerMoney: p.playerMoney, playerPotential: potential, playerCombatExp: combatExp, playerCharacter: p.playerCharacter }
 
-pub def decodePlayerPosPair(): Decoder (String, (Int, Int)) = Decoder((v) -> match v {
+pub def decodePlayerPosPair(): Decoder (String, (Int, Int)) = decoderFrom((v) -> match v {
     VArr(Cons(mVal, Cons(pVal, Nil))) -> Ok((run(str, mVal)?, run(decodePos(), pVal)?)),
     _ -> Err(makeErr("$", "expected [mapId, [x, y]] player position")),
 })
-pub def decodePlayer(): Decoder Player = Decoder((v) -> {
+pub def decodePlayer(): Decoder Player = decoderFrom((v) -> {
     let fs = asObj(v)?;
     Ok(Player {
         playerId: reqStr(fs, "id")?, playerPosition: reqField(fs, "position", decodePlayerPosPair())?,
@@ -587,13 +570,13 @@ pub def decodeDirection(): Decoder Direction = decodeEnum("direction", direction
 instance Encode Direction { def encode(d) = encode(directionToText(d)) }
 
 pub data RoomRef { roomRefMapId: String, roomRefPos: (Int, Int) }
-def decodeRoomExitRef(): Decoder RoomRef = Decoder((v) -> match asObj(v) {
+def decodeRoomExitRef(): Decoder RoomRef = decoderFrom((v) -> match asObj(v) {
     Ok(fs) -> Ok(RoomRef { roomRefMapId: reqStr(fs, "map")?, roomRefPos: reqField(fs, "position", decodePos())? }),
     Err(_) -> Ok(RoomRef { roomRefMapId: "", roomRefPos: run(decodePos(), v)? }),
 })
 
 pub data RoomInsight { roomInsightArts: List ArtType, roomInsightBonus: Int, roomInsightJingDiscount: Int, roomInsightNote: Option String }
-pub def decodeRoomInsight(): Decoder RoomInsight = Decoder((v) -> {
+pub def decodeRoomInsight(): Decoder RoomInsight = decoderFrom((v) -> {
     let fs = asObj(v)?;
     Ok(RoomInsight { roomInsightArts: defList(fs, "arts", decodeArtType())?, roomInsightBonus: defInt(fs, "bonus", 0)?, roomInsightJingDiscount: defInt(fs, "jing_discount", 0)?, roomInsightNote: optStr(fs, "note")? })
 })
@@ -603,9 +586,9 @@ pub data Room {
     roomKind: String, roomRest: Bool, roomInsight: Option RoomInsight, roomScript: Option String,
     roomExits: Map Direction RoomRef, roomChar: List String, roomPlayer: Set String,
 }
-pub def decodeRoom(): Decoder Room = Decoder((v) -> {
+pub def decodeRoom(): Decoder Room = decoderFrom((v) -> {
     let fs = asObj(v)?;
-    let variantDec = Decoder((vv) -> { let vfs = asObj(vv)?; Ok((reqStr(vfs, "flag")?, reqStr(vfs, "desc")?)) });
+    let variantDec = decoderFrom((vv) -> { let vfs = asObj(vv)?; Ok((reqStr(vfs, "flag")?, reqStr(vfs, "desc")?)) });
     Ok(Room {
         roomId: reqStr(fs, "id")?, roomPos: reqField(fs, "position", decodePos())?, roomName: reqStr(fs, "name")?,
         roomDesc: reqStr(fs, "desc")?, roomDescVariants: defList(fs, "desc_variants", variantDec)?,
@@ -618,12 +601,12 @@ pub def decodeRoom(): Decoder Room = Decoder((v) -> {
 
 pub data GameMap { mapId: String, mapName: String, mapDesc: String, mapRooms: Map (Int, Int) Room }
 def resolveRoomLocalExits(targetMapId: String, room: Room): Room = {
-    listForEach(vecToList(mapEntries(room.roomExits)), (p) -> match p {
-        (dir, ref) -> if (strLen(ref.roomRefMapId) == 0) mapInsert(room.roomExits, dir, RoomRef { roomRefMapId: targetMapId, roomRefPos: ref.roomRefPos }),
-    });
+    for (dir, ref) in mapEntries(room.roomExits) {
+        if (strLen(ref.roomRefMapId) == 0) mapInsert(room.roomExits, dir, RoomRef { ..ref, roomRefMapId: targetMapId })
+    };
     room
 }
-pub def decodeGameMap(): Decoder GameMap = Decoder((v) -> {
+pub def decodeGameMap(): Decoder GameMap = decoderFrom((v) -> {
     let fs = asObj(v)?; let id = reqStr(fs, "id")?;
     let pairs = listMap(reqField(fs, "rooms", list(decodeRoom()))?, (r) -> { let r2 = resolveRoomLocalExits(id, r); (r2.roomPos, r2) });
     Ok(GameMap { mapId: id, mapName: reqStr(fs, "name")?, mapDesc: reqStr(fs, "desc")?, mapRooms: mapFromList(pairs) })

@@ -5,11 +5,11 @@ use std.option.{Option, Some, None}
 use std.result.{Result, Ok}
 use std.map.Map
 use std.codec.{
-    Value, DecodeErr, Encode, encode, object, array, (:=), i64Val,
+    Value, VInt, VArr, VObj, DecodeErr, Encode, encode, (:=),
     Decoder, (|>), (<|>), succeed, int, str, oneOf, at, req, opt, withDefault, tagged
 }
 use json.{toJson, decodeString}
-use fp.{asObj, optField, reqStr, optStr, defStr, defBool}
+use fp.{asObj, decoderFrom, optField, reqStr, optStr, defStr, defBool}
 use entity.{EquipSlot, decodeEquipSlot, ArtType, decodeArtType, Direction, decodeDirection, CombatVisualHint, mapD, encodePos, encodeStrMap}
 use creation.{CharacterCreationChoice, decodeCharacterCreationChoice, CharacterCreationConfig}
 
@@ -58,7 +58,7 @@ pub data NetEvent {
 
 pub def decodeNetEvent(): Decoder NetEvent = tagged("tag", [
     ("RequestCharacterCreationConfig", succeed(RequestCharacterCreationConfig)),
-    ("Login", Decoder((v) -> {
+    ("Login", decoderFrom((v) -> {
         let fs = asObj(v)?;
         Ok(Login {
             username: reqStr(fs, "username")?, password: defStr(fs, "password", "")?,
@@ -85,7 +85,7 @@ pub data ActiveSkillSummary {
     activeSkillSummaryReqStatusNames: List String, activeSkillSummaryDamage: Option Int, activeSkillSummaryHeal: Option Int,
 }
 instance Encode ActiveSkillSummary {
-    def encode(s) = object([
+    def encode(s) = VObj([
         "activeSkillSummaryId" := s.activeSkillSummaryId, "activeSkillSummaryName" := s.activeSkillSummaryName,
         "activeSkillSummaryDesc" := s.activeSkillSummaryDesc, "activeSkillSummaryCost" := s.activeSkillSummaryCost,
         "activeSkillSummaryApReq" := s.activeSkillSummaryApReq, "activeSkillSummaryUnlockLevel" := s.activeSkillSummaryUnlockLevel,
@@ -104,13 +104,13 @@ pub data ArtSummary {
     artSummaryResearchFrom: Int, artSummaryNextCombatExp: Int, artSummaryBlocker: Option String,
 }
 instance Encode ArtSummary {
-    def encode(a) = object([
+    def encode(a) = VObj([
         "artSummaryId" := a.artSummaryId, "artSummaryName" := a.artSummaryName,
         "artSummaryType" := a.artSummaryType, "artSummaryTier" := a.artSummaryTier,
         "artSummaryLevel" := a.artSummaryLevel, "artSummaryProgress" := a.artSummaryProgress,
         "artSummaryNextProgress" := a.artSummaryNextProgress, "artSummaryMaxLevel" := a.artSummaryMaxLevel,
         "artSummaryIsFoundation" := a.artSummaryIsFoundation, "artSummaryEnabled" := a.artSummaryEnabled,
-        "artSummaryFoundation" := a.artSummaryFoundation, "artSummaryRequirements" := array(a.artSummaryRequirements),
+        "artSummaryFoundation" := a.artSummaryFoundation, "artSummaryRequirements" := VArr(a.artSummaryRequirements),
         "artSummaryUnlockedAttackMoves" := a.artSummaryUnlockedAttackMoves,
         "artSummaryUnlockedActiveSkills" := a.artSummaryUnlockedActiveSkills,
         "artSummaryNextUnlocks" := a.artSummaryNextUnlocks, "artSummaryResearchFrom" := a.artSummaryResearchFrom,
@@ -124,9 +124,9 @@ pub data BattleSnapshot {
     battleSnapshotActionLockRemaining: Float, battleSnapshotPendingActiveSkillId: Option String,
 }
 instance Encode BattleSnapshot {
-    def encode(b) = object([
+    def encode(b) = VObj([
         "battleSnapshotPlayer" := b.battleSnapshotPlayer, "battleSnapshotEnemy" := b.battleSnapshotEnemy,
-        "battleSnapshotActiveSkillCooldowns" := array(b.battleSnapshotActiveSkillCooldowns),
+        "battleSnapshotActiveSkillCooldowns" := VArr(b.battleSnapshotActiveSkillCooldowns),
         "battleSnapshotActiveSkills" := b.battleSnapshotActiveSkills,
         "battleSnapshotActionLockRemaining" := b.battleSnapshotActionLockRemaining,
         "battleSnapshotPendingActiveSkillId" := b.battleSnapshotPendingActiveSkillId,
@@ -139,10 +139,10 @@ pub data RoomCharacterSummary {
     roomCharacterSummaryShop: List Value, roomCharacterSummaryBuys: Bool,
 }
 instance Encode RoomCharacterSummary {
-    def encode(c) = object([
+    def encode(c) = VObj([
         "id" := c.roomCharacterSummaryId, "name" := c.roomCharacterSummaryName, "desc" := c.roomCharacterSummaryDesc,
-        "actions" := c.roomCharacterSummaryActions, "teaches" := array(c.roomCharacterSummaryTeaches),
-        "shop" := array(c.roomCharacterSummaryShop), "buys" := c.roomCharacterSummaryBuys,
+        "actions" := c.roomCharacterSummaryActions, "teaches" := VArr(c.roomCharacterSummaryTeaches),
+        "shop" := VArr(c.roomCharacterSummaryShop), "buys" := c.roomCharacterSummaryBuys,
     ])
 }
 
@@ -151,7 +151,7 @@ pub data RoomExitSummary {
     roomExitSummaryRoomId: String, roomExitSummaryRoomName: String, roomExitSummaryPosition: (Int, Int),
 }
 instance Encode RoomExitSummary {
-    def encode(e) = object([
+    def encode(e) = VObj([
         "direction" := e.roomExitSummaryDirection, "mapId" := e.roomExitSummaryMapId,
         "roomId" := e.roomExitSummaryRoomId, "roomName" := e.roomExitSummaryRoomName,
         "position" := encodePos(e.roomExitSummaryPosition),
@@ -162,7 +162,7 @@ pub data MapRoomSummary {
     mapRoomSummaryRoomId: String, mapRoomSummaryRoomName: String, mapRoomSummaryRoomKind: String, mapRoomSummaryPosition: (Int, Int),
 }
 instance Encode MapRoomSummary {
-    def encode(r) = object([
+    def encode(r) = VObj([
         "roomId" := r.mapRoomSummaryRoomId, "roomName" := r.mapRoomSummaryRoomName,
         "roomKind" := r.mapRoomSummaryRoomKind, "position" := encodePos(r.mapRoomSummaryPosition),
     ])
@@ -173,28 +173,28 @@ pub data MapOverviewSummary {
     mapOverviewSummaryCurrentPosition: (Int, Int), mapOverviewSummaryRooms: List MapRoomSummary, mapOverviewSummaryEdges: List Value,
 }
 instance Encode MapOverviewSummary {
-    def encode(m) = object([
+    def encode(m) = VObj([
         "mapId" := m.mapOverviewSummaryMapId, "mapName" := m.mapOverviewSummaryMapName,
         "currentPosition" := encodePos(m.mapOverviewSummaryCurrentPosition),
-        "rooms" := m.mapOverviewSummaryRooms, "edges" := array(m.mapOverviewSummaryEdges),
+        "rooms" := m.mapOverviewSummaryRooms, "edges" := VArr(m.mapOverviewSummaryEdges),
     ])
 }
 
 pub data SystemMessage { systemMessageKey: String, systemMessageParams: Map String String }
 instance Encode SystemMessage {
-    def encode(s) = object(["systemMessageKey" := s.systemMessageKey, "systemMessageParams" := encodeStrMap(s.systemMessageParams)])
+    def encode(s) = VObj(["systemMessageKey" := s.systemMessageKey, "systemMessageParams" := encodeStrMap(s.systemMessageParams)])
 }
 
 pub data ErrorSummary { errorSummaryCode: String, errorSummaryParams: Map String String }
 instance Encode ErrorSummary {
-    def encode(e) = object(["errorSummaryCode" := e.errorSummaryCode, "errorSummaryParams" := encodeStrMap(e.errorSummaryParams)])
+    def encode(e) = VObj(["errorSummaryCode" := e.errorSummaryCode, "errorSummaryParams" := encodeStrMap(e.errorSummaryParams)])
 }
 
 pub data CombatMessage { CombatScriptText(String), CombatEffectTick(String, String, String, Int) }
 instance Encode CombatMessage {
     def encode(m) = match m {
-        CombatScriptText(txt) -> object(["kind" := "script", "text" := txt]),
-        CombatEffectTick(effId, effName, effKind, amt) -> object(["kind" := "effect_tick", "effectId" := effId, "effectName" := effName, "effectKind" := effKind, "amount" := amt]),
+        CombatScriptText(txt) -> VObj(["kind" := "script", "text" := txt]),
+        CombatEffectTick(effId, effName, effKind, amt) -> VObj(["kind" := "effect_tick", "effectId" := effId, "effectName" := effName, "effectKind" := effKind, "amount" := amt]),
     }
 }
 
@@ -210,7 +210,7 @@ pub def combatResultText(r: CombatResult): String = match r {
 
 pub data CombatHitOutcome { combatHitResult: CombatResult, combatHitDamage: Option Int, combatHitHeal: Option Int }
 instance Encode CombatHitOutcome {
-    def encode(h) = object(["result" := combatResultText(h.combatHitResult), "damage" := h.combatHitDamage, "heal" := h.combatHitHeal])
+    def encode(h) = VObj(["result" := combatResultText(h.combatHitResult), "damage" := h.combatHitDamage, "heal" := h.combatHitHeal])
 }
 
 pub data CombatEvent {
@@ -219,7 +219,7 @@ pub data CombatEvent {
     combatEventResult: CombatResult, combatEventHits: List CombatHitOutcome, combatEventVisual: CombatVisualHint,
 }
 instance Encode CombatEvent {
-    def encode(e) = object([
+    def encode(e) = VObj([
         "kind" := combatEventKindText(e.combatEventKind), "actorName" := e.combatEventActorName,
         "targetName" := e.combatEventTargetName, "message" := e.combatEventMessage,
         "damage" := e.combatEventDamage, "heal" := e.combatEventHeal,
@@ -233,11 +233,11 @@ pub data ActiveSkillFailureReason {
 }
 instance Encode ActiveSkillFailureReason {
     def encode(r) = match r {
-        ActiveSkillNeedAp(reqAp, curAp) -> object(["reason" := "need_ap", "required" := reqAp, "current" := curAp]),
-        ActiveSkillNeedQi(reqQi, curQi) -> object(["reason" := "need_qi", "required" := reqQi, "current" := curQi]),
-        ActiveSkillOnCooldown(rem) -> object(["reason" := "cooldown", "remaining" := rem]),
-        ActiveSkillMissingStatus(missing) -> object(["reason" := "missing_status", "statuses" := missing]),
-        ActiveSkillUnavailable(sid) -> object(["reason" := "unavailable", "activeSkillId" := sid]),
+        ActiveSkillNeedAp(reqAp, curAp) -> VObj(["reason" := "need_ap", "required" := reqAp, "current" := curAp]),
+        ActiveSkillNeedQi(reqQi, curQi) -> VObj(["reason" := "need_qi", "required" := reqQi, "current" := curQi]),
+        ActiveSkillOnCooldown(rem) -> VObj(["reason" := "cooldown", "remaining" := rem]),
+        ActiveSkillMissingStatus(missing) -> VObj(["reason" := "missing_status", "statuses" := missing]),
+        ActiveSkillUnavailable(sid) -> VObj(["reason" := "unavailable", "activeSkillId" := sid]),
     }
 }
 
@@ -270,34 +270,34 @@ pub data ActionResp {
     ErrorMsg(ErrorSummary),
 }
 
-def taggedEnvelope(tag: String, contents: Value): Value = object(["tag" := tag, "contents" := contents])
+def taggedEnvelope(tag: String, contents: Value): Value = VObj(["tag" := tag, "contents" := contents])
 
 instance Encode ActionResp {
     def encode(r) = match r {
         MoveMsg(dst) -> taggedEnvelope("MoveMsg", encode(dst)),
-        ViewMsg(rName, rDesc, chars, exits) -> taggedEnvelope("ViewMsg", array([encode(rName), encode(rDesc), encode(chars), encode(exits)])),
+        ViewMsg(rName, rDesc, chars, exits) -> taggedEnvelope("ViewMsg", VArr([encode(rName), encode(rDesc), encode(chars), encode(exits)])),
         MapOverviewMsg(ov) -> taggedEnvelope("MapOverviewMsg", encode(ov)),
-        AttackMsg(atk, defName) -> taggedEnvelope("AttackMsg", array([encode(atk), encode(defName)])),
+        AttackMsg(atk, defName) -> taggedEnvelope("AttackMsg", VArr([encode(atk), encode(defName)])),
         CombatEventMsg(ev) -> taggedEnvelope("CombatEventMsg", encode(ev)),
-        CombatSettlementMsg(atk, defName, win) -> taggedEnvelope("CombatSettlementMsg", array([encode(atk), encode(defName), encode(win)])),
-        UseItemMsg(who, txt) -> taggedEnvelope("UseItemMsg", array([encode(who), encode(txt)])),
-        SayMsg(who, txt) -> taggedEnvelope("SayMsg", array([encode(who), encode(txt)])),
-        DialogueMsg(who, txt) -> taggedEnvelope("DialogueMsg", array([encode(who), encode(txt)])),
+        CombatSettlementMsg(atk, defName, win) -> taggedEnvelope("CombatSettlementMsg", VArr([encode(atk), encode(defName), encode(win)])),
+        UseItemMsg(who, txt) -> taggedEnvelope("UseItemMsg", VArr([encode(who), encode(txt)])),
+        SayMsg(who, txt) -> taggedEnvelope("SayMsg", VArr([encode(who), encode(txt)])),
+        DialogueMsg(who, txt) -> taggedEnvelope("DialogueMsg", VArr([encode(who), encode(txt)])),
         PlayerStatsMsg(st) -> taggedEnvelope("PlayerStatsMsg", st),
         ActiveSkillFailureMsg(reason) -> taggedEnvelope("ActiveSkillFailureMsg", encode(reason)),
         BattleStateMsg(snap) -> taggedEnvelope("BattleStateMsg", encode(snap)),
-        StoryMsg(speaker, txt) -> taggedEnvelope("StoryMsg", array([encode(speaker), encode(txt)])),
+        StoryMsg(speaker, txt) -> taggedEnvelope("StoryMsg", VArr([encode(speaker), encode(txt)])),
         StorySequenceMsg(active) -> taggedEnvelope("StorySequenceMsg", encode(active)),
         StoryDelayMsg(ms) -> taggedEnvelope("StoryDelayMsg", encode(ms)),
-        StoryTransitionMsg(txt, ms) -> taggedEnvelope("StoryTransitionMsg", array([encode(txt), encode(ms)])),
-        QuestLogMsg(entries) -> taggedEnvelope("QuestLogMsg", array(entries)),
-        InventoryMsg(money, items) -> taggedEnvelope("InventoryMsg", array([encode(money), array(items)])),
+        StoryTransitionMsg(txt, ms) -> taggedEnvelope("StoryTransitionMsg", VArr([encode(txt), encode(ms)])),
+        QuestLogMsg(entries) -> taggedEnvelope("QuestLogMsg", VArr(entries)),
+        InventoryMsg(money, items) -> taggedEnvelope("InventoryMsg", VArr([encode(money), VArr(items)])),
         ArtsMsg(arts) -> taggedEnvelope("ArtsMsg", encode(arts)),
-        RewardMsg(rewards) -> taggedEnvelope("RewardMsg", array(rewards)),
+        RewardMsg(rewards) -> taggedEnvelope("RewardMsg", VArr(rewards)),
         CharacterCreationConfigMsg(cfg) -> taggedEnvelope("CharacterCreationConfigMsg", encode(cfg)),
-        AuthSessionMsg(user, tok, expMs) -> taggedEnvelope("AuthSessionMsg", object(["username" := user, "token" := tok, "expiresAtMs" := i64Val(expMs)])),
-        SaveSyncMsg(lastMs, msgKey) -> taggedEnvelope("SaveSyncMsg", object(["lastSavedAtMs" := i64Val(lastMs), "messageKey" := msgKey])),
-        SessionReplacedMsg -> taggedEnvelope("SessionReplacedMsg", object(Nil)),
+        AuthSessionMsg(user, tok, expMs) -> taggedEnvelope("AuthSessionMsg", VObj(["username" := user, "token" := tok, "expiresAtMs" := VInt(expMs)])),
+        SaveSyncMsg(lastMs, msgKey) -> taggedEnvelope("SaveSyncMsg", VObj(["lastSavedAtMs" := VInt(lastMs), "messageKey" := msgKey])),
+        SessionReplacedMsg -> taggedEnvelope("SessionReplacedMsg", VObj(Nil)),
         SystemMsg(sys) -> taggedEnvelope("SystemMsg", encode(sys)),
         ErrorMsg(err) -> taggedEnvelope("ErrorMsg", encode(err)),
     }

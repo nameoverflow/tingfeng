@@ -5,12 +5,13 @@ use std.math.{floor, ceil}
 use std.result.{Result, Ok, Err}
 use std.list.{listRev, listAppend, listFold}
 use std.vec.{Vec, vecLen, vecPop, vecToList}
-use std.map.{Map, Hash, mapNew, mapGet, mapInsert, mapRemove, mapEntries, mapKeys, mapValues}
-use std.buf.{bufNew, bufPushByte, bufToString}
-use std.codec.{Value, VNull, VObj, DecodeErr, makeErr, Decoder, run, str, int, i64, float, bool, list}
+use std.hash.Hash
+use std.map.{Map, mapNew, mapGet, mapInsert, mapRemove, mapEntries, mapKeys, mapValues}
+use std.bytes.{bytesNew, bytesPushByte, bytesToString, bytesFromString}
+use std.codec.{Value, VNull, VObj, DecodeErr, makeErr, Decoder, run, andThen, value, succeed, fail, str, int, float, bool, list}
 
 pub concept Semigroup a { def (<+>)(x: a, y: a): a }
-pub concept Monoid a : Semigroup a { def empty(): a }
+pub concept (Semigroup a) => Monoid a { def empty(): a }
 instance Semigroup (List a) { def (<+>)(xs, ys) = listAppend(xs, ys) }
 instance Monoid (List a) { def empty() = Nil }
 pub def foldMapList(xs: List a, f: a -> m): m = match xs { Nil -> empty(), Cons(h, t) -> f(h) <+> foldMapList(t, f) }
@@ -19,13 +20,13 @@ pub def compareStr(a: String, b: String): Int =
     if (a == b) 0
     else {
         let na = strLen(a); let nb = strLen(b); let lim = minInt(na, nb);
-        let i = cellNew(0); let res = cellNew(0);
-        while (cellGet(i) < lim && cellGet(res) == 0) {
-            let d = (strByteAt(a, cellGet(i)) & 255) - (strByteAt(b, cellGet(i)) & 255);
-            if (d != 0) cellSet(res, d);
-            cellSet(i, cellGet(i) + 1)
+        let i = cell 0; let res = cell 0;
+        while (@i < lim && @res == 0) {
+            let d = (strByteAt(a, @i) & 255) - (strByteAt(b, @i) & 255);
+            if (d != 0) { res <- d; break };
+            i <- @i + 1
         };
-        if (cellGet(res) != 0) cellGet(res) else na - nb
+        if (@res != 0) @res else na - nb
     }
 
 def mergeSorted(xs: List a, ys: List a, cmp: (a, a) -> Int): List a = match (xs, ys) {
@@ -47,38 +48,36 @@ pub def sortListBy(xs: List a, cmp: (a, a) -> Int): List a = match xs {
 
 pub type Set k = Map k Void
 
-pub def listForEach(xs: List a, f: a -> Void): Void = listFold(xs, (), (_, x) -> f(x))
-
-pub def mapFromList(pairs): forall k v. (Hash k) => List (k, v) -> Map k v = {
+pub def (Hash k) => mapFromList(pairs: List (k, v)): Map k v = {
     let m: Map k v = mapNew();
-    listForEach(pairs, (p) -> match p { (k, v) -> mapInsert(m, k, v) });
+    for (k, v) in pairs { mapInsert(m, k, v) };
     m
 }
 
-pub def mapClone(m): forall k v. (Hash k) => Map k v -> Map k v = {
+pub def (Hash k) => mapClone(m: Map k v): Map k v = {
     let out: Map k v = mapNew();
-    listForEach(vecToList(mapEntries(m)), (p) -> match p { (k, v) -> mapInsert(out, k, v) });
+    for (k, v) in mapEntries(m) { mapInsert(out, k, v) };
     out
 }
 
-pub def mapUnionLeft(a, b): forall k v. (Hash k) => (Map k v, Map k v) -> Map k v = {
+pub def (Hash k) => mapUnionLeft(a: Map k v, b: Map k v): Map k v = {
     let out = mapClone(b);
-    listForEach(vecToList(mapEntries(a)), (p) -> match p { (k, v) -> mapInsert(out, k, v) });
+    for (k, v) in mapEntries(a) { mapInsert(out, k, v) };
     out
 }
 
-pub def mapUpdateVal(m, key, f): forall k v. (Hash k) => (Map k v, k, v -> v) -> Void =
+pub def (Hash k) => mapUpdateVal(m: Map k v, key: k, f: v -> v): Void =
     match mapGet(m, key) { Some(v) -> mapInsert(m, key, f(v)), None -> () }
 
-pub def mapMapNew(m, f): forall k v w. (Hash k) => (Map k v, v -> w) -> Map k w = {
+pub def (Hash k) => mapMapNew(m: Map k v, f: v -> w): Map k w = {
     let out: Map k w = mapNew();
-    listForEach(vecToList(mapEntries(m)), (p) -> match p { (k, v) -> mapInsert(out, k, f(v)) });
+    for (k, v) in mapEntries(m) { mapInsert(out, k, f(v)) };
     out
 }
 
-pub def mapFilterNew(m, pred): forall k v. (Hash k) => (Map k v, v -> Bool) -> Map k v = {
+pub def (Hash k) => mapFilterNew(m: Map k v, pred: v -> Bool): Map k v = {
     let out: Map k v = mapNew();
-    listForEach(vecToList(mapEntries(m)), (p) -> match p { (k, v) -> if (pred(v)) mapInsert(out, k, v) });
+    for (k, v) in mapEntries(m) { if (pred(v)) mapInsert(out, k, v) };
     out
 }
 
@@ -91,16 +90,22 @@ pub def mapValuesList(m: Map k v): List v = vecToList(mapValues(m))
 pub def mapKeysList(m: Map k v): List k = vecToList(mapKeys(m))
 pub def mapEntriesList(m: Map k v): List (k, v) = vecToList(mapEntries(m))
 
-pub def setFromList(xs): forall k. (Hash k) => List k -> Set k = {
-    let s: Set k = mapNew(); listForEach(xs, (k) -> mapInsert(s, k, ())); s
+pub def (Hash k) => setFromList(xs: List k): Set k = {
+    let s: Set k = mapNew(); for k in xs { mapInsert(s, k, ()) }; s
 }
 
-pub def setInsert(s, k): forall k. (Hash k) => (Set k, k) -> Void = mapInsert(s, k, ())
-pub def setRemove(s, k): forall k. (Hash k) => (Set k, k) -> Void = { let _ = mapRemove(s, k); () }
+pub def (Hash k) => setInsert(s: Set k, k: k): Void = mapInsert(s, k, ())
+pub def (Hash k) => setRemove(s: Set k, k: k): Void = { let _ = mapRemove(s, k); () }
 pub def setToSortedStrList(s: Set String): List String = mapKeysSortedStr(s)
 pub def vecTruncate(v: Vec a, targetLen: Int): Void = while (vecLen(v) > targetLen) { let _ = vecPop(v); () }
 
 pub def asObj(v: Value): Result (List (String, Value)) DecodeErr = match v { VObj(fs) -> Ok(fs), _ -> Err(makeErr("$", "expected object")) }
+
+pub def decoderFrom(f: Value -> Result a DecodeErr): Decoder a =
+    andThen((v) -> match f(v) {
+        Ok(x) -> succeed(x),
+        Err(e) -> fail(if (e.path == "$") e.message else e.path + ": " + e.message),
+    }, value)
 
 pub def lookupField(fs: List (String, Value), key: String): Option Value = match fs {
     Nil -> None,
@@ -133,7 +138,6 @@ pub def optStr(fs: List (String, Value), k: String): Result (Option String) Deco
 pub def optInt(fs: List (String, Value), k: String): Result (Option Int) DecodeErr = optField(fs, k, int)
 pub def defStr(fs: List (String, Value), k: String, d: String): Result String DecodeErr = defField(fs, k, str, d)
 pub def defInt(fs: List (String, Value), k: String, d: Int): Result Int DecodeErr = defField(fs, k, int, d)
-pub def defI64(fs: List (String, Value), k: String, d: Int64): Result Int64 DecodeErr = defField(fs, k, i64, d)
 pub def defFloat(fs: List (String, Value), k: String, d: Float): Result Float DecodeErr = defField(fs, k, float, d)
 pub def defBool(fs: List (String, Value), k: String, d: Bool): Result Bool DecodeErr = defField(fs, k, bool, d)
 pub def defList(fs: List (String, Value), k: String, d: Decoder a): Result (List a) DecodeErr = defField(fs, k, list(d), Nil)
@@ -184,20 +188,17 @@ pub def listMaxInt(xs: List Int, fallback: Int): Int = match xs { Nil -> fallbac
 pub def listMinInt(xs: List Int, fallback: Int): Int = match xs { Nil -> fallback, Cons(h, t) -> listFold(t, h, (acc, x) -> minInt(acc, x)) }
 
 pub def strToLowerAscii(s: String): String = {
-    let n = strLen(s); let b = bufNew(); let i = cellNew(0);
-    while (cellGet(i) < n) {
-        let c = strByteAt(s, cellGet(i));
-        bufPushByte(b, if (c >= 65 && c <= 90) c + 32 else c);
-        cellSet(i, cellGet(i) + 1)
+    let b = bytesNew();
+    for c in bytesFromString(s) {
+        bytesPushByte(b, if (c >= 65 && c <= 90) c + 32 else c)
     };
-    bufToString(b)
+    bytesToString(b)
 }
 
 pub def utf8CharCount(s: String): Int = {
-    let n = strLen(s); let count = cellNew(0); let i = cellNew(0);
-    while (cellGet(i) < n) {
-        if ((strByteAt(s, cellGet(i)) & 192) != 128) cellSet(count, cellGet(count) + 1);
-        cellSet(i, cellGet(i) + 1)
+    let count = cell 0;
+    for c in bytesFromString(s) {
+        if ((c & 192) != 128) count <- @count + 1
     };
-    cellGet(count)
+    @count
 }

@@ -10,7 +10,7 @@ use std.codec.{Value, Decoder, formatErr, run, at, list, (<|>)}
 use json.parse as parseJson
 use yaml.parse as parseYamlRaw
 use std.map.{Map, mapNew, mapInsert}
-use fp.{compareStr, sortListBy, listForEach}
+use fp.{compareStr, sortListBy}
 
 pub def parseYaml(input: String): Result Value String =
     parseYamlRaw(input)
@@ -43,14 +43,14 @@ pub def decodeConfigFile(dec: Decoder a, path: String): Result a String = {
 // ============================================================================
 
 pub concept Configurable a {
-    configId: a -> String
-    configDecoder: () -> Decoder a
+    def configId(x: a): String
+    def configDecoder(): Decoder a
 }
 
 def isConfigFilename(name: String): Bool =
     strEndsWith(name, ".yaml") || strEndsWith(name, ".yml") || strEndsWith(name, ".json")
 
-pub def loadConfigurableFrom(path): forall a. (Configurable a) => String -> Result a String =
+pub def (Configurable a) => loadConfigurableFrom(path: String): Result a String =
     decodeConfigFile(configDecoder(), path)
 
 def decodeOneOrManyOrManifest(dec: Decoder a, val: Value, path: String): Result (List a) String = {
@@ -68,7 +68,7 @@ def decodeOneOrManyOrManifest(dec: Decoder a, val: Value, path: String): Result 
     }
 }
 
-pub def loadConfigurableDir(dir): forall a. (Configurable a) => String -> Result (Map String a) String =
+pub def (Configurable a) => loadConfigurableDir(dir: String): Result (Map String a) String =
     if (!isDir(dir)) {
         Err("Directory does not exist: " + dir)
     } else {
@@ -76,18 +76,18 @@ pub def loadConfigurableDir(dir): forall a. (Configurable a) => String -> Result
         let sortedFiles = sortListBy(listFilter(entries, isConfigFilename), compareStr);
         let dec = configDecoder();
         let acc: Map String a = mapNew();
-        let errs: Cell (List String) = cellNew(Nil);
-        listForEach(sortedFiles, (fname) -> {
+        let errs: Cell (List String) = cell Nil;
+        for fname in sortedFiles {
             let fullPath = pathJoin(dir, fname);
             match parseConfigFile(fullPath) {
-                Err(pe) -> cellSet(errs, Cons(pe, cellGet(errs))),
+                Err(pe) -> errs <- Cons(pe, @errs),
                 Ok(val) -> match decodeOneOrManyOrManifest(dec, val, fullPath) {
-                    Err(de) -> cellSet(errs, Cons(de, cellGet(errs))),
-                    Ok(items) -> listForEach(items, (item) -> mapInsert(acc, configId(item), item)),
+                    Err(de) -> errs <- Cons(de, @errs),
+                    Ok(items) -> for item in items { mapInsert(acc, configId(item), item) },
                 },
             }
-        });
-        match listRev(cellGet(errs)) {
+        };
+        match listRev(@errs) {
             Nil -> Ok(acc),
             errList -> Err("Failed loading " + dir + ":\n" + strJoin(errList, "\n")),
         }
