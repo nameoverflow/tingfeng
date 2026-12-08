@@ -1,8 +1,8 @@
 // Structured Server Logger (`logging`), controlled by `$MUD_LOG_LEVEL` (`DEBUG`/`INFO`/`ERROR`).
 
 use std.option.{Some, None}
-use std.str.i64ToStr
-use std.sync.{AtomicInt, atomicNew, atomicLoad, atomicStore}
+use std.str.intToStr
+use std.conc.{AtomicInt, atomicNew, atomicLoad, atomicStore}
 use sys.env.getEnv
 use sys.io.eprintLn
 use sys.time.nowMs
@@ -28,7 +28,7 @@ def configuredMinPriority(): Int = {
 pub def logWithLevel(lvl: LogLevel, msg: String): Void = {
     let (prio, label) = match lvl { LevelDebug -> (0, "DEBUG"), LevelInfo -> (1, "INFO"), LevelError -> (2, "ERROR") };
     if (prio >= configuredMinPriority()) {
-        let line = i64ToStr(nowMs()) + " [" + label + "] " + msg;
+        let line = intToStr(nowMs()) + " [" + label + "] " + msg;
         match lvl { LevelError -> eprintLn(line), _ -> printLn(line) }
     }
 }

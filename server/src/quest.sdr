@@ -2,24 +2,24 @@
 
 use std.result.Ok
 use std.map.{Map, mapNew, mapInsert}
-use std.codec.{Encode, encode, object, (:=), Decoder, (|>), succeed, int, str, list, at, req, withDefault, tagged}
-use fp.{Set, mapEntriesList, listForEach, asObj, reqField, defField, reqStr, defInt, defList}
+use std.codec.{VObj, Encode, encode, (:=), Decoder, (|>), succeed, int, str, list, at, req, withDefault, tagged}
+use fp.{Set, mapEntriesList, asObj, decoderFrom, reqField, defField, reqStr, defInt, defList}
 use config.Configurable
 use entity.{Character, mapD, decodePos, decodeStrMap, encodeStrMap, decodeSet, encodeStrSet}
 
 pub data QuestObjective { questObjectiveStage: String, questObjectiveText: String }
-pub def decodeQuestObjective(): Decoder QuestObjective = Decoder((v) -> {
+pub def decodeQuestObjective(): Decoder QuestObjective = decoderFrom((v) -> {
     let fs = asObj(v)?; Ok(QuestObjective { questObjectiveStage: reqStr(fs, "stage")?, questObjectiveText: reqStr(fs, "text")? })
 })
 
 pub data QuestRewardItem { questRewardItemId: String, questRewardItemAmount: Int }
-pub def decodeQuestRewardItem(): Decoder QuestRewardItem = Decoder((v) -> {
+pub def decodeQuestRewardItem(): Decoder QuestRewardItem = decoderFrom((v) -> {
     let fs = asObj(v)?; Ok(QuestRewardItem { questRewardItemId: reqStr(fs, "id")?, questRewardItemAmount: defInt(fs, "amount", 1)? })
 })
 
 pub data QuestReward { questRewardMoney: Int, questRewardItems: List QuestRewardItem, questRewardCombatExp: Int, questRewardPotential: Int }
 pub def emptyQuestReward(): QuestReward = QuestReward { questRewardMoney: 0, questRewardItems: Nil, questRewardCombatExp: 0, questRewardPotential: 0 }
-pub def decodeQuestReward(): Decoder QuestReward = Decoder((v) -> {
+pub def decodeQuestReward(): Decoder QuestReward = decoderFrom((v) -> {
     let fs = asObj(v)?;
     Ok(QuestReward {
         questRewardMoney: defInt(fs, "money", 0)?, questRewardItems: defList(fs, "items", decodeQuestRewardItem())?,
@@ -85,7 +85,7 @@ pub data QuestEvent {
     questEventId: String, questEventTrigger: StoryTrigger,
     questEventConditions: List StoryCondition, questEventActions: List StoryAction,
 }
-pub def decodeQuestEvent(): Decoder QuestEvent = Decoder((v) -> {
+pub def decodeQuestEvent(): Decoder QuestEvent = decoderFrom((v) -> {
     let fs = asObj(v)?;
     Ok(QuestEvent {
         questEventId: reqStr(fs, "id")?, questEventTrigger: reqField(fs, "trigger", decodeStoryTrigger())?,
@@ -98,7 +98,7 @@ pub data Quest {
     questId: String, questName: String, questObjectives: List QuestObjective,
     questReward: QuestReward, questEvents: List QuestEvent,
 }
-pub def decodeQuest(): Decoder Quest = Decoder((v) -> {
+pub def decodeQuest(): Decoder Quest = decoderFrom((v) -> {
     let fs = asObj(v)?;
     Ok(Quest {
         questId: reqStr(fs, "id")?, questName: reqStr(fs, "name")?,
@@ -118,11 +118,13 @@ pub def newPlayerStoryState(): PlayerStoryState =
 
 pub def newPlayerStoryStateFor(chars: Map String Character): PlayerStoryState = {
     let hidden: Set String = mapNew();
-    listForEach(mapEntriesList(chars), (p) -> match p { (cid, c) -> if (c.charNpc.charInitiallyHidden) mapInsert(hidden, cid, ()) });
+    for (cid, c) in mapEntriesList(chars) {
+        if (c.charNpc.charInitiallyHidden) mapInsert(hidden, cid, ())
+    };
     PlayerStoryState { storyQuestStages: mapNew(), storyFlags: mapNew(), storyHiddenNpcs: hidden, storyJobStreaks: mapNew() }
 }
 
-pub def decodePlayerStoryState(): Decoder PlayerStoryState = Decoder((v) -> {
+pub def decodePlayerStoryState(): Decoder PlayerStoryState = decoderFrom((v) -> {
     let fs = asObj(v)?;
     Ok(PlayerStoryState {
         storyQuestStages: defField(fs, "quest_stages", decodeStrMap(str), mapNew())?,
@@ -132,7 +134,7 @@ pub def decodePlayerStoryState(): Decoder PlayerStoryState = Decoder((v) -> {
     })
 })
 instance Encode PlayerStoryState {
-    def encode(s) = object([
+    def encode(s) = VObj([
         "quest_stages" := encodeStrMap(s.storyQuestStages), "flags" := encodeStrSet(s.storyFlags),
         "hidden_npcs" := encodeStrSet(s.storyHiddenNpcs), "job_streaks" := encodeStrMap(s.storyJobStreaks),
     ])

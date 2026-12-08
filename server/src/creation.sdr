@@ -3,17 +3,17 @@
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok}
 use std.str.strJoin
-use std.codec.{Encode, encode, object, (:=), Decoder, list}
-use fp.{Semigroup, (<+>), Monoid, empty, asObj, reqField, defField, reqStr, defInt, maxInt, listFind}
+use std.codec.{Value, VObj, Encode, encode, (:=), Decoder, list}
+use fp.{Semigroup, (<+>), Monoid, empty, asObj, decoderFrom, reqField, defField, reqStr, defInt, maxInt, listFind}
 use config.{Configurable, loadConfigurableFrom}
 use entity.{
     Gender, UnknownGender, genderToText, decodeGender, InnateAttrs, CharProfile, CharVitals,
-    Character, Player, charWithVitals, playerWithChar, clampInnateScore, clampAppearanceScore, deriveStats
+    Character, Player, clampInnateScore, clampAppearanceScore, deriveStats
 }
 
 pub data CharacterCreationChoice { creationGender: Gender, creationOrigin: String, creationChildhoodOne: String, creationChildhoodTwo: String }
 
-pub def decodeCharacterCreationChoice(): Decoder CharacterCreationChoice = Decoder((v) -> {
+pub def decodeCharacterCreationChoice(): Decoder CharacterCreationChoice = decoderFrom((v) -> {
     let fs = asObj(v)?;
     Ok(CharacterCreationChoice {
         creationGender: defField(fs, "gender", decodeGender(), UnknownGender)?,
@@ -22,7 +22,7 @@ pub def decodeCharacterCreationChoice(): Decoder CharacterCreationChoice = Decod
 })
 
 instance Encode CharacterCreationChoice {
-    def encode(c) = object(["gender" := c.creationGender, "origin" := c.creationOrigin, "childhood1" := c.creationChildhoodOne, "childhood2" := c.creationChildhoodTwo])
+    def encode(c) = VObj(["gender" := c.creationGender, "origin" := c.creationOrigin, "childhood1" := c.creationChildhoodOne, "childhood2" := c.creationChildhoodTwo])
 }
 
 pub data CreationBonus { bonusStrength: Int, bonusAgility: Int, bonusVitality: Int, bonusMaxQi: Int, bonusAppearance: Int }
@@ -39,7 +39,7 @@ instance Semigroup CreationBonus {
 }
 instance Monoid CreationBonus { def empty() = emptyCreationBonus() }
 
-pub def decodeCreationBonus(): Decoder CreationBonus = Decoder((v) -> {
+pub def decodeCreationBonus(): Decoder CreationBonus = decoderFrom((v) -> {
     let fs = asObj(v)?;
     Ok(CreationBonus {
         bonusStrength: defInt(fs, "strength", 0)?, bonusAgility: defInt(fs, "agility", 0)?,
@@ -48,12 +48,12 @@ pub def decodeCreationBonus(): Decoder CreationBonus = Decoder((v) -> {
 })
 
 instance Encode CreationBonus {
-    def encode(b) = object(["strength" := b.bonusStrength, "agility" := b.bonusAgility, "vitality" := b.bonusVitality, "maxQi" := b.bonusMaxQi, "appearance" := b.bonusAppearance])
+    def encode(b) = VObj(["strength" := b.bonusStrength, "agility" := b.bonusAgility, "vitality" := b.bonusVitality, "maxQi" := b.bonusMaxQi, "appearance" := b.bonusAppearance])
 }
 
 pub data CreationOption { creationOptionId: String, creationOptionLabel: String, creationOptionStory: String, creationOptionBonus: CreationBonus }
 
-pub def decodeCreationOption(): Decoder CreationOption = Decoder((v) -> {
+pub def decodeCreationOption(): Decoder CreationOption = decoderFrom((v) -> {
     let fs = asObj(v)?;
     Ok(CreationOption {
         creationOptionId: reqStr(fs, "id")?, creationOptionLabel: reqStr(fs, "label")?,
@@ -62,17 +62,17 @@ pub def decodeCreationOption(): Decoder CreationOption = Decoder((v) -> {
 })
 
 instance Encode CreationOption {
-    def encode(o) = object(["id" := o.creationOptionId, "label" := o.creationOptionLabel, "story" := o.creationOptionStory, "bonus" := o.creationOptionBonus])
+    def encode(o) = VObj(["id" := o.creationOptionId, "label" := o.creationOptionLabel, "story" := o.creationOptionStory, "bonus" := o.creationOptionBonus])
 }
 
 pub data CreationGenderOption { creationGenderOptionId: String, creationGenderOptionLabel: String }
 
-pub def decodeCreationGenderOption(): Decoder CreationGenderOption = Decoder((v) -> {
+pub def decodeCreationGenderOption(): Decoder CreationGenderOption = decoderFrom((v) -> {
     let fs = asObj(v)?;
     Ok(CreationGenderOption { creationGenderOptionId: reqStr(fs, "id")?, creationGenderOptionLabel: reqStr(fs, "label")? })
 })
 
-instance Encode CreationGenderOption { def encode(g) = object(["id" := g.creationGenderOptionId, "label" := g.creationGenderOptionLabel]) }
+instance Encode CreationGenderOption { def encode(g) = VObj(["id" := g.creationGenderOptionId, "label" := g.creationGenderOptionLabel]) }
 
 pub data CharacterCreationConfig {
     creationBaseStats: CreationBonus,
@@ -82,7 +82,7 @@ pub data CharacterCreationConfig {
     creationChildhoodTwoOptions: List CreationOption,
 }
 
-pub def decodeCharacterCreationConfig(): Decoder CharacterCreationConfig = Decoder((v) -> {
+pub def decodeCharacterCreationConfig(): Decoder CharacterCreationConfig = decoderFrom((v) -> {
     let fs = asObj(v)?;
     Ok(CharacterCreationConfig {
         creationBaseStats: reqField(fs, "baseStats", decodeCreationBonus())?,
@@ -94,7 +94,7 @@ pub def decodeCharacterCreationConfig(): Decoder CharacterCreationConfig = Decod
 })
 
 instance Encode CharacterCreationConfig {
-    def encode(cfg) = object([
+    def encode(cfg) = VObj([
         "baseStats" := cfg.creationBaseStats, "genders" := cfg.creationGenderOptions,
         "origins" := cfg.creationOrigins, "childhood1" := cfg.creationChildhoodOneOptions, "childhood2" := cfg.creationChildhoodTwoOptions,
     ])
@@ -128,8 +128,9 @@ def characterCreationSummary(cfg: CharacterCreationConfig, ch: CharacterCreation
 
 def restoreVitals(player: Player): Player = {
     let d = deriveStats(player);
-    let nextV = CharVitals { charHP: d.dsMaxHp, charMaxHP: d.dsMaxHp, charQi: d.dsMaxQi, charMaxQi: player.playerCharacter.charVitals.charMaxQi, charJing: d.dsMaxJing };
-    playerWithChar(player, charWithVitals(player.playerCharacter, nextV))
+    let ch = player.playerCharacter;
+    let nextV = CharVitals { ..ch.charVitals, charHP: d.dsMaxHp, charMaxHP: d.dsMaxHp, charQi: d.dsMaxQi, charJing: d.dsMaxJing };
+    Player { ..player, playerCharacter: Character { ..ch, charVitals: nextV } }
 }
 
 pub def applyCharacterCreationChoice(cfg: CharacterCreationConfig, choice: CharacterCreationChoice, player: Player): Player = {
@@ -138,11 +139,10 @@ pub def applyCharacterCreationChoice(cfg: CharacterCreationConfig, choice: Chara
         <+> optionBonus(cfg.creationChildhoodTwoOptions, choice.creationChildhoodTwo);
     let c = player.playerCharacter; let p0 = c.charProfile; let v0 = c.charVitals; let i0 = c.charInnate;
     let updatedChar = Character {
-        charId: c.charId,
-        charProfile: CharProfile { charName: p0.charName, charDesc: characterCreationSummary(cfg, choice), charGender: choice.creationGender, charAppearance: clampAppearanceScore(p0.charAppearance + total.bonusAppearance) },
-        charVitals: CharVitals { charHP: v0.charHP, charMaxHP: v0.charMaxHP, charQi: v0.charQi, charMaxQi: maxInt(0, v0.charMaxQi + total.bonusMaxQi), charJing: v0.charJing },
+        ..c,
+        charProfile: CharProfile { ..p0, charDesc: characterCreationSummary(cfg, choice), charGender: choice.creationGender, charAppearance: clampAppearanceScore(p0.charAppearance + total.bonusAppearance) },
+        charVitals: CharVitals { ..v0, charMaxQi: maxInt(0, v0.charMaxQi + total.bonusMaxQi) },
         charInnate: InnateAttrs { innateStrength: clampInnateScore(i0.innateStrength + total.bonusStrength), innateAgility: clampInnateScore(i0.innateAgility + total.bonusAgility), innateVitality: clampInnateScore(i0.innateVitality + total.bonusVitality) },
-        charEquipped: c.charEquipped, charEnabled: c.charEnabled, charArt: c.charArt, charStatus: c.charStatus, charNpc: c.charNpc,
     };
-    restoreVitals(playerWithChar(player, updatedChar))
+    restoreVitals(Player { ..player, playerCharacter: updatedChar })
 }
