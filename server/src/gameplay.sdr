@@ -73,9 +73,9 @@ use state.{
     txEnsureStory, txRequireBattle, txPutBattle, txRemoveBattle,
     txIsIsolatedBattle, txSetIsolatedBattle, txMarkDirty,
     txEmit, txEmitTo, txEmitAll, txRollRange, txPickRandom,
-    txLookupWorldChar, txWorldChar, txPushCmd, txSetWorldChar, txSetRespawn,
-    emit, errStructured, sortedPlayerIds, sortedBattleIds,
-    worldMap, worldRoom, worldItem
+    txLookupWorldChar, txWorldChar, txWorldRoom, txPushCmd, txSetWorldChar, txSetRespawn,
+    emit, errStructured, getsBattle, sortedPlayerIds, sortedBattleIds,
+    worldMap, worldItem
 }
 
 pub data PreparedActiveSkill { preparedActiveSkillArt: MartialArt, preparedActiveSkillSkill: ActiveSkill }
@@ -90,7 +90,7 @@ def npcVisibleToPlayerTx(tx: PlayerTx, target: String): Bool = !mapContains(txEn
 
 def getsPlayerRoomTx(tx: PlayerTx, p: Player): Result Room GameException = {
     let (mid, pos) = p.playerPosition;
-    Ok(worldRoom(tx.txWorld, mid, pos)?)
+    Ok(txWorldRoom(tx, mid, pos)?)
 }
 
 def lookupPlayerRoom(w: World, p: Player): Option Room = { let (mid, pos) = p.playerPosition; lookupWorldRoom(w, mid, pos) }
@@ -400,11 +400,11 @@ pub def playerInitialSync(ctx: GameCtx, pid: String): Result Void GameException 
 
 def movePlayerToRoomTx(tx: PlayerTx, dstMapId: String, dstPos: (Int, Int)): Result Room GameException = {
     let player = txPlayer(tx); let (curMapId, curPos) = player.playerPosition;
-    let newRoom = worldRoom(tx.txWorld, dstMapId, dstPos)?;
+    let _ = txWorldRoom(tx, dstMapId, dstPos)?;
     txUpdatePlayer(tx, (p) -> Player { ..p, playerPosition: (dstMapId, dstPos) });
     txPushCmd(tx, CmdRoomRemovePlayer(curMapId, curPos, tx.txPid));
     txPushCmd(tx, CmdRoomAddPlayer(dstMapId, dstPos, tx.txPid));
-    Ok(newRoom)
+    Ok(txWorldRoom(tx, dstMapId, dstPos)?)
 }
 
 pub def movePlayerToRoom(ctx: GameCtx, pid: String, dstMapId: String, dstPos: (Int, Int)): Result Room GameException =
@@ -764,7 +764,7 @@ def runStoryTriggerTx(tx: PlayerTx, trigger: StoryTrigger): Result Bool GameExce
 
 def playerMoveTx(tx: PlayerTx, dir: Direction): Result Void GameException = {
     let (curMapId, curPos) = txPlayer(tx).playerPosition;
-    let curRoom = worldRoom(tx.txWorld, curMapId, curPos)?;
+    let curRoom = txWorldRoom(tx, curMapId, curPos)?;
     match mapGet(curRoom.roomExits, dir) {
         None -> Err(UnableToMove(dir, curRoom)),
         Some(dst) -> {
@@ -1310,19 +1310,22 @@ def grantBattleGrowthRewardTx(tx: PlayerTx, enemy: Character): Result Void GameE
     Ok(())
 }
 
+def rollRangeDropTx(tx: PlayerTx, lo: Int, hi: Int): Int =
+    if (hi <= lo) lo else txRollRange(tx, lo, hi)
+
 def grantBattleDropsTx(tx: PlayerTx, enemy: Character): Result Void GameException =
     match enemy.charNpc.charDrops {
         None -> Ok(()),
         Some(drops) -> {
-            let moneyGain = if (drops.dropsMoneyMax > 0) txRollRange(tx, drops.dropsMoneyMin, drops.dropsMoneyMax) else 0;
+            let moneyGain = if (drops.dropsMoneyMax > 0) rollRangeDropTx(tx, drops.dropsMoneyMin, drops.dropsMoneyMax) else 0;
             let moneyRews = if (moneyGain > 0) {
                 txUpdatePlayer(tx, (p) -> Player { ..p, playerMoney: p.playerMoney + moneyGain });
                 [moneyRewardSummary(moneyGain)]
             } else Nil;
             let itemRews = cell Nil;
             for di in drops.dropsItems {
-                if (txRollRange(tx, 1, 100) <= di.dropChance) {
-                    let qty = txRollRange(tx, di.dropMin, di.dropMax);
+                if (rollRangeDropTx(tx, 1, 100) <= di.dropChance) {
+                    let qty = rollRangeDropTx(tx, di.dropMin, di.dropMax);
                     if (qty > 0) {
                         addInventoryItemTx(tx, di.dropItemId, qty);
                         itemRews <- @itemRews <+> [itemRewardSummary(tx.txWorld, di.dropItemId, qty)]
@@ -1402,8 +1405,10 @@ def updateBattleTx(tx: PlayerTx, policy: BattleSyncPolicy, combatTick: (World, B
     else { if (!txIsIsolatedBattle(tx)) writeBattleEnemyToWorldTx(tx, CharBattle, b2); txPutBattle(tx, b2); Ok(()) }
 }
 
-pub def updateBattleWith(ctx: GameCtx, policy: BattleSyncPolicy, combatTick: (World, Battle, Rng, Float) -> Result (Bool, Battle, Rng, List PlayerResp) CombatException, dt: Float, bid: String): Result Void GameException =
+pub def updateBattleWith(ctx: GameCtx, policy: BattleSyncPolicy, combatTick: (World, Battle, Rng, Float) -> Result (Bool, Battle, Rng, List PlayerResp) CombatException, dt: Float, bid: String): Result Void GameException = {
+    let _ = getsBattle(ctx.gs, bid)?;
     runPlayerTx(ctx, bid, (tx) -> updateBattleTx(tx, policy, combatTick, dt))
+}
 
 pub def updateBattle(ctx: GameCtx, dt: Float, bid: String): Result Void GameException = updateBattleWith(ctx, SyncEveryTick, runBattleTick, dt, bid)
 
@@ -1541,3 +1546,31 @@ pub def processNormalAction(ctx: GameCtx, pid: String, action: PlayerAction): Re
 
 pub def processPlayerAction(ctx: GameCtx, pid: String, action: PlayerAction): Result Void GameException =
     runPlayerTx(ctx, pid, (tx) -> processPlayerActionTx(tx, action))
+
+// Composable intra-tx test helpers exposing private `*Tx` handlers for regression probes.
+pub def probeMoveAndReadTx(tx: PlayerTx): Result (Bool, Bool, Bool, Bool, Bool) GameException = {
+    let _ = movePlayerToRoomTx(tx, "bianshui_road", (0, 0))?;
+    let seesB = mapContains(getsPlayerRoomTx(tx, txPlayer(tx))?.roomPlayer, tx.txPid);
+    processNormalActionTx(tx, Say("review-occupancy"))?;
+    let _ = movePlayerToRoomTx(tx, "kaifeng_city", (0, 1))?;
+    let seesC = mapContains(getsPlayerRoomTx(tx, txPlayer(tx))?.roomPlayer, tx.txPid);
+    let seesOldTx = mapContains(txWorldRoom(tx, "weiyuan_road", (3, 3))?.roomPlayer, tx.txPid);
+    let seesOldWorld = match lookupWorldRoom(tx.txWorld, "weiyuan_road", (3, 3)) {
+        Some(r) -> mapContains(r.roomPlayer, tx.txPid),
+        None -> false,
+    };
+    let samePos = storyConditionMetTx(tx, InMap("kaifeng_city"))?;
+    Ok((seesB, seesC, seesOldTx, seesOldWorld, samePos))
+}
+
+pub def probeConditionsTx(tx: PlayerTx, npc: String): Result Bool GameException = {
+    let before = npcVisibleToPlayerTx(tx, npc);
+    let _ = executeOneStoryActionTx(tx, 0, GiveItem("review_item", 2))?;
+    let has = storyConditionMetTx(tx, HasItem("review_item"))?;
+    let _ = executeOneStoryActionTx(tx, 0, TakeItem("review_item", 2))?;
+    let lacks = storyConditionMetTx(tx, LacksItem("review_item"))?;
+    let _ = executeOneStoryActionTx(tx, 0, SetFlag("review_flag"))?;
+    let flag = storyConditionMetTx(tx, FlagSet("review_flag"))?;
+    let _ = executeOneStoryActionTx(tx, 0, HideNpc(npc))?;
+    Ok(before && has && lacks && flag && !npcVisibleToPlayerTx(tx, npc))
+}

@@ -45,12 +45,12 @@ use progression.{
     battleCombatExpGain, potentialCap
 }
 use quest.{
-    Quest, QuestEvent, emptyQuestReward, TriggerKill,
+    NpcAlive, NpcDead, Quest, QuestEvent, emptyQuestReward, TriggerKill,
     HasItem, LacksItem, InMap, SetQuestStage, SetFlag, HideNpc, GiveItem, GiveMoney, StartBattle, MovePlayer, PlayerStoryState
 }
 use world.{World, validateWorld, lookupWorldRoom}
 use message.{
-    Go, Talk, Practice, Study, Research, Meditate, Equip, Buy, Sell, Use,
+    SayMsg, Go, Talk, Practice, Study, Research, Meditate, Equip, Buy, Sell, Use,
     decodePlayerActionJson,
     Login, decodeNetEventJson,
     CombatEffectTick, CombatEventActiveSkill, CombatHit,
@@ -68,7 +68,7 @@ use combat.{
 }
 use state.{
     newPlayerRuntime, PlayerRuntime,
-    GameState, GameCtx, loadGameState,
+    CmdSetWorldChar, PlayerSlice, GameState, GameCtx, loadGameState,
     GameException, UnableToInteract, StructuredException, OtherException, gameExceptionText,
     snapshotCharacter, snapshotPlayer, snapshotStory, snapshotBattle,
     runGameWithRng, pickRandom, updatePlayer,
@@ -133,18 +133,7 @@ def playerPosEq(a: (String, (Int, Int)), b: (String, (Int, Int))): Bool = match 
     ((m1, p1), (m2, p2)) -> m1 == m2 && posEq(p1, p2),
 }
 
-def cloneCharacter(c: Character): Character = {
-    let base = snapshotCharacter(c);
-    Character {
-        ..base,
-        charNpc: CharNpcConfig {
-            ..base.charNpc,
-            charActions: mapClone(c.charNpc.charActions),
-            charTeaches: mapClone(c.charNpc.charTeaches),
-            charShop: mapClone(c.charNpc.charShop),
-        },
-    }
-}
+def cloneCharacter(c: Character): Character = snapshotCharacter(c)
 
 def clonePlayer(p: Player): Player = snapshotPlayer(p)
 
@@ -1686,7 +1675,7 @@ def testAtomicTxRollback(tr: TestRunner, baseGs: GameState): Void = {
         MovePlayer("bianshui_road", (0, 0)),
         StartBattle("nonexistent_story_npc")
     ]);
-    assertThat(tr, match resStory { Err(_) -> true, Ok(_) -> false }, "story rollback test should return Err");
+    assertThat(tr, match resStory { Err(e) -> gameExceptionText(e) == "Exception in world: Character not found: nonexistent_story_npc", Ok(_) -> false }, "story rollback test should return Err");
     let pAfterStory = requirePlayer(tr, gsStory);
     assertThat(tr, pAfterStory.playerMoney == 0, "rollback leaked playerMoney");
     assertThat(tr, optOr(mapGet(pAfterStory.playerInventory, "wound_powder"), 0) == 0, "rollback leaked playerInventory");
@@ -1718,7 +1707,7 @@ def testAtomicTxRollback(tr: TestRunner, baseGs: GameState): Void = {
     mapInsert(gsSettle.world.quests, "rollback_kill_trap", failOnKillQ);
     let ctxSettle = GameCtx { gs: gsSettle, rng: cell seed0, out: vecNew() };
     let resSettle = updateBattle(ctxSettle, 0.0, "tester");
-    assertThat(tr, match resSettle { Err(_) -> true, Ok(_) -> false }, "settlement rollback test should return Err");
+    assertThat(tr, match resSettle { Err(e) -> gameExceptionText(e) == "Exception in world: Character not found: nonexistent_settlement_npc", Ok(_) -> false }, "settlement rollback test should return Err");
     assertThat(tr, mapContains(gsSettle.battles, "tester"), "settlement rollback lost battle");
     assertThat(tr, requirePlayer(tr, gsSettle).playerStatus == PlayerInBattle && requirePlayer(tr, gsSettle).playerMoney == 0, "settlement rollback leaked playerStatus/money");
     assertThat(tr, getNpc(tr, gsSettle, testCombatNpcId()).charStatus == CharBattle, "settlement rollback leaked world.chars NPC status");
@@ -1733,6 +1722,100 @@ def testAtomicTxRollback(tr: TestRunner, baseGs: GameState): Void = {
     let _ = tickBattlesWith(ctxTick, gameplay.SyncEveryTick, combat.runBattleTick, 0.0);
     assertThat(tr, mapContains(ctxTick.gs.battles, "tester") && getNpc(tr, ctxTick.gs, testCombatNpcId()).charStatus == CharBattle && !mapContains(ctxTick.gs.respawn, testCombatNpcId()), "tickBattlesWith leaked state on Err");
     assertThat(tr, listAny(vecToList(ctxTick.out), (pr) -> match pr { (_, ErrorMsg(_)) -> true, _ -> false }), "tickBattlesWith did not emit ErrorMsg on Err")
+}
+
+def testTxIsolationAndReadYourOwnWrites(tr: TestRunner, baseGs: GameState): Void = {
+    let cid = testCombatNpcId();
+    let gs = withCombatNpcInStarterRoom(newTestPlayerState(tr, baseGs));
+    let ctx = GameCtx { gs: gs, rng: cell fromSeed(12345), out: vecNew() };
+
+    // 1. Singleton dialogue list preserves baseline RNG draw semantics
+    let (_, afterOne) = nextRange(fromSeed(12345), 0, 0);
+    let (want, _) = nextRange(afterOne, 1, 1000);
+    let talk = playerTalk(ctx, "tester", cid);
+    let (got, _) = nextRange(@ctx.rng, 1, 1000);
+    assertThat(tr, match talk { Ok(_) -> got == want, Err(_) -> false }, "singleton dialogue changed RNG consumption");
+
+    // 2. Sequential item/flag/hidden-NPC read-your-own-writes
+    let cond = state.runPlayerTx(ctx, "tester", (tx) -> gameplay.probeConditionsTx(tx, cid));
+    assertThat(tr, match cond { Ok(v) -> v, Err(_) -> false }, "item/flag/hidden read-your-writes");
+
+    // 3. Multi-hop Move -> Say -> Move room occupancy read-your-own-writes + uncommitted World isolation
+    let moves = state.runPlayerTx(ctx, "tester", gameplay.probeMoveAndReadTx);
+    assertThat(tr, match moves { Ok((b, c, oldTx, oldWorld, pos)) -> b && c && !oldTx && oldWorld && pos, Err(_) -> false }, "room membership or position stale before commit");
+    assertThat(tr, listAny(vecToList(ctx.out), (pr) -> match pr { ("tester", SayMsg(_, "review-occupancy")) -> true, _ -> false }), "mover misses own Say after move within one tx");
+    assertThat(tr, !mapContains(roomPlayersAtMap("weiyuan_road", gs, (3, 3)), "tester") && !mapContains(roomPlayersAtMap("bianshui_road", gs, (0, 0)), "tester") && mapContains(roomPlayersAtMap("kaifeng_city", gs, (0, 1)), "tester"), "committed room membership");
+
+    // 4. Direct txPushCmd(CmdSetWorldChar) updates txWorldChar immediately & commits
+    let rawNpc = state.runPlayerTx(ctx, "tester", (tx) -> {
+        let npc = state.txWorldChar(tx, cid)?;
+        state.txPushCmd(tx, CmdSetWorldChar(cid, Character { ..npc, charStatus: CharDead }));
+        Ok(state.txWorldChar(tx, cid)?.charStatus == CharDead)
+    });
+    assertThat(tr, match rawNpc { Ok(v) -> v, _ -> false }, "queued CmdSetWorldChar not visible through transaction lookup");
+    assertThat(tr, getNpc(tr, gs, cid).charStatus == CharDead, "queued NPC command failed to commit");
+
+    // 5. updateBattle preserves BattleNotFound precedence when battle & player are absent
+    let missing = updateBattle(ctx, 0.0, "no-such-battle");
+    assertThat(tr, match missing {
+        Err(e) -> state.gameExceptionToSummary(e).errorSummaryCode == "battle_not_found",
+        Ok(_) -> false,
+    }, "updateBattle missing id no longer returns battle_not_found");
+
+    // 6. commitPlayerTx removes stories entry when sliceStory is explicitly set to None
+    let clear = state.runPlayerTx(ctx, "tester", (tx) -> {
+        let s = @tx.txSlice;
+        tx.txSlice <- PlayerSlice { ..s, sliceStory: None };
+        Ok(())
+    });
+    assertThat(tr, match clear { Ok(_) -> !mapContains(gs.stories, "tester"), _ -> false }, "commit discarded explicit sliceStory=None");
+
+    // 7. Deep isolation of all nested mutable maps (including charNpc.{charShop, charTeaches} and txWorldChar.charArt) on Err
+    let (_, g) = startTrainingBattle(tr, newTestPlayerState(tr, baseGs));
+    let bctx = GameCtx { gs: g, rng: cell fromSeed(12345), out: vecNew() };
+    let (oldNext, _) = nextRange(@bctx.rng, 1, 1000);
+    let e: Result Void GameException = state.runPlayerTx(bctx, "tester", (tx) -> {
+        let ch = state.txWorldChar(tx, cid)?;
+        mapInsert(ch.charArt, Fist, Nil);
+        let p = state.txPlayer(tx);
+        mapInsert(p.playerConcurrency, "rev", 7);
+        mapInsert(p.playerCharacter.charNpc.charShop, "rev_player", 7);
+        let b = state.txRequireBattle(tx)?;
+        mapInsert(b.battleEnemyState.battleChar.charNpc.charTeaches, "rev_enemy", 7);
+        mapInsert(b.battleState.battleActiveSkillCooldowns, "rev", 3.0);
+        mapInsert(b.battleEnemyState.battleEffects, "rev", ActiveEffect { activeEffectDef: "rev", activeEffectRemaining: 1.0, activeEffectValue: 1 });
+        mapInsert(state.txEnsureStory(tx).storyJobStreaks, "rev", 99);
+        let _ = state.txRollRange(tx, 1, 1000);
+        state.txMarkDirty(tx);
+        Err(OtherException("review"))
+    });
+    assertThat(tr, match e { Err(OtherException("review")) -> true, _ -> false }, "alias probe must reach forced error");
+    assertThat(tr, !mapContains(getNpc(tr, g, cid).charArt, Fist), "NPC lookup leaked world.chars.charArt");
+    assertThat(tr, !mapContains(requirePlayer(tr, g).playerCharacter.charNpc.charShop, "rev_player"), "player snapshot leaked charNpc.charShop");
+    assertThat(tr, !mapContains(getBattle(tr, g, "tester").battleEnemyState.battleChar.charNpc.charTeaches, "rev_enemy"), "battle snapshot leaked charNpc.charTeaches");
+    assertThat(tr, !mapContains(requirePlayer(tr, g).playerConcurrency, "rev") && !mapContains(getBattle(tr, g, "tester").battleState.battleActiveSkillCooldowns, "rev") && !mapContains(getBattle(tr, g, "tester").battleEnemyState.battleEffects, "rev"), "cloned mutable maps leaked");
+    assertThat(tr, match mapGet(g.stories, "tester") { Some(st) -> !mapContains(st.storyJobStreaks, "rev"), _ -> false }, "job streak leak");
+    let (newNext, _) = nextRange(@bctx.rng, 1, 1000);
+    assertThat(tr, oldNext == newNext && !mapContains(g.dirtyPlayers, "tester"), "RNG or dirty leak after actual draw")
+}
+
+def testKillSettlementReadYourOwnWrites(tr: TestRunner, baseGs: GameState): Void = {
+    let gs = newTestPlayerState(tr, baseGs);
+    let (_, g) = startTrainingBattle(tr, gs);
+    let cid = testCombatNpcId();
+    let kill = Quest { questId: "000_review", questName: "review", questObjectives: Nil, questReward: emptyQuestReward(), questEvents: [
+        QuestEvent { questEventId: "alive", questEventTrigger: TriggerKill(cid), questEventConditions: [NpcAlive(cid)], questEventActions: [SetFlag("wrong")] },
+        QuestEvent { questEventId: "dead", questEventTrigger: TriggerKill(cid), questEventConditions: [NpcDead(cid)], questEventActions: [SetFlag("right")] }
+    ] };
+    let h = updateTesterBattle("tester", (b) -> mapBattleSide(b, EnemySide, (s) -> bsSetHp(s, 0)), g);
+    mapInsert(h.world.quests, "000_review", kill);
+    let _ = state.sortedPlayerIds(h);
+    let _ = state.sortedBattleIds(h);
+    let cx = GameCtx { gs: h, rng: cell fromSeed(1), out: vecNew() };
+    let res = updateBattle(cx, 0.0, "tester");
+    assertThat(tr, match res { Ok(_) -> true, _ -> false }, "kill failed");
+    assertThat(tr, hasStoryFlag("right", h) && !hasStoryFlag("wrong", h), "kill did not read queued NPC death");
+    assertThat(tr, !listContainsStr(state.sortedBattleIds(h), "tester") && listContainsStr(state.sortedPlayerIds(h), "tester") && mapContains(h.dirtyPlayers, "tester") && !mapContains(h.isolatedBattles, "tester") && mapContains(h.respawn, cid), "kill caches/sets")
 }
 
 pub def runAllTests(): Bool = {
@@ -1753,6 +1836,8 @@ pub def runAllTests(): Bool = {
             runTest(tr, "Weiyuan chapter narrative pacing & player-isolated story battles", (r) -> testWeiyuanAndStoryIsolation(r, baseGs));
             runTest(tr, "Teacher flags, room variants, repeatable jobs, shop/equipment & v6 saves", (r) -> testKaifengRegionalAndEconomy(r, baseGs));
             runTest(tr, "Atomic PlayerTx rollback (zero state/out/rng pollution on Err)", (r) -> testAtomicTxRollback(r, baseGs));
+            runTest(tr, "PlayerTx deep isolation, read-your-own-writes, battle_not_found & RNG parity", (r) -> testTxIsolationAndReadYourOwnWrites(r, baseGs));
+            runTest(tr, "Kill settlement read-your-own-writes & sorted ID cache invalidation", (r) -> testKillSettlementReadYourOwnWrites(r, baseGs));
             runTest(tr, "Live WebSocket + Actor Hub loopback protocol & persistence", (r) -> testWebSocketActorHubLoopback(r, baseGs));
             runTest(tr, "Auth password verification, session token persistence & stale disconnect guard", (r) -> testAuthSessionAndPersistence(r, baseGs));
             runTest(tr, "SQLite WAL schema, legacy JSON auto-import & PersistActor coalescing", (r) -> testSqlitePersistenceAndPersistActor(r, baseGs));

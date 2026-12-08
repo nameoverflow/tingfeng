@@ -8,7 +8,7 @@ use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapRemove}
 use std.rand.{Rng, nextRange}
 use fp.{Set, mapFromList, mapClone, mapKeysSortedStr, setInsert, setRemove, optOr, optMap}
 use config.loadConfigurableFrom
-use entity.{CharAction, Attacking, Dialogue, Sparring, Character, Player, Direction, directionToText, Room, GameMap, Item, genderToText}
+use entity.{CharAction, Attacking, Dialogue, Sparring, CharNpcConfig, Character, Player, Direction, directionToText, Room, GameMap, Item, genderToText}
 use creation.{CharacterCreationChoice, characterCreationConfigPath, loadCharacterCreationConfig, applyCharacterCreationChoice}
 use quest.{PlayerStoryState, newPlayerStoryStateFor}
 use world.{World, WorldException, MapNotFound, RoomNotFound, ItemNotFound, CharNotFound, worldExceptionText, loadAllAssets}
@@ -142,7 +142,16 @@ pub def sortedBattleIds(gs: GameState): List String = match @gs.gameSortedBattle
 }
 
 pub def snapshotCharacter(c: Character): Character = Character {
-    ..c, charEquipped: mapClone(c.charEquipped), charEnabled: mapClone(c.charEnabled), charArt: mapClone(c.charArt),
+    ..c,
+    charEquipped: mapClone(c.charEquipped),
+    charEnabled: mapClone(c.charEnabled),
+    charArt: mapClone(c.charArt),
+    charNpc: CharNpcConfig {
+        ..c.charNpc,
+        charActions: mapClone(c.charNpc.charActions),
+        charTeaches: mapClone(c.charNpc.charTeaches),
+        charShop: mapClone(c.charNpc.charShop),
+    },
 }
 
 pub def snapshotPlayer(p: Player): Player = Player {
@@ -194,6 +203,7 @@ pub data PlayerTx {
     txWorld: World,
     txSlice: Cell PlayerSlice,
     txCharOverrides: Map String Character,
+    txRoomOverrides: Map (String, (Int, Int)) (Set String),
     txRng: Cell Rng,
     txOut: Vec PlayerResp,
     txCmds: Vec GameCmd,
@@ -212,7 +222,8 @@ pub def beginPlayerTx(ctx: GameCtx, pid: String): Result PlayerTx GameException 
     };
     Ok(PlayerTx {
         txPid: pid, txWorld: gs.world, txSlice: cell slice,
-        txCharOverrides: mapNew(), txRng: cell (@ctx.rng), txOut: vecNew(), txCmds: vecNew(),
+        txCharOverrides: mapNew(), txRoomOverrides: mapNew(),
+        txRng: cell (@ctx.rng), txOut: vecNew(), txCmds: vecNew(),
     })
 }
 
@@ -221,7 +232,7 @@ pub def commitPlayerTx(ctx: GameCtx, tx: PlayerTx): Void = {
     let pid = tx.txPid;
     let slice = @tx.txSlice;
     putPlayer(gs, pid, slice.slicePlayer);
-    match slice.sliceStory { Some(st) -> mapInsert(gs.stories, pid, st), None -> () };
+    restoreOptMap(gs.stories, pid, slice.sliceStory);
     restoreOptMap(gs.playerRuntime, pid, slice.sliceRuntime);
     match slice.sliceBattle { Some(b) -> putBattle(gs, pid, b), None -> removeBattle(gs, pid) };
     if (slice.sliceIsolatedBattle) setInsert(gs.isolatedBattles, pid) else setRemove(gs.isolatedBattles, pid);
@@ -293,19 +304,67 @@ pub def txMarkDirty(tx: PlayerTx): Void = {
 pub def txEmitTo(tx: PlayerTx, pid: String, resp: ActionResp): Void = vecPush(tx.txOut, (pid, resp))
 pub def txEmit(tx: PlayerTx, resp: ActionResp): Void = txEmitTo(tx, tx.txPid, resp)
 pub def txEmitAll(tx: PlayerTx, resps: List PlayerResp): Void = for p in resps { vecPush(tx.txOut, p) }
-pub def txRollRange(tx: PlayerTx, lo: Int, hi: Int): Int =
-    if (hi <= lo) lo else { let (v, r2) = nextRange(@tx.txRng, lo, hi); tx.txRng <- r2; v }
+pub def txRollRange(tx: PlayerTx, lo: Int, hi: Int): Int = {
+    let (v, r2) = nextRange(@tx.txRng, lo, hi);
+    tx.txRng <- r2;
+    v
+}
 pub def txPickRandom(tx: PlayerTx, xs: List a): Option a =
     if (listLen(xs) == 0) None else listNth(xs, txRollRange(tx, 0, listLen(xs) - 1))
 pub def txLookupWorldChar(tx: PlayerTx, cid: String): Option Character =
-    match mapGet(tx.txCharOverrides, cid) { Some(c) -> Some(c), None -> mapGet(tx.txWorld.chars, cid) }
+    match mapGet(tx.txCharOverrides, cid) {
+        Some(c) -> Some(c),
+        None -> match mapGet(tx.txWorld.chars, cid) {
+            Some(c) -> {
+                let cloned = snapshotCharacter(c);
+                mapInsert(tx.txCharOverrides, cid, cloned);
+                Some(cloned)
+            },
+            None -> None,
+        },
+    }
 pub def txWorldChar(tx: PlayerTx, cid: String): Result Character WorldException =
     match txLookupWorldChar(tx, cid) { Some(c) -> Ok(c), None -> Err(CharNotFound(cid)) }
-pub def txPushCmd(tx: PlayerTx, cmd: GameCmd): Void = vecPush(tx.txCmds, cmd)
-pub def txSetWorldChar(tx: PlayerTx, ch: Character): Void = {
-    mapInsert(tx.txCharOverrides, ch.charId, ch);
-    txPushCmd(tx, CmdSetWorldChar(ch.charId, ch))
+def ensureTxRoomPlayers(tx: PlayerTx, mid: String, pos: (Int, Int)): Set String = {
+    let key = (mid, pos);
+    match mapGet(tx.txRoomOverrides, key) {
+        Some(players) -> players,
+        None -> {
+            let cloned = match world.lookupWorldRoom(tx.txWorld, mid, pos) {
+                Some(r) -> mapClone(r.roomPlayer),
+                None -> mapNew(),
+            };
+            mapInsert(tx.txRoomOverrides, key, cloned);
+            cloned
+        },
+    }
 }
+pub def txRoomPlayers(tx: PlayerTx, mid: String, pos: (Int, Int)): Set String =
+    mapClone(ensureTxRoomPlayers(tx, mid, pos))
+pub def txWorldRoom(tx: PlayerTx, mid: String, pos: (Int, Int)): Result Room WorldException = {
+    let r = worldRoom(tx.txWorld, mid, pos)?;
+    Ok(Room { ..r, roomPlayer: txRoomPlayers(tx, mid, pos) })
+}
+pub def txPushCmd(tx: PlayerTx, cmd: GameCmd): Void = {
+    let stored = match cmd {
+        CmdRoomAddPlayer(mid, pos, targetPid) -> {
+            setInsert(ensureTxRoomPlayers(tx, mid, pos), targetPid);
+            cmd
+        },
+        CmdRoomRemovePlayer(mid, pos, targetPid) -> {
+            setRemove(ensureTxRoomPlayers(tx, mid, pos), targetPid);
+            cmd
+        },
+        CmdSetWorldChar(cid, ch) -> {
+            let cloned = snapshotCharacter(ch);
+            mapInsert(tx.txCharOverrides, cid, cloned);
+            CmdSetWorldChar(cid, cloned)
+        },
+        CmdSetRespawn(_, _) -> cmd,
+    };
+    vecPush(tx.txCmds, stored)
+}
+pub def txSetWorldChar(tx: PlayerTx, ch: Character): Void = txPushCmd(tx, CmdSetWorldChar(ch.charId, ch))
 pub def txSetRespawn(tx: PlayerTx, cid: String, sec: Float): Void = txPushCmd(tx, CmdSetRespawn(cid, sec))
 
 pub def worldMap(w: World, mid: String): Result GameMap WorldException =
