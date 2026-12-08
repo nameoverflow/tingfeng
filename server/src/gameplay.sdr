@@ -1574,3 +1574,5 @@ pub def probeConditionsTx(tx: PlayerTx, npc: String): Result Bool GameException 
     let _ = executeOneStoryActionTx(tx, 0, HideNpc(npc))?;
     Ok(before && has && lacks && flag && !npcVisibleToPlayerTx(tx, npc))
 }
+
+pub def probeGrantDropsTx(tx: PlayerTx, ch: Character): Result Void GameException = grantBattleDropsTx(tx, ch)

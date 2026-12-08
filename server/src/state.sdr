@@ -4,7 +4,7 @@ use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
 use std.list.{listLen, listNth}
 use std.vec.{Vec, vecNew, vecLen, vecPush, vecToList}
-use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapRemove}
+use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapRemove, mapEntries}
 use std.rand.{Rng, nextRange}
 use fp.{Set, mapFromList, mapClone, mapKeysSortedStr, setInsert, setRemove, optOr, optMap}
 use config.loadConfigurableFrom
@@ -274,6 +274,10 @@ pub def txEnsureStory(tx: PlayerTx): PlayerStoryState = {
         Some(st) -> st,
         None -> {
             let st = newPlayerStoryStateFor(tx.txWorld.chars);
+            for (cid, c) in mapEntries(tx.txCharOverrides) {
+                if (c.charNpc.charInitiallyHidden) setInsert(st.storyHiddenNpcs, cid)
+                else setRemove(st.storyHiddenNpcs, cid)
+            };
             tx.txSlice <- PlayerSlice { ..s, sliceStory: Some(st) };
             st
         },
@@ -313,12 +317,12 @@ pub def txPickRandom(tx: PlayerTx, xs: List a): Option a =
     if (listLen(xs) == 0) None else listNth(xs, txRollRange(tx, 0, listLen(xs) - 1))
 pub def txLookupWorldChar(tx: PlayerTx, cid: String): Option Character =
     match mapGet(tx.txCharOverrides, cid) {
-        Some(c) -> Some(c),
+        Some(c) -> Some(snapshotCharacter(c)),
         None -> match mapGet(tx.txWorld.chars, cid) {
             Some(c) -> {
                 let cloned = snapshotCharacter(c);
                 mapInsert(tx.txCharOverrides, cid, cloned);
-                Some(cloned)
+                Some(snapshotCharacter(cloned))
             },
             None -> None,
         },
@@ -343,7 +347,7 @@ pub def txRoomPlayers(tx: PlayerTx, mid: String, pos: (Int, Int)): Set String =
     mapClone(ensureTxRoomPlayers(tx, mid, pos))
 pub def txWorldRoom(tx: PlayerTx, mid: String, pos: (Int, Int)): Result Room WorldException = {
     let r = worldRoom(tx.txWorld, mid, pos)?;
-    Ok(Room { ..r, roomPlayer: txRoomPlayers(tx, mid, pos) })
+    Ok(Room { ..r, roomExits: mapClone(r.roomExits), roomPlayer: txRoomPlayers(tx, mid, pos) })
 }
 pub def txPushCmd(tx: PlayerTx, cmd: GameCmd): Void = {
     let stored = match cmd {

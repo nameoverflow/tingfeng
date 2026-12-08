@@ -9,7 +9,7 @@ use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapRemove, mapLen}
 use std.vec.{vecNew, vecLen, vecToList}
 use std.codec.{at, str}
 use json.decodeString
-use std.rand.{fromSeed, nextRange}
+use std.rand.{nextI64, fromSeed, nextRange}
 use std.conc.{atomicNew, atomicStore}
 use sys.time.sleepMs
 use sys.fs.{fileExists, isDir, mkdirAll, writeFile, removeFile}
@@ -24,7 +24,7 @@ use fp.{
     setInsert, setRemove, optOr, listMaxInt, listContainsStr, listFilterMap, listConcatMap
 }
 use entity.{
-    EquipSlot, WeaponSlot, ArmorSlot, FootwearSlot, AccessorySlot,
+    CharDrops, DropItemEntry, EquipSlot, WeaponSlot, ArmorSlot, FootwearSlot, AccessorySlot,
     ActiveEffect, AnimationRef, AttackMove,
     ArtType, Foundation, Internal, Sword, Fist,
     ArtRequirement, MartialArt, ArtEntity,
@@ -67,7 +67,7 @@ use combat.{
     unlockedPreparedAttacks, splitByShares
 }
 use state.{
-    newPlayerRuntime, PlayerRuntime,
+    CmdRoomRemovePlayer, newPlayerRuntime, PlayerRuntime,
     CmdSetWorldChar, PlayerSlice, GameState, GameCtx, loadGameState,
     GameException, UnableToInteract, StructuredException, OtherException, gameExceptionText,
     snapshotCharacter, snapshotPlayer, snapshotStory, snapshotBattle,
@@ -1818,6 +1818,72 @@ def testKillSettlementReadYourOwnWrites(tr: TestRunner, baseGs: GameState): Void
     assertThat(tr, !listContainsStr(state.sortedBattleIds(h), "tester") && listContainsStr(state.sortedPlayerIds(h), "tester") && mapContains(h.dirtyPlayers, "tester") && !mapContains(h.isolatedBattles, "tester") && mapContains(h.respawn, cid), "kill caches/sets")
 }
 
+def testR2RoomFallbackAndRollback(tr: TestRunner, baseGs: GameState): Void = {
+    let gs = newTestPlayerState(tr, baseGs);
+    let ctx = GameCtx { gs: gs, rng: cell fromSeed(1), out: vecNew() };
+    let mid = "bianshui_road"; let pos = (0, 0);
+    let setup = movePlayerToRoom(ctx, "tester", mid, pos);
+    assertThat(tr, match setup { Ok(rr) -> mapContains(rr.roomExits, North), _ -> false }, "real north exit fixture");
+    let outcome: Result Void GameException = state.runPlayerTx(ctx, "tester", (tx) -> {
+        let r = state.txWorldRoom(tx, mid, pos)?;
+        setRemove(r.roomPlayer, "tester");
+        setInsert(state.txRoomPlayers(tx, mid, pos), "phantom");
+        let next = state.txWorldRoom(tx, mid, pos)?;
+        assertThat(tr, mapContains(next.roomPlayer, "tester") && !mapContains(next.roomPlayer, "phantom"), "room fallback member alias");
+        let _ = mapRemove(r.roomExits, North);
+        state.txPushCmd(tx, CmdRoomRemovePlayer(mid, pos, "tester"));
+        setInsert(state.txWorldRoom(tx, mid, pos)?.roomPlayer, "phantom2");
+        assertThat(tr, !mapContains(state.txRoomPlayers(tx, mid, pos), "phantom2"), "room override member alias");
+        Err(OtherException("abort"))
+    });
+    assertThat(tr, match outcome { Err(OtherException("abort")) -> true, _ -> false }, "room probe reached Err");
+    let r = match lookupWorldRoom(gs.world, mid, pos) { Some(room) -> room, _ -> abortSpec("fixture") };
+    assertThat(tr, mapContains(r.roomPlayer, "tester") && !mapContains(r.roomPlayer, "phantom") && !mapContains(r.roomPlayer, "phantom2"), "world member leak");
+    assertThat(tr, mapContains(r.roomExits, North), "aborted room read removed live north exit");
+    assertThat(tr, match playerMove(ctx, "tester", North) { Ok(_) -> true, Err(e) -> { printLn("move after abort: " + gameExceptionText(e)); false } }, "normal north movement broken after abort")
+}
+
+def testR2NpcCommandAndStoryInit(tr: TestRunner, baseGs: GameState): Void = {
+    let gs = newTestPlayerState(tr, baseGs);
+    let ctx = GameCtx { gs: gs, rng: cell fromSeed(1), out: vecNew() };
+    let cid = testCombatNpcId();
+    let _ = mapRemove(gs.stories, "tester");
+    let res = state.runPlayerTx(ctx, "tester", (tx) -> {
+        let c = state.txWorldChar(tx, cid)?;
+        let changed = Character { ..c, charNpc: CharNpcConfig { ..c.charNpc, charInitiallyHidden: true } };
+        state.txSetWorldChar(tx, changed);
+        mapInsert(changed.charNpc.charShop, "after-enqueue", 999);
+        let view = state.txWorldChar(tx, cid)?;
+        assertThat(tr, !mapContains(view.charNpc.charShop, "after-enqueue"), "NPC command payload aliases producer");
+        Ok(mapContains(state.txEnsureStory(tx).storyHiddenNpcs, cid))
+    });
+    assertThat(tr, match res { Ok(hidden) -> hidden, _ -> false }, "new story missed queued initially-hidden NPC");
+    assertThat(tr, getNpc(tr, gs, cid).charNpc.charInitiallyHidden && !mapContains(getNpc(tr, gs, cid).charNpc.charShop, "after-enqueue"), "NPC commit flags or command payload");
+    assertThat(tr, match mapGet(gs.stories, "tester") { Some(st) -> mapContains(st.storyHiddenNpcs, cid), _ -> false }, "committed new story contradicts NPC initial visibility")
+}
+
+def testR2DropsRngParity(tr: TestRunner, baseGs: GameState): Void = {
+    for (lo, hi, qlo, qhi, chance) in [(4, 4, 2, 2, 100), (6, 4, 5, 2, 100), (0, 0, 2, 7, 0), (1, 8, 3, 9, 100), (1, 8, 3, 9, 48), (0, 0, 1, 2, 48)] {
+        for seed in [1, 2, 3, 4, 5, 6, 7, 8] {
+            let gs = newTestPlayerState(tr, baseGs);
+            let ctx = GameCtx { gs: gs, rng: cell fromSeed(seed), out: vecNew() };
+            let rng = cell fromSeed(seed);
+            let oldRoll = (a, b) -> if (b <= a) a else { let (v, r2) = nextRange(@rng, a, b); rng <- r2; v };
+            let money = if (hi > 0) oldRoll(lo, hi) else 0;
+            let qty = if (oldRoll(1, 100) <= chance) oldRoll(qlo, qhi) else 0;
+            let npc = getNpc(tr, gs, testCombatNpcId());
+            let entry = DropItemEntry { dropItemId: "r2-item", dropChance: chance, dropMin: qlo, dropMax: qhi };
+            let drop = CharDrops { dropsMoneyMin: lo, dropsMoneyMax: hi, dropsItems: [entry] };
+            let ch = Character { ..npc, charNpc: CharNpcConfig { ..npc.charNpc, charDrops: Some(drop) } };
+            let res = state.runPlayerTx(ctx, "tester", (tx) -> gameplay.probeGrantDropsTx(tx, ch));
+            let p = requirePlayer(tr, gs);
+            let (want, _) = nextI64(@rng);
+            let (got, _) = nextI64(@ctx.rng);
+            assertThat(tr, match res { Ok(_) -> p.playerMoney == money && optOr(mapGet(p.playerInventory, "r2-item"), 0) == qty && want == got, _ -> false }, "drop/RNG divergence")
+        }
+    }
+}
+
 pub def runAllTests(): Bool = {
     printLn("Running Tingfeng Sidra backend test suite...");
     match loadGameState("resources/scripts") {
@@ -1838,6 +1904,9 @@ pub def runAllTests(): Bool = {
             runTest(tr, "Atomic PlayerTx rollback (zero state/out/rng pollution on Err)", (r) -> testAtomicTxRollback(r, baseGs));
             runTest(tr, "PlayerTx deep isolation, read-your-own-writes, battle_not_found & RNG parity", (r) -> testTxIsolationAndReadYourOwnWrites(r, baseGs));
             runTest(tr, "Kill settlement read-your-own-writes & sorted ID cache invalidation", (r) -> testKillSettlementReadYourOwnWrites(r, baseGs));
+            runTest(tr, "R2 room fallback, roomExits & member rollback isolation", (r) -> testR2RoomFallbackAndRollback(r, baseGs));
+            runTest(tr, "R2 NPC command payload isolation & story initial visibility", (r) -> testR2NpcCommandAndStoryInit(r, baseGs));
+            runTest(tr, "R2 drop and RNG parity across 48 seed/range cases", (r) -> testR2DropsRngParity(r, baseGs));
             runTest(tr, "Live WebSocket + Actor Hub loopback protocol & persistence", (r) -> testWebSocketActorHubLoopback(r, baseGs));
             runTest(tr, "Auth password verification, session token persistence & stale disconnect guard", (r) -> testAuthSessionAndPersistence(r, baseGs));
             runTest(tr, "SQLite WAL schema, legacy JSON auto-import & PersistActor coalescing", (r) -> testSqlitePersistenceAndPersistActor(r, baseGs));
