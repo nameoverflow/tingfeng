@@ -4,9 +4,9 @@ version = 2
 [[pkg]]
 name = "crema"
 url = "github.com/sidra-lang/crema"
-version = "0.6.1"
-rev = "dfc8c08a0ebc27454065737f934fe857ad38f031"
-sha256 = "d58c07fe3188aeca602dc5a84c9f7b8259392c6ed396c355a8138b0599315c80"
+version = "0.6.2"
+rev = "108d2439fa4115d1c56fa6454d290f2859f6d62c"
+sha256 = "a5f2db13038ba56e15e7b86b23628f92a56884ada7fec5cf6a8b2bcce9c81ab1"
 
 [[pkg]]
 name = "json"
