@@ -21,7 +21,7 @@ use catalog.{
     stagingFor, battleActionFor, idleActionIdForStyle, reactionActionIdForStyle, isTravelMotion
 }
 
-pub data BattleSide : Eq { SidePlayer, SideEnemy }
+pub data BattleSide { SidePlayer, SideEnemy } : Eq
 pub def sideEq(a: BattleSide, b: BattleSide): Bool = a == b
 pub def parseBattleSide(raw: String): BattleSide = if (raw == "enemy") SideEnemy else SidePlayer
 pub def sideHome(s: BattleSide): Float = match s { SidePlayer -> -282.0, SideEnemy -> 282.0 }

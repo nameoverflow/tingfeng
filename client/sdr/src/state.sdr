@@ -43,7 +43,7 @@ use battle.{
 }
 
 // Page Modes, Outbound Host Commands & Domain Sub-Records
-pub data AppPage : Eq { PageGame, PageBattleLab, PagePoseSheet }
+pub data AppPage { PageGame, PageBattleLab, PagePoseSheet } : Eq
 pub def pageEq(a: AppPage, b: AppPage): Bool = a == b
 pub data LogLine { llId: Int, llKind: String, llText: String }
 pub data ClientCmd {

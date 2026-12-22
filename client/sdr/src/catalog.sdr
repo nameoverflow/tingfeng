@@ -10,11 +10,11 @@ use prelude.{optOr, listIsEmpty, listFilterMap, listConcatMap}
 use protocol.{CombatResult, ResHit, ResDodge, ResParry, ResEffect, vLookup, fStr, fStrOr, fIntOr, fFloat, fFloatOr, fArr, fStrList}
 use pose.{CombatStyle, StyleFist, StyleSword, StyleBlade, StyleSpear, StyleStaff, parseCombatStyle}
 
-pub data PinPoint : Eq { PinHand, PinFoot, PinBlade }
+pub data PinPoint { PinHand, PinFoot, PinBlade } : Eq
 pub def pinEq(a: PinPoint, b: PinPoint): Bool = a == b
 def parsePin(raw: String): Option PinPoint = match raw { "hand" -> Some(PinHand), "foot" -> Some(PinFoot), "blade" -> Some(PinBlade), _ -> None }
 
-pub data TargetReaction : Eq { ReactHit, ReactDodge, ReactParry, ReactEffect, ReactNone }
+pub data TargetReaction { ReactHit, ReactDodge, ReactParry, ReactEffect, ReactNone } : Eq
 pub def reactEq(a: TargetReaction, b: TargetReaction): Bool = a == b
 def parseReaction(raw: String): TargetReaction = match raw {
     "hit" -> ReactHit, "dodge" -> ReactDodge, "parry" -> ReactParry, "effect" -> ReactEffect, _ -> ReactNone,
@@ -22,7 +22,7 @@ def parseReaction(raw: String): TargetReaction = match raw {
 
 pub data FrameHold { fhFrameId: String, fhHoldMs: Float }
 pub data PoseKey { pkAtMs: Float, pkPose: String, pkPin: Option PinPoint, pkReach: Option Float, pkContactY: Option Float }
-pub data OffsetEase : Eq { EaseCut, EaseLinear, EaseOut }
+pub data OffsetEase { EaseCut, EaseLinear, EaseOut } : Eq
 pub def easeEq(a: OffsetEase, b: OffsetEase): Bool = a == b
 pub data OffsetKey { okAtMs: Float, okX: Float, okY: Float, okAngle: Float, okEase: OffsetEase }
 pub data HitDef { hdAtMs: Float, hdHitStopMs: Float, hdShare: Float, hdStaging: Option Value }

@@ -13,6 +13,8 @@ use prelude.{
 use crema.gfx.{Vec2, vec2}
 use crema.stage.solveTwoBoneIk
 use protocol.{vLookup, vFloat, fStr, fFloat, fFloatOr}
+use ink_marks
+use female_head
 
 pub data CombatStyle { StyleFist, StyleSword, StyleBlade, StyleSpear, StyleStaff }
 pub def combatStyleText(s: CombatStyle): String = match s {
@@ -61,11 +63,11 @@ pub def parseWeaponVisual(raw: String, fallbackStyle: CombatStyle): WeaponVisual
     _ -> defaultWeaponForStyle(fallbackStyle),
 }
 
-pub data VisualProfile : Eq { ProfileMale, ProfileFemale }
+pub data VisualProfile { ProfileMale, ProfileFemale } : Eq
 pub def profileEq(a: VisualProfile, b: VisualProfile): Bool = a == b
 pub def parseVisualProfile(raw: String): VisualProfile = if (raw == "female") ProfileFemale else ProfileMale
 
-pub data LookStyle : Eq { LookMaiden, LookPonytail }
+pub data LookStyle { LookMaiden, LookPonytail } : Eq
 pub def lookEq(a: LookStyle, b: LookStyle): Bool = a == b
 
 pub data Bones { bTorso: Float, bNeck: Float, bHeadRadius: Float, bUpperArm: Float, bForearm: Float, bThigh: Float, bShin: Float }
