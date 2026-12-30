@@ -12,78 +12,78 @@ use std.bytes.{bytesNew, bytesPushByte, bytesToString, bytesFromString}
 use std.codec.{Value, VNull, VObj, DecodeErr, makeErr, Decoder, run, andThen, value, succeed, fail, str, int, float, bool, list}
 
 pub concept Semigroup a { def (<+>)(x: a, y: a): a }
-pub concept (Semigroup a) => Monoid a { def empty(): a }
+pub concept (Semigroup a) => Monoid a { def empty (): a }
 instance Semigroup (List a) { def (<+>)(xs, ys) = listAppend(xs, ys) }
 instance Monoid (List a) { def empty() = Nil }
 pub def foldMapList(xs: List a, f: a -> m): m = match xs { Nil -> empty(), Cons(h, t) -> f(h) <+> foldMapList(t, f) }
 
 pub def compareStr(a: String, b: String): Int =
-    if (a == b) 0
-    else {
-        let na = strLen(a); let nb = strLen(b); let lim = minInt(na, nb);
-        let i = cell 0; let res = cell 0;
-        while (@i < lim && @res == 0) {
-            let d = (strByteAt(a, @i) & 255) - (strByteAt(b, @i) & 255);
-            if (d != 0) { res <- d; break };
-            i <- @i + 1
-        };
-        if (@res != 0) @res else na - nb
-    }
+  if (a == b) 0
+  else {
+    let na = strLen(a); let nb = strLen(b); let lim = minInt(na, nb);
+    let i = cell 0; let res = cell 0;
+    while (@i < lim && @res == 0) {
+      let d = (strByteAt(a, @i) & 255) - (strByteAt(b, @i) & 255);
+      if (d != 0) { res <- d; break };
+      i <- @i + 1
+    };
+    if (@res != 0) @res else na - nb
+  }
 
 def mergeSorted(xs: List a, ys: List a, cmp: (a, a) -> Int): List a = match (xs, ys) {
-    (Nil, _) -> ys,
-    (_, Nil) -> xs,
-    (Cons(x, xr), Cons(y, yr)) -> if (cmp(x, y) <= 0) Cons(x, mergeSorted(xr, ys, cmp)) else Cons(y, mergeSorted(xs, yr, cmp)),
+  (Nil, _) -> ys,
+  (_, Nil) -> xs,
+  (Cons(x, xr), Cons(y, yr)) -> if (cmp(x, y) <= 0) Cons(x, mergeSorted(xr, ys, cmp)) else Cons(y, mergeSorted(xs, yr, cmp)),
 }
 
 def splitHalf(xs: List a, a1: List a, a2: List a): (List a, List a) = match xs {
-    Nil -> (a1, a2),
-    Cons(x, rest) -> splitHalf(rest, a2, Cons(x, a1)),
+  Nil -> (a1, a2),
+  Cons(x, rest) -> splitHalf(rest, a2, Cons(x, a1)),
 }
 
 pub def sortListBy(xs: List a, cmp: (a, a) -> Int): List a = match xs {
-    Nil -> Nil,
-    Cons(_, Nil) -> xs,
-    _ -> { let (l, r) = splitHalf(xs, Nil, Nil); mergeSorted(sortListBy(l, cmp), sortListBy(r, cmp), cmp) },
+  Nil -> Nil,
+  Cons(_, Nil) -> xs,
+  _ -> { let (l, r) = splitHalf(xs, Nil, Nil); mergeSorted(sortListBy(l, cmp), sortListBy(r, cmp), cmp) },
 }
 
 pub type Set k = Map k Void
 
 pub def (Hash k) => mapFromList(pairs: List (k, v)): Map k v = {
-    let m: Map k v = mapNew();
-    for (k, v) in pairs { mapInsert(m, k, v) };
-    m
+  let m: Map k v = mapNew();
+  for (k, v) in pairs { mapInsert(m, k, v) };
+  m
 }
 
 pub def (Hash k) => mapClone(m: Map k v): Map k v = {
-    let out: Map k v = mapNew();
-    for (k, v) in mapEntries(m) { mapInsert(out, k, v) };
-    out
+  let out: Map k v = mapNew();
+  for (k, v) in mapEntries(m) { mapInsert(out, k, v) };
+  out
 }
 
 pub def (Hash k) => mapUnionLeft(a: Map k v, b: Map k v): Map k v = {
-    let out = mapClone(b);
-    for (k, v) in mapEntries(a) { mapInsert(out, k, v) };
-    out
+  let out = mapClone(b);
+  for (k, v) in mapEntries(a) { mapInsert(out, k, v) };
+  out
 }
 
 pub def (Hash k) => mapUpdateVal(m: Map k v, key: k, f: v -> v): Void =
-    match mapGet(m, key) { Some(v) -> mapInsert(m, key, f(v)), None -> () }
+  match mapGet(m, key) { Some(v) -> mapInsert(m, key, f(v)), None -> () }
 
 pub def (Hash k) => mapMapNew(m: Map k v, f: v -> w): Map k w = {
-    let out: Map k w = mapNew();
-    for (k, v) in mapEntries(m) { mapInsert(out, k, f(v)) };
-    out
+  let out: Map k w = mapNew();
+  for (k, v) in mapEntries(m) { mapInsert(out, k, f(v)) };
+  out
 }
 
 pub def (Hash k) => mapFilterNew(m: Map k v, pred: v -> Bool): Map k v = {
-    let out: Map k v = mapNew();
-    for (k, v) in mapEntries(m) { if (pred(v)) mapInsert(out, k, v) };
-    out
+  let out: Map k v = mapNew();
+  for (k, v) in mapEntries(m) { if (pred(v)) mapInsert(out, k, v) };
+  out
 }
 
 pub def mapEntriesSortedBy(m: Map k v, cmp: (k, k) -> Int): List (k, v) =
-    sortListBy(vecToList(mapEntries(m)), (a, b) -> match (a, b) { ((k1, _), (k2, _)) -> cmp(k1, k2) })
+  sortListBy(vecToList(mapEntries(m)), (a, b) -> match (a, b) { ((k1, _), (k2, _)) -> cmp(k1, k2) })
 
 pub def mapEntriesSortedStr(m: Map String v): List (String, v) = mapEntriesSortedBy(m, compareStr)
 pub def mapKeysSortedStr(m: Map String v): List String = sortListBy(vecToList(mapKeys(m)), compareStr)
@@ -92,7 +92,7 @@ pub def mapKeysList(m: Map k v): List k = vecToList(mapKeys(m))
 pub def mapEntriesList(m: Map k v): List (k, v) = vecToList(mapEntries(m))
 
 pub def (Hash k) => setFromList(xs: List k): Set k = {
-    let s: Set k = mapNew(); for k in xs { mapInsert(s, k, ()) }; s
+  let s: Set k = mapNew(); for k in xs { mapInsert(s, k, ()) }; s
 }
 
 pub def (Hash k) => setInsert(s: Set k, k: k): Void = mapInsert(s, k, ())
@@ -103,34 +103,34 @@ pub def vecTruncate(v: Vec a, targetLen: Int): Void = while (vecLen(v) > targetL
 pub def asObj(v: Value): Result (List (String, Value)) DecodeErr = match v { VObj(fs) -> Ok(fs), _ -> Err(makeErr("$", "expected object")) }
 
 pub def decoderFrom(f: Value -> Result a DecodeErr): Decoder a =
-    andThen((v) -> match f(v) {
-        Ok(x) -> succeed(x),
-        Err(e) -> fail(if (e.path == "$") e.message else e.path + ": " + e.message),
-    }, value)
+  andThen((v) -> match f(v) {
+    Ok(x) -> succeed(x),
+    Err(e) -> fail(if (e.path == "$") e.message else e.path + ": " + e.message),
+  }, value)
 
 pub def lookupField(fs: List (String, Value), key: String): Option Value = match fs {
-    Nil -> None,
-    Cons((k, v), rest) -> if (k == key) Some(v) else lookupField(rest, key),
+  Nil -> None,
+  Cons((k, v), rest) -> if (k == key) Some(v) else lookupField(rest, key),
 }
 
 def wrapFieldErr(key: String, e: DecodeErr): DecodeErr =
-    makeErr("$." + key + (if (e.path == "$") "" else strSlice(e.path, 1, strLen(e.path))), e.message)
+  makeErr("$." + key + (if (e.path == "$") "" else strSlice(e.path, 1, strLen(e.path))), e.message)
 
 pub def reqField(fs: List (String, Value), key: String, dec: Decoder a): Result a DecodeErr =
-    match lookupField(fs, key) {
-        None -> Err(makeErr("$." + key, "missing required field '" + key + "'")),
-        Some(v) -> match run(dec, v) { Ok(x) -> Ok(x), Err(e) -> Err(wrapFieldErr(key, e)) },
-    }
+  match lookupField(fs, key) {
+    None -> Err(makeErr("$." + key, "missing required field '" + key + "'")),
+    Some(v) -> match run(dec, v) { Ok(x) -> Ok(x), Err(e) -> Err(wrapFieldErr(key, e)) },
+  }
 
 pub def optField(fs: List (String, Value), key: String, dec: Decoder a): Result (Option a) DecodeErr =
-    match lookupField(fs, key) {
-        None -> Ok(None),
-        Some(VNull) -> Ok(None),
-        Some(v) -> match run(dec, v) { Ok(x) -> Ok(Some(x)), Err(e) -> Err(wrapFieldErr(key, e)) },
-    }
+  match lookupField(fs, key) {
+    None -> Ok(None),
+    Some(VNull) -> Ok(None),
+    Some(v) -> match run(dec, v) { Ok(x) -> Ok(Some(x)), Err(e) -> Err(wrapFieldErr(key, e)) },
+  }
 
 pub def defField(fs: List (String, Value), key: String, dec: Decoder a, fallback: a): Result a DecodeErr =
-    match optField(fs, key, dec)? { Some(x) -> Ok(x), None -> Ok(fallback) }
+  match optField(fs, key, dec)? { Some(x) -> Ok(x), None -> Ok(fallback) }
 
 pub def reqStr(fs: List (String, Value), k: String): Result String DecodeErr = reqField(fs, k, str)
 pub def reqInt(fs: List (String, Value), k: String): Result Int DecodeErr = reqField(fs, k, int)
@@ -151,15 +151,15 @@ pub def maxFloat(a: Float, b: Float): Float = if (a > b) a else b
 pub def clampFloat(lo: Float, hi: Float, x: Float): Float = maxFloat(lo, minFloat(hi, x))
 
 pub def floorDiv(a: Int, b: Int): Int = {
-    let q = a / b; let r = a % b;
-    if (r != 0 && ((r < 0 && b > 0) || (r > 0 && b < 0))) q - 1 else q
+  let q = a / b; let r = a % b;
+  if (r != 0 && ((r < 0 && b > 0) || (r > 0 && b < 0))) q - 1 else q
 }
 
 pub def floorInt(x: Float): Int = floatToInt(floor(x))
 pub def ceilInt(x: Float): Int = floatToInt(ceil(x))
 pub def roundInt(x: Float): Int = {
-    let f = floorInt(x); let diff = x - intToFloat(f);
-    if (diff < 0.5) f else if (diff > 0.5) f + 1 else if ((f & 1) == 0) f else f + 1
+  let f = floorInt(x); let diff = x - intToFloat(f);
+  if (diff < 0.5) f else if (diff > 0.5) f + 1 else if ((f & 1) == 0) f else f + 1
 }
 
 pub def optOr(opt: Option a, fallback: a): a = unwrapOr(opt, fallback)
@@ -171,16 +171,16 @@ pub def optMap(opt: Option a, f: a -> b): Option b = match opt { Some(x) -> Some
 pub def listFind(xs: List a, pred: a -> Bool): Option a = match xs { Nil -> None, Cons(h, t) -> if (pred(h)) Some(h) else listFind(t, pred) }
 
 def filterMapLoop(xs: List a, f: a -> Option b, acc: List b): List b = match xs {
-    Nil -> listRev(acc),
-    Cons(h, t) -> match f(h) { Some(y) -> filterMapLoop(t, f, Cons(y, acc)), None -> filterMapLoop(t, f, acc) },
+  Nil -> listRev(acc),
+  Cons(h, t) -> match f(h) { Some(y) -> filterMapLoop(t, f, Cons(y, acc)), None -> filterMapLoop(t, f, acc) },
 }
 pub def listFilterMap(xs: List a, f: a -> Option b): List b = filterMapLoop(xs, f, Nil)
 
 pub def listConcatMap(xs: List a, f: a -> List b): List b = match xs { Nil -> Nil, Cons(h, t) -> listAppend(f(h), listConcatMap(t, f)) }
 
 def zipWithLoop(xs: List a, ys: List b, f: (a, b) -> c, acc: List c): List c = match (xs, ys) {
-    (Cons(x, xr), Cons(y, yr)) -> zipWithLoop(xr, yr, f, Cons(f(x, y), acc)),
-    _ -> listRev(acc),
+  (Cons(x, xr), Cons(y, yr)) -> zipWithLoop(xr, yr, f, Cons(f(x, y), acc)),
+  _ -> listRev(acc),
 }
 pub def listZipWith(xs: List a, ys: List b, f: (a, b) -> c): List c = zipWithLoop(xs, ys, f, Nil)
 
@@ -189,22 +189,22 @@ pub def listMaxInt(xs: List Int, fallback: Int): Int = match xs { Nil -> fallbac
 pub def listMinInt(xs: List Int, fallback: Int): Int = match xs { Nil -> fallback, Cons(h, t) -> foldl(t, h, (acc, x) -> minInt(acc, x)) }
 
 pub def strToLowerAscii(s: String): String = {
-    let b = bytesNew();
-    for c in bytesFromString(s) {
-        bytesPushByte(b, if (c >= 65 && c <= 90) c + 32 else c)
-    };
-    bytesToString(b)
+  let b = bytesNew();
+  for c in bytesFromString(s) {
+    bytesPushByte(b, if (c >= 65 && c <= 90) c + 32 else c)
+  };
+  bytesToString(b)
 }
 
 pub def utf8CharCount(s: String): Int = {
-    let count = cell 0;
-    for c in bytesFromString(s) {
-        if ((c & 192) != 128) count <- @count + 1
-    };
-    @count
+  let count = cell 0;
+  for c in bytesFromString(s) {
+    if ((c & 192) != 128) count <- @count + 1
+  };
+  @count
 }
 
 pub def listNth(xs: List a, idx: Int): Option a = if (idx < 0) None else match xs {
-    Nil -> None,
-    Cons(h, t) -> if (idx == 0) Some(h) else listNth(t, idx - 1),
+  Nil -> None,
+  Cons(h, t) -> if (idx == 0) Some(h) else listNth(t, idx - 1),
 }

@@ -9,219 +9,219 @@ use std.map.{Map, mapGet, mapContains}
 use fp.{Semigroup, (<+>), foldMapList, mapEntriesSortedStr, mapEntriesSortedBy, mapValuesList}
 use config.loadConfigurableDir
 use entity.{
-    Item, LearnArtUse, MedicineUse, EquipUse, Effect, CombatActionTiming, AnimationRef,
-    Foundation, EntryTier, MartialArt, Character, directionRank, directionToText, Room, GameMap
+  Item, LearnArtUse, MedicineUse, EquipUse, Effect, CombatActionTiming, AnimationRef,
+  Foundation, EntryTier, MartialArt, Character, directionRank, directionToText, Room, GameMap
 }
 use quest.{
-    Quest, StoryTrigger, TriggerTalk, TriggerEnterRoom, TriggerKill,
-    StoryCondition, QuestNotStarted, QuestStageIs, QuestCompleted, FlagSet, FlagUnset,
-    NpcDead, NpcAlive, HasItem, LacksItem, InMap, ArtLevelAtLeast,
-    StoryAction, StoryMessage, StoryDelay, StoryTransition, SetQuestStage, CompleteQuest,
-    CompleteRepeatableJob, SetFlag, ClearFlag, HideNpc, ShowNpc,
-    GiveItem, TakeItem, GiveMoney, LearnArt, HalveArtLevel, StartBattle, MovePlayer
+  Quest, StoryTrigger, TriggerTalk, TriggerEnterRoom, TriggerKill,
+  StoryCondition, QuestNotStarted, QuestStageIs, QuestCompleted, FlagSet, FlagUnset,
+  NpcDead, NpcAlive, HasItem, LacksItem, InMap, ArtLevelAtLeast,
+  StoryAction, StoryMessage, StoryDelay, StoryTransition, SetQuestStage, CompleteQuest,
+  CompleteRepeatableJob, SetFlag, ClearFlag, HideNpc, ShowNpc,
+  GiveItem, TakeItem, GiveMoney, LearnArt, HalveArtLevel, StartBattle, MovePlayer
 }
 
 pub data World {
-    items: Map String Item, maps: Map String GameMap, chars: Map String Character,
-    effects: Map String Effect, quests: Map String Quest,
-    combatActionTimings: Map String CombatActionTiming, martialArts: Map String MartialArt,
+  items: Map String Item, maps: Map String GameMap, chars: Map String Character,
+  effects: Map String Effect, quests: Map String Quest,
+  combatActionTimings: Map String CombatActionTiming, martialArts: Map String MartialArt,
 }
 
 pub data WorldException {
-    MapNotFound(String), RoomNotFound(String, (Int, Int)), ItemNotFound(String),
-    MartialArtNotFound(String), QuestNotFound(String), CharNotFound(String),
+  MapNotFound(String), RoomNotFound(String, (Int, Int)), ItemNotFound(String),
+  MartialArtNotFound(String), QuestNotFound(String), CharNotFound(String),
 }
 
 pub def formatPos(pos: (Int, Int)): String = match pos { (x, y) -> "(" + intToStr(x) + "," + intToStr(y) + ")" }
 
 pub def worldExceptionText(err: WorldException): String = match err {
-    MapNotFound(mid) -> "Map not found: " + mid,
-    RoomNotFound(mid, pos) -> "Room not found: " + mid + " " + formatPos(pos),
-    ItemNotFound(iid) -> "Item not found: " + iid,
-    MartialArtNotFound(aid) -> "Martial art not found: " + aid,
-    QuestNotFound(qid) -> "Quest not found: " + qid,
-    CharNotFound(cid) -> "Character not found: " + cid,
+  MapNotFound(mid) -> "Map not found: " + mid,
+  RoomNotFound(mid, pos) -> "Room not found: " + mid + " " + formatPos(pos),
+  ItemNotFound(iid) -> "Item not found: " + iid,
+  MartialArtNotFound(aid) -> "Martial art not found: " + aid,
+  QuestNotFound(qid) -> "Quest not found: " + qid,
+  CharNotFound(cid) -> "Character not found: " + cid,
 }
 
 pub def lookupWorldRoom(wrld: World, mid: String, pos: (Int, Int)): Option Room =
-    match mapGet(wrld.maps, mid) { None -> None, Some(mp) -> mapGet(mp.mapRooms, pos) }
+  match mapGet(wrld.maps, mid) { None -> None, Some(mp) -> mapGet(mp.mapRooms, pos) }
 
 def checkWhen(cond: Bool, msg: String): List String = if (cond) [msg] else Nil
 
 def validateLearnArtLevel(wrld: World, label: String, artId: String, level: Int): List String =
-    match mapGet(wrld.martialArts, artId) {
-        None -> Nil,
-        Some(ma) -> checkWhen(level > ma.artMaxLevel, label + " level exceeds max_level for " + artId),
-    }
+  match mapGet(wrld.martialArts, artId) {
+    None -> Nil,
+    Some(ma) -> checkWhen(level > ma.artMaxLevel, label + " level exceeds max_level for " + artId),
+  }
 
 def requireCombatActionTiming(wrld: World, label: String, actionId: String): List String =
-    checkWhen(strLen(actionId) > 0 && !mapContains(wrld.combatActionTimings, actionId), label + " references missing combat action timing " + actionId)
+  checkWhen(strLen(actionId) > 0 && !mapContains(wrld.combatActionTimings, actionId), label + " references missing combat action timing " + actionId)
 
 def validateAnimationRef(wrld: World, ownerArtId: String, label: String, anim: AnimationRef): List String =
-    checkWhen(strLen(anim.animationRefAction) == 0, "martial art " + ownerArtId + " " + label + " has empty animation action")
-    <+> requireCombatActionTiming(wrld, "martial art " + ownerArtId + " " + label, anim.animationRefAction)
+  checkWhen(strLen(anim.animationRefAction) == 0, "martial art " + ownerArtId + " " + label + " has empty animation action")
+  <+> requireCombatActionTiming(wrld, "martial art " + ownerArtId + " " + label, anim.animationRefAction)
 
 def validateMaps(wrld: World): List String =
-    foldMapList(mapEntriesSortedStr(wrld.maps), (mpPair) -> match mpPair {
-        (mid, mp) -> foldMapList(mapValuesList(mp.mapRooms), (room) ->
-            foldMapList(room.roomChar, (cid) ->
-                checkWhen(!mapContains(wrld.chars, cid), "map " + mid + " room " + room.roomId + " references missing character " + cid))
-            <+> foldMapList(mapEntriesSortedBy(room.roomExits, (a, b) -> directionRank(a) - directionRank(b)), (exPair) -> match exPair {
-                (dir, t) -> checkWhen(match lookupWorldRoom(wrld, t.roomRefMapId, t.roomRefPos) { Some(_) -> false, None -> true },
-                    "map " + mid + " room " + room.roomId + " exit " + directionToText(dir) + " references missing room " + t.roomRefMapId + " " + formatPos(t.roomRefPos)),
-            })
-        ),
-    })
+  foldMapList(mapEntriesSortedStr(wrld.maps), (mpPair) -> match mpPair {
+    (mid, mp) -> foldMapList(mapValuesList(mp.mapRooms), (room) ->
+      foldMapList(room.roomChar, (cid) ->
+        checkWhen(!mapContains(wrld.chars, cid), "map " + mid + " room " + room.roomId + " references missing character " + cid))
+      <+> foldMapList(mapEntriesSortedBy(room.roomExits, (a, b) -> directionRank(a) - directionRank(b)), (exPair) -> match exPair {
+        (dir, t) -> checkWhen(match lookupWorldRoom(wrld, t.roomRefMapId, t.roomRefPos) { Some(_) -> false, None -> true },
+          "map " + mid + " room " + room.roomId + " exit " + directionToText(dir) + " references missing room " + t.roomRefMapId + " " + formatPos(t.roomRefPos)),
+      })
+    ),
+  })
 
 def validateItemUse(wrld: World, item: Item): List String = match item.itemUse {
-    None -> Nil,
-    Some(LearnArtUse { itemUseArt: artId, itemUseLevel: lvl, itemUseMinLevel: minL, itemUseMaxLevel: maybeMax, itemUseQuality: _, itemUseConsume: _, itemUseMessage: _, itemUseRepeatMessage: _ }) -> {
-        let bandErrs = match maybeMax {
-            None -> Nil,
-            Some(bandMax) -> checkWhen(minL > bandMax, "item " + item.itemId + " study band has min_level above max_level")
-                <+> validateLearnArtLevel(wrld, "item " + item.itemId + " study max_level", artId, bandMax),
-        };
-        checkWhen(!mapContains(wrld.martialArts, artId), "item " + item.itemId + " use learn_art references missing martial art " + artId)
-        <+> checkWhen(lvl <= 0, "item " + item.itemId + " learns non-positive art level for " + artId)
-        <+> validateLearnArtLevel(wrld, "item " + item.itemId + " use learn_art", artId, lvl) <+> bandErrs
-    },
-    Some(MedicineUse(med)) -> checkWhen(med.medicineHp <= 0 && med.medicineQi <= 0 && med.medicineJing <= 0 && med.medicineCureInjury <= 0,
-        "item " + item.itemId + " medicine has no positive restoration or cure effect"),
-    Some(EquipUse(_)) -> Nil,
+  None -> Nil,
+  Some(LearnArtUse { itemUseArt: artId, itemUseLevel: lvl, itemUseMinLevel: minL, itemUseMaxLevel: maybeMax, itemUseQuality: _, itemUseConsume: _, itemUseMessage: _, itemUseRepeatMessage: _ }) -> {
+    let bandErrs = match maybeMax {
+      None -> Nil,
+      Some(bandMax) -> checkWhen(minL > bandMax, "item " + item.itemId + " study band has min_level above max_level")
+        <+> validateLearnArtLevel(wrld, "item " + item.itemId + " study max_level", artId, bandMax),
+    };
+    checkWhen(!mapContains(wrld.martialArts, artId), "item " + item.itemId + " use learn_art references missing martial art " + artId)
+      <+> checkWhen(lvl <= 0, "item " + item.itemId + " learns non-positive art level for " + artId)
+      <+> validateLearnArtLevel(wrld, "item " + item.itemId + " use learn_art", artId, lvl) <+> bandErrs
+  },
+  Some(MedicineUse(med)) -> checkWhen(med.medicineHp <= 0 && med.medicineQi <= 0 && med.medicineJing <= 0 && med.medicineCureInjury <= 0,
+    "item " + item.itemId + " medicine has no positive restoration or cure effect"),
+  Some(EquipUse(_)) -> Nil,
 }
 
 def validateCharacter(wrld: World, ch: Character): List String =
-    foldMapList(mapEntriesSortedStr(ch.charNpc.charTeaches), (p) -> match p {
-        (artId, lvl) -> checkWhen(!mapContains(wrld.martialArts, artId), "character " + ch.charId + " teaches missing martial art " + artId)
-            <+> checkWhen(lvl <= 0, "character " + ch.charId + " teaches non-positive max level for " + artId)
-            <+> validateLearnArtLevel(wrld, "character " + ch.charId + " teaches", artId, lvl),
-    })
-    <+> foldMapList(mapEntriesSortedStr(ch.charNpc.charShop), (p) -> match p {
-        (itemId, price) -> checkWhen(!mapContains(wrld.items, itemId), "character " + ch.charId + " shop references missing item " + itemId)
-            <+> checkWhen(price <= 0, "character " + ch.charId + " shop has non-positive price for " + itemId),
-    })
-    <+> match ch.charNpc.charDrops {
-        None -> Nil,
-        Some(dr) -> checkWhen(dr.dropsMoneyMin < 0 || dr.dropsMoneyMax < dr.dropsMoneyMin, "character " + ch.charId + " drops has invalid money range")
-            <+> foldMapList(dr.dropsItems, (di) ->
-                checkWhen(!mapContains(wrld.items, di.dropItemId), "character " + ch.charId + " drops references missing item " + di.dropItemId)
-                <+> checkWhen(di.dropChance <= 0 || di.dropChance > 100, "character " + ch.charId + " drop " + di.dropItemId + " has chance outside 1..100")
-                <+> checkWhen(di.dropMin <= 0 || di.dropMax < di.dropMin, "character " + ch.charId + " drop " + di.dropItemId + " has invalid amount range")),
-    }
+  foldMapList(mapEntriesSortedStr(ch.charNpc.charTeaches), (p) -> match p {
+    (artId, lvl) -> checkWhen(!mapContains(wrld.martialArts, artId), "character " + ch.charId + " teaches missing martial art " + artId)
+      <+> checkWhen(lvl <= 0, "character " + ch.charId + " teaches non-positive max level for " + artId)
+      <+> validateLearnArtLevel(wrld, "character " + ch.charId + " teaches", artId, lvl),
+  })
+  <+> foldMapList(mapEntriesSortedStr(ch.charNpc.charShop), (p) -> match p {
+    (itemId, price) -> checkWhen(!mapContains(wrld.items, itemId), "character " + ch.charId + " shop references missing item " + itemId)
+      <+> checkWhen(price <= 0, "character " + ch.charId + " shop has non-positive price for " + itemId),
+  })
+  <+> match ch.charNpc.charDrops {
+    None -> Nil,
+    Some(dr) -> checkWhen(dr.dropsMoneyMin < 0 || dr.dropsMoneyMax < dr.dropsMoneyMin, "character " + ch.charId + " drops has invalid money range")
+      <+> foldMapList(dr.dropsItems, (di) ->
+        checkWhen(!mapContains(wrld.items, di.dropItemId), "character " + ch.charId + " drops references missing item " + di.dropItemId)
+        <+> checkWhen(di.dropChance <= 0 || di.dropChance > 100, "character " + ch.charId + " drop " + di.dropItemId + " has chance outside 1..100")
+        <+> checkWhen(di.dropMin <= 0 || di.dropMax < di.dropMin, "character " + ch.charId + " drop " + di.dropItemId + " has invalid amount range")),
+  }
 
 def validateCombatActionTiming(t: CombatActionTiming): List String =
-    checkWhen(t.combatActionTimingApproachMs < 0, "combat action " + t.combatActionTimingId + " has a negative approach duration")
-    <+> checkWhen(any(t.combatActionTimingHitShares, (s) -> s <= 0.0), "combat action " + t.combatActionTimingId + " has a non-positive hit share")
-    <+> checkWhen(t.combatActionTimingLockMs <= 0, "combat action " + t.combatActionTimingId + " has non-positive lock_ms")
+  checkWhen(t.combatActionTimingApproachMs < 0, "combat action " + t.combatActionTimingId + " has a negative approach duration")
+  <+> checkWhen(any(t.combatActionTimingHitShares, (s) -> s <= 0.0), "combat action " + t.combatActionTimingId + " has a non-positive hit share")
+  <+> checkWhen(t.combatActionTimingLockMs <= 0, "combat action " + t.combatActionTimingId + " has non-positive lock_ms")
 
 def validateMartialArt(wrld: World, ma: MartialArt): List String = {
-    let aid = ma.artId;
-    let fndErrs = match ma.artFoundation {
-        None -> Nil,
-        Some(fid) -> match mapGet(wrld.martialArts, fid) {
-            None -> ["martial art " + aid + " references missing foundation " + fid],
-            Some(fArt) -> checkWhen(fArt.artType != Foundation, "martial art " + aid + " foundation " + fid + " is not type foundation"),
-        },
-    };
-    let reqErrs = foldMapList(ma.artRequires, (r) ->
-        checkWhen(!mapContains(wrld.martialArts, r.artRequirementArt), "martial art " + aid + " requires missing martial art " + r.artRequirementArt)
-        <+> checkWhen(r.artRequirementLevel <= 0, "martial art " + aid + " has non-positive requirement level for " + r.artRequirementArt));
-    let moveErrs = foldMapList(ma.artAttackMoves, (mv) ->
-        checkWhen(mv.attackMoveUnlockLevel <= 0, "martial art " + aid + " attack move " + mv.attackMoveId + " has non-positive unlock_level")
-        <+> checkWhen(mv.attackMoveUnlockLevel > ma.artMaxLevel, "martial art " + aid + " attack move " + mv.attackMoveId + " unlock_level exceeds max_level")
-        <+> validateAnimationRef(wrld, aid, "attack move " + mv.attackMoveId, mv.attackMoveAnimation));
-    let skillErrs = foldMapList(ma.artActiveSkills, (sk) ->
-        checkWhen(sk.activeSkillUnlockLevel <= 0, "martial art " + aid + " active skill " + sk.activeSkillId + " has non-positive unlock_level")
-        <+> checkWhen(sk.activeSkillUnlockLevel > ma.artMaxLevel, "martial art " + aid + " active skill " + sk.activeSkillId + " unlock_level exceeds max_level")
-        <+> foldMapList(sk.activeSkillReqArts, (ra) -> checkWhen(!mapContains(wrld.martialArts, ra), "martial art " + aid + " active skill " + sk.activeSkillId + " requires missing martial art " + ra))
-        <+> validateAnimationRef(wrld, aid, "active skill " + sk.activeSkillId, sk.activeSkillAnimation));
-    checkWhen(ma.artMaxLevel <= 0, "martial art " + aid + " has non-positive max_level")
+  let aid = ma.artId;
+  let fndErrs = match ma.artFoundation {
+    None -> Nil,
+    Some(fid) -> match mapGet(wrld.martialArts, fid) {
+      None -> ["martial art " + aid + " references missing foundation " + fid],
+      Some(fArt) -> checkWhen(fArt.artType != Foundation, "martial art " + aid + " foundation " + fid + " is not type foundation"),
+    },
+  };
+  let reqErrs = foldMapList(ma.artRequires, (r) ->
+    checkWhen(!mapContains(wrld.martialArts, r.artRequirementArt), "martial art " + aid + " requires missing martial art " + r.artRequirementArt)
+    <+> checkWhen(r.artRequirementLevel <= 0, "martial art " + aid + " has non-positive requirement level for " + r.artRequirementArt));
+  let moveErrs = foldMapList(ma.artAttackMoves, (mv) ->
+    checkWhen(mv.attackMoveUnlockLevel <= 0, "martial art " + aid + " attack move " + mv.attackMoveId + " has non-positive unlock_level")
+    <+> checkWhen(mv.attackMoveUnlockLevel > ma.artMaxLevel, "martial art " + aid + " attack move " + mv.attackMoveId + " unlock_level exceeds max_level")
+    <+> validateAnimationRef(wrld, aid, "attack move " + mv.attackMoveId, mv.attackMoveAnimation));
+  let skillErrs = foldMapList(ma.artActiveSkills, (sk) ->
+    checkWhen(sk.activeSkillUnlockLevel <= 0, "martial art " + aid + " active skill " + sk.activeSkillId + " has non-positive unlock_level")
+    <+> checkWhen(sk.activeSkillUnlockLevel > ma.artMaxLevel, "martial art " + aid + " active skill " + sk.activeSkillId + " unlock_level exceeds max_level")
+    <+> foldMapList(sk.activeSkillReqArts, (ra) -> checkWhen(!mapContains(wrld.martialArts, ra), "martial art " + aid + " active skill " + sk.activeSkillId + " requires missing martial art " + ra))
+    <+> validateAnimationRef(wrld, aid, "active skill " + sk.activeSkillId, sk.activeSkillAnimation));
+  checkWhen(ma.artMaxLevel <= 0, "martial art " + aid + " has non-positive max_level")
     <+> checkWhen(ma.artTier != EntryTier && all(ma.artRequires, (r) -> r.artRequirementLevel <= 1), "martial art " + aid + " is above entry tier but requires no foundation beyond level 1")
     <+> checkWhen(ma.artResearchFrom < 1 || ma.artResearchFrom > ma.artMaxLevel, "martial art " + aid + " research_from is outside 1..max_level")
     <+> fndErrs <+> reqErrs <+> moveErrs <+> skillErrs
 }
 
 def requireIn(m: Map String a, kind: String, qid: String, eid: String, label: String, ref: String): List String =
-    checkWhen(!mapContains(m, ref), "quest " + qid + " event " + eid + " " + label + " references missing " + kind + " " + ref)
+  checkWhen(!mapContains(m, ref), "quest " + qid + " event " + eid + " " + label + " references missing " + kind + " " + ref)
 
 def requireRoom(wrld: World, qid: String, eid: String, label: String, mid: String, pos: (Int, Int)): List String =
-    checkWhen(match lookupWorldRoom(wrld, mid, pos) { Some(_) -> false, None -> true },
-        "quest " + qid + " event " + eid + " " + label + " references missing room " + mid + " " + formatPos(pos))
+  checkWhen(match lookupWorldRoom(wrld, mid, pos) { Some(_) -> false, None -> true },
+    "quest " + qid + " event " + eid + " " + label + " references missing room " + mid + " " + formatPos(pos))
 
 def validateQuestTrigger(wrld: World, qid: String, eid: String, tr: StoryTrigger): List String = match tr {
-    TriggerTalk(cid) -> requireIn(wrld.chars, "character", qid, eid, "talk trigger", cid),
-    TriggerKill(cid) -> requireIn(wrld.chars, "character", qid, eid, "kill trigger", cid),
-    TriggerEnterRoom(mid, pos) -> requireRoom(wrld, qid, eid, "enter_room trigger", mid, pos),
+  TriggerTalk(cid) -> requireIn(wrld.chars, "character", qid, eid, "talk trigger", cid),
+  TriggerKill(cid) -> requireIn(wrld.chars, "character", qid, eid, "kill trigger", cid),
+  TriggerEnterRoom(mid, pos) -> requireRoom(wrld, qid, eid, "enter_room trigger", mid, pos),
 }
 
 def validateQuestCondition(wrld: World, qid: String, eid: String, cond: StoryCondition): List String = match cond {
-    QuestNotStarted(ref) -> requireIn(wrld.quests, "quest", qid, eid, "condition", ref),
-    QuestStageIs(ref, _) -> requireIn(wrld.quests, "quest", qid, eid, "condition", ref),
-    QuestCompleted(ref) -> requireIn(wrld.quests, "quest", qid, eid, "condition", ref),
-    FlagSet(_) -> Nil, FlagUnset(_) -> Nil,
-    NpcDead(cid) -> requireIn(wrld.chars, "character", qid, eid, "condition", cid),
-    NpcAlive(cid) -> requireIn(wrld.chars, "character", qid, eid, "condition", cid),
-    HasItem(iid) -> requireIn(wrld.items, "item", qid, eid, "condition", iid),
-    LacksItem(iid) -> requireIn(wrld.items, "item", qid, eid, "condition", iid),
-    InMap(mid) -> requireIn(wrld.maps, "map", qid, eid, "condition", mid),
-    ArtLevelAtLeast(aid, lv) -> requireIn(wrld.martialArts, "martial art", qid, eid, "art_level_at_least condition", aid)
-        <+> checkWhen(lv <= 0, "quest " + qid + " event " + eid + " art_level_at_least has non-positive level"),
+  QuestNotStarted(ref) -> requireIn(wrld.quests, "quest", qid, eid, "condition", ref),
+  QuestStageIs(ref, _) -> requireIn(wrld.quests, "quest", qid, eid, "condition", ref),
+  QuestCompleted(ref) -> requireIn(wrld.quests, "quest", qid, eid, "condition", ref),
+  FlagSet(_) -> Nil, FlagUnset(_) -> Nil,
+  NpcDead(cid) -> requireIn(wrld.chars, "character", qid, eid, "condition", cid),
+  NpcAlive(cid) -> requireIn(wrld.chars, "character", qid, eid, "condition", cid),
+  HasItem(iid) -> requireIn(wrld.items, "item", qid, eid, "condition", iid),
+  LacksItem(iid) -> requireIn(wrld.items, "item", qid, eid, "condition", iid),
+  InMap(mid) -> requireIn(wrld.maps, "map", qid, eid, "condition", mid),
+  ArtLevelAtLeast(aid, lv) -> requireIn(wrld.martialArts, "martial art", qid, eid, "art_level_at_least condition", aid)
+    <+> checkWhen(lv <= 0, "quest " + qid + " event " + eid + " art_level_at_least has non-positive level"),
 }
 
 def validateQuestAction(wrld: World, qid: String, eid: String, act: StoryAction): List String = match act {
-    StoryMessage(_, _) -> Nil,
-    StoryDelay(ms) -> checkWhen(ms < 0, "quest " + qid + " event " + eid + " has negative delay"),
-    StoryTransition(_, ms) -> checkWhen(ms < 0, "quest " + qid + " event " + eid + " has negative transition duration"),
-    SetQuestStage(ref, _) -> requireIn(wrld.quests, "quest", qid, eid, "set_stage action", ref),
-    CompleteQuest(ref) -> requireIn(wrld.quests, "quest", qid, eid, "complete_quest action", ref),
-    CompleteRepeatableJob(ref) -> requireIn(wrld.quests, "quest", qid, eid, "complete_job action", ref),
-    SetFlag(_) -> Nil, ClearFlag(_) -> Nil,
-    HideNpc(cid) -> requireIn(wrld.chars, "character", qid, eid, "hide_npc action", cid),
-    ShowNpc(cid) -> requireIn(wrld.chars, "character", qid, eid, "show_npc action", cid),
-    GiveItem(iid, amt) -> requireIn(wrld.items, "item", qid, eid, "give_item action", iid)
-        <+> checkWhen(amt <= 0, "quest " + qid + " event " + eid + " gives non-positive item amount for " + iid),
-    TakeItem(iid, amt) -> requireIn(wrld.items, "item", qid, eid, "take_item action", iid)
-        <+> checkWhen(amt <= 0, "quest " + qid + " event " + eid + " takes non-positive item amount for " + iid),
-    GiveMoney(amt) -> checkWhen(amt < 0, "quest " + qid + " event " + eid + " gives negative money"),
-    LearnArt(aid, lvl) -> requireIn(wrld.martialArts, "martial art", qid, eid, "learn_art action", aid)
-        <+> checkWhen(lvl <= 0, "quest " + qid + " event " + eid + " learns non-positive art level for " + aid)
-        <+> validateLearnArtLevel(wrld, "quest " + qid + " event " + eid + " learn_art action", aid, lvl),
-    HalveArtLevel(aid) -> requireIn(wrld.martialArts, "martial art", qid, eid, "halve_art_level action", aid),
-    StartBattle(cid) -> requireIn(wrld.chars, "character", qid, eid, "start_battle action", cid),
-    MovePlayer(mid, pos) -> requireRoom(wrld, qid, eid, "move_player action", mid, pos),
+  StoryMessage(_, _) -> Nil,
+  StoryDelay(ms) -> checkWhen(ms < 0, "quest " + qid + " event " + eid + " has negative delay"),
+  StoryTransition(_, ms) -> checkWhen(ms < 0, "quest " + qid + " event " + eid + " has negative transition duration"),
+  SetQuestStage(ref, _) -> requireIn(wrld.quests, "quest", qid, eid, "set_stage action", ref),
+  CompleteQuest(ref) -> requireIn(wrld.quests, "quest", qid, eid, "complete_quest action", ref),
+  CompleteRepeatableJob(ref) -> requireIn(wrld.quests, "quest", qid, eid, "complete_job action", ref),
+  SetFlag(_) -> Nil, ClearFlag(_) -> Nil,
+  HideNpc(cid) -> requireIn(wrld.chars, "character", qid, eid, "hide_npc action", cid),
+  ShowNpc(cid) -> requireIn(wrld.chars, "character", qid, eid, "show_npc action", cid),
+  GiveItem(iid, amt) -> requireIn(wrld.items, "item", qid, eid, "give_item action", iid)
+    <+> checkWhen(amt <= 0, "quest " + qid + " event " + eid + " gives non-positive item amount for " + iid),
+  TakeItem(iid, amt) -> requireIn(wrld.items, "item", qid, eid, "take_item action", iid)
+    <+> checkWhen(amt <= 0, "quest " + qid + " event " + eid + " takes non-positive item amount for " + iid),
+  GiveMoney(amt) -> checkWhen(amt < 0, "quest " + qid + " event " + eid + " gives negative money"),
+  LearnArt(aid, lvl) -> requireIn(wrld.martialArts, "martial art", qid, eid, "learn_art action", aid)
+    <+> checkWhen(lvl <= 0, "quest " + qid + " event " + eid + " learns non-positive art level for " + aid)
+    <+> validateLearnArtLevel(wrld, "quest " + qid + " event " + eid + " learn_art action", aid, lvl),
+  HalveArtLevel(aid) -> requireIn(wrld.martialArts, "martial art", qid, eid, "halve_art_level action", aid),
+  StartBattle(cid) -> requireIn(wrld.chars, "character", qid, eid, "start_battle action", cid),
+  MovePlayer(mid, pos) -> requireRoom(wrld, qid, eid, "move_player action", mid, pos),
 }
 
 def validateQuestRefs(wrld: World, q: Quest): List String = {
-    let qid = q.questId;
-    foldMapList(q.questEvents, (ev) ->
-        validateQuestTrigger(wrld, qid, ev.questEventId, ev.questEventTrigger)
-        <+> foldMapList(ev.questEventConditions, (c) -> validateQuestCondition(wrld, qid, ev.questEventId, c))
-        <+> foldMapList(ev.questEventActions, (a) -> validateQuestAction(wrld, qid, ev.questEventId, a)))
+  let qid = q.questId;
+  foldMapList(q.questEvents, (ev) ->
+    validateQuestTrigger(wrld, qid, ev.questEventId, ev.questEventTrigger)
+    <+> foldMapList(ev.questEventConditions, (c) -> validateQuestCondition(wrld, qid, ev.questEventId, c))
+    <+> foldMapList(ev.questEventActions, (a) -> validateQuestAction(wrld, qid, ev.questEventId, a)))
     <+> foldMapList(q.questReward.questRewardItems, (ri) ->
-        requireIn(wrld.items, "item", qid, "reward", "quest reward", ri.questRewardItemId)
-        <+> checkWhen(ri.questRewardItemAmount <= 0, "quest " + qid + " reward has non-positive item amount for " + ri.questRewardItemId))
+      requireIn(wrld.items, "item", qid, "reward", "quest reward", ri.questRewardItemId)
+      <+> checkWhen(ri.questRewardItemAmount <= 0, "quest " + qid + " reward has non-positive item amount for " + ri.questRewardItemId))
     <+> foldMapList(q.questObjectives, (obj) -> checkWhen(strLen(obj.questObjectiveStage) == 0, "quest " + qid + " has an empty objective stage"))
 }
 
 pub def validateWorld(wrld: World): Result World String = {
-    let errs = validateMaps(wrld)
-        <+> foldMapList(mapValuesList(wrld.items), (i) -> validateItemUse(wrld, i))
-        <+> foldMapList(mapValuesList(wrld.chars), (c) -> validateCharacter(wrld, c))
-        <+> foldMapList(mapValuesList(wrld.combatActionTimings), validateCombatActionTiming)
-        <+> requireCombatActionTiming(wrld, "built-in combat effect", "rig.effect.dot")
-        <+> requireCombatActionTiming(wrld, "built-in combat effect", "rig.effect.hot")
-        <+> foldMapList(mapValuesList(wrld.martialArts), (a) -> validateMartialArt(wrld, a))
-        <+> foldMapList(mapValuesList(wrld.quests), (q) -> validateQuestRefs(wrld, q));
-    match errs { Nil -> Ok(wrld), _ -> Err("World validation failed:\n" + strJoin(errs, "\n")) }
+  let errs = validateMaps(wrld)
+    <+> foldMapList(mapValuesList(wrld.items), (i) -> validateItemUse(wrld, i))
+    <+> foldMapList(mapValuesList(wrld.chars), (c) -> validateCharacter(wrld, c))
+    <+> foldMapList(mapValuesList(wrld.combatActionTimings), validateCombatActionTiming)
+    <+> requireCombatActionTiming(wrld, "built-in combat effect", "rig.effect.dot")
+    <+> requireCombatActionTiming(wrld, "built-in combat effect", "rig.effect.hot")
+    <+> foldMapList(mapValuesList(wrld.martialArts), (a) -> validateMartialArt(wrld, a))
+    <+> foldMapList(mapValuesList(wrld.quests), (q) -> validateQuestRefs(wrld, q));
+  match errs { Nil -> Ok(wrld), _ -> Err("World validation failed:\n" + strJoin(errs, "\n")) }
 }
 
 pub def loadAllAssets(basePath: String): Result World String = {
-    let items: Map String Item = loadConfigurableDir(pathJoin(basePath, "items"))?;
-    let martialArts: Map String MartialArt = loadConfigurableDir(pathJoin(basePath, "martial_arts"))?;
-    let effects: Map String Effect = loadConfigurableDir(pathJoin(basePath, "effects"))?;
-    let chars: Map String Character = loadConfigurableDir(pathJoin(basePath, "characters"))?;
-    let quests: Map String Quest = loadConfigurableDir(pathJoin(basePath, "quests"))?;
-    let timings: Map String CombatActionTiming = loadConfigurableDir(pathJoin(basePath, "combat_actions"))?;
-    let maps: Map String GameMap = loadConfigurableDir(pathJoin(basePath, "maps"))?;
-    validateWorld(World { items: items, maps: maps, chars: chars, effects: effects, quests: quests, combatActionTimings: timings, martialArts: martialArts })
+  let items: Map String Item = loadConfigurableDir(pathJoin(basePath, "items"))?;
+  let martialArts: Map String MartialArt = loadConfigurableDir(pathJoin(basePath, "martial_arts"))?;
+  let effects: Map String Effect = loadConfigurableDir(pathJoin(basePath, "effects"))?;
+  let chars: Map String Character = loadConfigurableDir(pathJoin(basePath, "characters"))?;
+  let quests: Map String Quest = loadConfigurableDir(pathJoin(basePath, "quests"))?;
+  let timings: Map String CombatActionTiming = loadConfigurableDir(pathJoin(basePath, "combat_actions"))?;
+  let maps: Map String GameMap = loadConfigurableDir(pathJoin(basePath, "maps"))?;
+  validateWorld(World { items: items, maps: maps, chars: chars, effects: effects, quests: quests, combatActionTimings: timings, martialArts: martialArts })
 }

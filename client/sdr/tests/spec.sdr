@@ -13,396 +13,396 @@ use sys.env.{argCount, argAt}
 use sys.io.eprintLn
 use sys.proc.exit
 use prelude.{
-    sin, cos, pi, absFloat, jsRound,
-    optOr, optIsSome, listFilter, listNthOr, listAll
+  sin, cos, pi, absFloat, jsRound,
+  optOr, optIsSome, listFilter, listNthOr, listAll
 }
 use protocol.{CombatResult, ResHit, CombatEvt}
 use pose.{
-    CombatStyle, StyleFist, StyleSword, StyleBlade, StyleSpear, StyleStaff,
-    WeaponVisual, WeaponUnarmed, WeaponJian, WeaponSaber, WeaponSpear, WeaponStaff,
-    weaponEq, defaultWeaponForStyle, weaponTipLength, weaponRigStyle,
-    VisualProfile, ProfileMale, ProfileFemale,
-    allPoseIds, parsePoseLibrary, svgSwordLength
+  CombatStyle, StyleFist, StyleSword, StyleBlade, StyleSpear, StyleStaff,
+  WeaponVisual, WeaponUnarmed, WeaponJian, WeaponSaber, WeaponSpear, WeaponStaff,
+  weaponEq, defaultWeaponForStyle, weaponTipLength, weaponRigStyle,
+  VisualProfile, ProfileMale, ProfileFemale,
+  allPoseIds, parsePoseLibrary, svgSwordLength
 }
 use catalog.{
-    PinPoint, PinFoot, PinBlade, pinEq,
-    PoseKey, ActionCatalog,
-    parseActionCatalog, battleActionFor, isTravelMotion
+  PinPoint, PinFoot, PinBlade, pinEq,
+  PoseKey, ActionCatalog,
+  parseActionCatalog, battleActionFor, isTravelMotion
 }
 use battle.{
-    BattleSide, SidePlayer, SideEnemy,
-    resolveCombatTimeline, reachPointAt, actorOffsetAt, sampleSvgPose
+  BattleSide, SidePlayer, SideEnemy,
+  resolveCombatTimeline, reachPointAt, actorOffsetAt, sampleSvgPose
 }
 use state.portraitScoreFile
 use names.rollWuxiaName
 
 def ensure(msg: String, ok: Bool): Result Void String =
-    if (ok) Ok(())
-    else Err(msg)
+  if (ok) Ok(())
+  else Err(msg)
 
 pub def runPortraitSpec(rootDir: String): Result Void String = {
-    let names = ["A", "B", "C"];
-    let scores = [0, 2, 4, 6, 8, 10];
-    let genders = ["female", "male"];
+  let names = ["A", "B", "C"];
+  let scores = [0, 2, 4, 6, 8, 10];
+  let genders = ["female", "male"];
 
-    ensure("odd scores round up", portraitScoreFile("female", 1, "A") == portraitScoreFile("female", 2, "A"))?;
-    ensure("score clamps at zero", portraitScoreFile("male", -2, "B") == portraitScoreFile("male", 0, "B"))?;
-    ensure("score clamps at ten", portraitScoreFile("male", 12, "B") == portraitScoreFile("male", 10, "B"))?;
-    ensure("middle scores use the sole variant", portraitScoreFile("female", 6, "A") == "beauty-v10-female-06-01")?;
-    ensure("trimmed names select the same portrait", portraitScoreFile("female", 8, " 阿青 ") == portraitScoreFile("female", 8, "阿青"))?;
-    ensure("unknown gender uses the former male-looking low-score fallback", portraitScoreFile("unknown", 2, "A") == portraitScoreFile("male", 2, "A"))?;
-    ensure("unknown gender uses the former female-looking high-score fallback", portraitScoreFile("unknown", 7, "A") == portraitScoreFile("female", 8, "A"))?;
+  ensure("odd scores round up", portraitScoreFile("female", 1, "A") == portraitScoreFile("female", 2, "A"))?;
+  ensure("score clamps at zero", portraitScoreFile("male", -2, "B") == portraitScoreFile("male", 0, "B"))?;
+  ensure("score clamps at ten", portraitScoreFile("male", 12, "B") == portraitScoreFile("male", 10, "B"))?;
+  ensure("middle scores use the sole variant", portraitScoreFile("female", 6, "A") == "beauty-v10-female-06-01")?;
+  ensure("trimmed names select the same portrait", portraitScoreFile("female", 8, " 阿青 ") == portraitScoreFile("female", 8, "阿青"))?;
+  ensure("unknown gender uses the former male-looking low-score fallback", portraitScoreFile("unknown", 2, "A") == portraitScoreFile("male", 2, "A"))?;
+  ensure("unknown gender uses the former female-looking high-score fallback", portraitScoreFile("unknown", 7, "A") == portraitScoreFile("female", 8, "A"))?;
 
-    // Random Wuxia name generator sanity & diversity check
-    let rn1 = rollWuxiaName("male", 101, "");
-    let rn2 = rollWuxiaName("male", 101, rn1);
-    let rn3 = rollWuxiaName("female", 202, "");
-    let rn4 = rollWuxiaName("unisex", 303, "");
-    ensure("random male name non-empty", strLen(rn1) > 0)?;
-    ensure("random name avoids immediate repeat", rn2 != rn1)?;
-    ensure("random female name non-empty", strLen(rn3) > 0)?;
-    ensure("random unisex name non-empty", strLen(rn4) > 0)?;
+  // Random Wuxia name generator sanity & diversity check
+  let rn1 = rollWuxiaName("male", 101, "");
+  let rn2 = rollWuxiaName("male", 101, rn1);
+  let rn3 = rollWuxiaName("female", 202, "");
+  let rn4 = rollWuxiaName("unisex", 303, "");
+  ensure("random male name non-empty", strLen(rn1) > 0)?;
+  ensure("random name avoids immediate repeat", rn2 != rn1)?;
+  ensure("random female name non-empty", strLen(rn3) > 0)?;
+  ensure("random unisex name non-empty", strLen(rn4) > 0)?;
 
-    let portraitDir =
-        if (fileExists(rootDir + "/client/public/portraits/beauty-v10-female-06-01.webp"))
-            rootDir + "/client/public/portraits/"
-        else rootDir + "/public/portraits/";
+  let portraitDir =
+    if (fileExists(rootDir + "/client/public/portraits/beauty-v10-female-06-01.webp"))
+      rootDir + "/client/public/portraits/"
+    else rootDir + "/public/portraits/";
 
-    let gCur = cellNew(genders);
-    let errOpt: Cell (Option String) = cellNew(None);
-    while (match cellGet(gCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
-        match cellGet(gCur) {
-            Cons(gender, gRest) -> {
-                let sCur = cellNew(scores);
-                while (match cellGet(sCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
-                    match cellGet(sCur) {
-                        Cons(score, sRest) -> {
-                            let ids: Map String Bool = mapNew();
-                            let _ = foldl(names, (), (_, nm) -> mapInsert(ids, portraitScoreFile(gender, score, nm), true));
-                            let expectedCount = if (score >= 8) 3 else 1;
-                            if (mapLen(ids) != expectedCount) {
-                                cellSet(errOpt, Some("wrong number of variants for " + gender + ", " + intToStr(score)))
-                            } else {
-                                let pCur = cellNew(vecToList(mapKeys(ids)));
-                                while (match cellGet(pCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
-                                    match cellGet(pCur) {
-                                        Cons(pid, pRest) -> {
-                                            let fpath = portraitDir + pid + ".webp";
-                                            if (!fileExists(fpath)) {
-                                                cellSet(errOpt, Some("missing portrait: " + fpath))
-                                            } else ();
-                                            cellSet(pCur, pRest)
-                                        },
-                                        Nil -> (),
-                                    }
-                                }
-                            };
-                            cellSet(sCur, sRest)
-                        },
-                        Nil -> (),
-                    }
-                };
-                cellSet(gCur, gRest)
+  let gCur = cellNew(genders);
+  let errOpt: Cell (Option String) = cellNew(None);
+  while (match cellGet(gCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
+    match cellGet(gCur) {
+      Cons(gender, gRest) -> {
+        let sCur = cellNew(scores);
+        while (match cellGet(sCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
+          match cellGet(sCur) {
+            Cons(score, sRest) -> {
+              let ids: Map String Bool = mapNew();
+              let _ = foldl(names, (), (_, nm) -> mapInsert(ids, portraitScoreFile(gender, score, nm), true));
+              let expectedCount = if (score >= 8) 3 else 1;
+              if (mapLen(ids) != expectedCount) {
+                cellSet(errOpt, Some("wrong number of variants for " + gender + ", " + intToStr(score)))
+              } else {
+                let pCur = cellNew(vecToList(mapKeys(ids)));
+                while (match cellGet(pCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
+                  match cellGet(pCur) {
+                    Cons(pid, pRest) -> {
+                      let fpath = portraitDir + pid + ".webp";
+                      if (!fileExists(fpath)) {
+                        cellSet(errOpt, Some("missing portrait: " + fpath))
+                      } else ();
+                      cellSet(pCur, pRest)
+                    },
+                    Nil -> (),
+                  }
+                }
+              };
+              cellSet(sCur, sRest)
             },
             Nil -> (),
-        }
-    };
-
-    match cellGet(errOpt) {
-        Some(e) -> Err(e),
-        None -> {
-            printLn("Portrait selection: stable name mapping, score boundaries, fallback and 20 assets passed");
-            Ok(())
-        },
+          }
+        };
+        cellSet(gCur, gRest)
+      },
+      Nil -> (),
     }
+  };
+
+  match cellGet(errOpt) {
+    Some(e) -> Err(e),
+    None -> {
+      printLn("Portrait selection: stable name mapping, score boundaries, fallback and 20 assets passed");
+      Ok(())
+    },
+  }
 }
 
 pub def runBattleSpec(rootDir: String): Result Void String = {
-    let resBase =
-        if (fileExists(rootDir + "/resources/scripts/combat_presentation/svg-poses.json"))
-            rootDir + "/resources/scripts"
-        else rootDir + "/../resources/scripts";
+  let resBase =
+    if (fileExists(rootDir + "/resources/scripts/combat_presentation/svg-poses.json"))
+      rootDir + "/resources/scripts"
+    else rootDir + "/../resources/scripts";
 
-    let poseRaw = readFile(resBase + "/combat_presentation/svg-poses.json")?;
-    let stagingRaw = readFile(resBase + "/combat_presentation/staging.json")?;
-    let fistRaw = readFile(resBase + "/combat_actions/fist.json")?;
-    let swordRaw = readFile(resBase + "/combat_actions/sword.json")?;
-    let weaponsRaw = readFile(resBase + "/combat_actions/weapons.json")?;
-    let effRaw = readFile(resBase + "/combat_actions/effects.json")?;
+  let poseRaw = readFile(resBase + "/combat_presentation/svg-poses.json")?;
+  let stagingRaw = readFile(resBase + "/combat_presentation/staging.json")?;
+  let fistRaw = readFile(resBase + "/combat_actions/fist.json")?;
+  let swordRaw = readFile(resBase + "/combat_actions/sword.json")?;
+  let weaponsRaw = readFile(resBase + "/combat_actions/weapons.json")?;
+  let effRaw = readFile(resBase + "/combat_actions/effects.json")?;
 
-    let poseLib = parsePoseLibrary(poseRaw)?;
-    let catalog: ActionCatalog = parseActionCatalog(stagingRaw, [fistRaw, swordRaw, weaponsRaw, effRaw])?;
+  let poseLib = parsePoseLibrary(poseRaw)?;
+  let catalog: ActionCatalog = parseActionCatalog(stagingRaw, [fistRaw, swordRaw, weaponsRaw, effRaw])?;
 
-    let allActs = vecToList(mapValues(catalog.acActions));
-    let attacks = listFilter(allActs, (a) -> isTravelMotion(a.adActorMotion));
-    ensure("loaded attack actions", len(attacks) >= 10)?;
-    printLn(
-        "✓ Loaded " + intToStr(mapLen(catalog.acActions))
-        + " actions & " + intToStr(len(allPoseIds(poseLib)))
-        + " SVG poses in Sidra"
-    );
+  let allActs = vecToList(mapValues(catalog.acActions));
+  let attacks = listFilter(allActs, (a) -> isTravelMotion(a.adActorMotion));
+  ensure("loaded attack actions", len(attacks) >= 10)?;
+  printLn(
+    "✓ Loaded " + intToStr(mapLen(catalog.acActions))
+    + " actions & " + intToStr(len(allPoseIds(poseLib)))
+    + " SVG poses in Sidra"
+  );
 
-    // 1. Every contact lands fist, foot or blade tip on target within 1e-5
-    let errOpt: Cell (Option String) = cellNew(None);
-    let aCur = cellNew(attacks);
-    while (match cellGet(aCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
-        match cellGet(aCur) {
-            Cons(act, aRest) -> {
-                let ev = CombatEvt {
-                    ceKind: "normal",
-                    ceActorName: "行者",
-                    ceTargetName: "守擂人",
-                    ceMsgKind: "script",
-                    ceText: act.adLabel,
-                    ceEffectKind: "",
-                    ceEffectAmount: 0,
-                    ceDamage: Some(18),
-                    ceHeal: None,
-                    ceResult: ResHit,
-                    ceHits: Nil,
-                    ceActionId: act.adId,
-                    ceTags: Nil,
-                    ceLabel: None,
-                    ceDurationMs: Some(act.adDurationMs),
-                    ceStagingOverride: None,
-                };
-                let actorWpn = defaultWeaponForStyle(act.adStyle);
-                let tl = resolveCombatTimeline(
-                    catalog, ev, 1, SidePlayer, SideEnemy, act.adLabel,
-                    ProfileFemale, ProfileMale, act.adStyle, StyleSword,
-                    actorWpn, WeaponJian
-                );
-                let pinned = listFilter(tl.tlActor.raPoseKeys, (pk) -> optIsSome(pk.pkPin));
-                let hCur = cellNew(tl.tlHits);
-                let idxCell = cellNew(0);
-                while (match cellGet(hCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
-                    match cellGet(hCur) {
-                        Cons(hit, hRest) -> {
-                            let idx = cellGet(idxCell);
-                            let key = listNthOr(pinned, idx, PoseKey {
-                                pkAtMs: 0.0, pkPose: "idle", pkPin: None, pkReach: None, pkContactY: None,
-                            });
-                            let pose = sampleSvgPose(poseLib, Some(tl), SidePlayer, hit.rhAtMs, weaponRigStyle(actorWpn), actorWpn, "idle", false, 0.0);
-                            let pin = reachPointAt(tl, hit.rhAtMs);
-                            let (lx, ly) = if (pinEq(pin, PinFoot)) pose.spFoot else pose.spHand;
-                            let bladeLen = if (pinEq(pin, PinBlade)) weaponTipLength(actorWpn) else 0.0;
-                            let (ox, oy, _) = actorOffsetAt(tl, hit.rhAtMs);
-                            let wx = ox + lx + bladeLen * cos(pose.spBlade * pi() / 180.0);
-                            let wy = oy + ly + bladeLen * sin(pose.spBlade * pi() / 180.0);
-                            let expX = optOr(key.pkReach, tl.tlChoreography.chReach);
-                            let expY = optOr(key.pkContactY, tl.tlChoreography.chContactY) - 176.0;
-                            if (absFloat(wx - expX) >= 0.00001) {
-                                cellSet(errOpt, Some(act.adId + " hit " + intToStr(idx) + " reach diff=" + floatToStr(absFloat(wx - expX))))
-                            } else if (absFloat(wy - expY) >= 0.00001) {
-                                cellSet(errOpt, Some(act.adId + " hit " + intToStr(idx) + " height diff=" + floatToStr(absFloat(wy - expY))))
-                            } else ();
-                            cellSet(idxCell, idx + 1);
-                            cellSet(hCur, hRest)
-                        },
-                        Nil -> (),
-                    }
-                };
-                cellSet(aCur, aRest)
+  // 1. Every contact lands fist, foot or blade tip on target within 1e-5
+  let errOpt: Cell (Option String) = cellNew(None);
+  let aCur = cellNew(attacks);
+  while (match cellGet(aCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
+    match cellGet(aCur) {
+      Cons(act, aRest) -> {
+        let ev = CombatEvt {
+          ceKind: "normal",
+          ceActorName: "行者",
+          ceTargetName: "守擂人",
+          ceMsgKind: "script",
+          ceText: act.adLabel,
+          ceEffectKind: "",
+          ceEffectAmount: 0,
+          ceDamage: Some(18),
+          ceHeal: None,
+          ceResult: ResHit,
+          ceHits: Nil,
+          ceActionId: act.adId,
+          ceTags: Nil,
+          ceLabel: None,
+          ceDurationMs: Some(act.adDurationMs),
+          ceStagingOverride: None,
+        };
+        let actorWpn = defaultWeaponForStyle(act.adStyle);
+        let tl = resolveCombatTimeline(
+          catalog, ev, 1, SidePlayer, SideEnemy, act.adLabel,
+          ProfileFemale, ProfileMale, act.adStyle, StyleSword,
+          actorWpn, WeaponJian
+        );
+        let pinned = listFilter(tl.tlActor.raPoseKeys, (pk) -> optIsSome(pk.pkPin));
+        let hCur = cellNew(tl.tlHits);
+        let idxCell = cellNew(0);
+        while (match cellGet(hCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
+          match cellGet(hCur) {
+            Cons(hit, hRest) -> {
+              let idx = cellGet(idxCell);
+              let key = listNthOr(pinned, idx, PoseKey {
+                pkAtMs: 0.0, pkPose: "idle", pkPin: None, pkReach: None, pkContactY: None,
+              });
+              let pose = sampleSvgPose(poseLib, Some(tl), SidePlayer, hit.rhAtMs, weaponRigStyle(actorWpn), actorWpn, "idle", false, 0.0);
+              let pin = reachPointAt(tl, hit.rhAtMs);
+              let (lx, ly) = if (pinEq(pin, PinFoot)) pose.spFoot else pose.spHand;
+              let bladeLen = if (pinEq(pin, PinBlade)) weaponTipLength(actorWpn) else 0.0;
+              let (ox, oy, _) = actorOffsetAt(tl, hit.rhAtMs);
+              let wx = ox + lx + bladeLen * cos(pose.spBlade * pi() / 180.0);
+              let wy = oy + ly + bladeLen * sin(pose.spBlade * pi() / 180.0);
+              let expX = optOr(key.pkReach, tl.tlChoreography.chReach);
+              let expY = optOr(key.pkContactY, tl.tlChoreography.chContactY) - 176.0;
+              if (absFloat(wx - expX) >= 0.00001) {
+                cellSet(errOpt, Some(act.adId + " hit " + intToStr(idx) + " reach diff=" + floatToStr(absFloat(wx - expX))))
+              } else if (absFloat(wy - expY) >= 0.00001) {
+                cellSet(errOpt, Some(act.adId + " hit " + intToStr(idx) + " height diff=" + floatToStr(absFloat(wy - expY))))
+              } else ();
+              cellSet(idxCell, idx + 1);
+              cellSet(hCur, hRest)
             },
             Nil -> (),
-        }
-    };
-    match cellGet(errOpt) {
-        Some(e) -> returnErr(e)?,
-        None -> (),
-    };
-    printLn("✓ Every contact lands fist, foot or blade tip on target (< 1e-5)");
+          }
+        };
+        cellSet(aCur, aRest)
+      },
+      Nil -> (),
+    }
+  };
+  match cellGet(errOpt) {
+    Some(e) -> returnErr(e)?,
+    None -> (),
+  };
+  printLn("✓ Every contact lands fist, foot or blade tip on target (< 1e-5)");
 
-    // 2. Server durations scale presentation and dash cleanly
-    let aCur2 = cellNew(attacks);
-    while (match cellGet(aCur2) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
-        match cellGet(aCur2) {
-            Cons(act, aRest) -> {
-                let fCur = cellNew([0.6, 1.8]);
-                while (match cellGet(fCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
-                    match cellGet(fCur) {
-                        Cons(factor, fRest) -> {
-                            let scaledDur = intToFloat(jsRound(act.adDurationMs * factor));
-                            let ev = CombatEvt {
-                                ceKind: "normal",
-                                ceActorName: "行者",
-                                ceTargetName: "守擂人",
-                                ceMsgKind: "script",
-                                ceText: act.adLabel,
-                                ceEffectKind: "",
-                                ceEffectAmount: 0,
-                                ceDamage: Some(18),
-                                ceHeal: None,
-                                ceResult: ResHit,
-                                ceHits: Nil,
-                                ceActionId: act.adId,
-                                ceTags: Nil,
-                                ceLabel: None,
-                                ceDurationMs: Some(scaledDur),
-                                ceStagingOverride: None,
-                            };
-                            let actorWpn = defaultWeaponForStyle(act.adStyle);
-                            let tl = resolveCombatTimeline(
-                                catalog, ev, 1, SidePlayer, SideEnemy, act.adLabel,
-                                ProfileFemale, ProfileMale, act.adStyle, StyleSword,
-                                actorWpn, WeaponJian
-                            );
-                            let delayMs = tl.tlActor.raActionDelayMs;
-                            let hitsInside = listAll(tl.tlHits, (h) -> h.rhAtMs > delayMs && h.rhAtMs < tl.tlDurationMs);
-                            if (absFloat((tl.tlDurationMs - delayMs) - scaledDur) >= 0.000001) {
-                                cellSet(errOpt, Some("duration scaling failed for " + act.adId))
-                            } else if (delayMs <= 0.0) {
-                                cellSet(errOpt, Some("positive dash delay failed for " + act.adId))
-                            } else if (!hitsInside) {
-                                cellSet(errOpt, Some("hits inside window failed for " + act.adId))
-                            } else ();
-                            cellSet(fCur, fRest)
-                        },
-                        Nil -> (),
-                    }
-                };
-                cellSet(aCur2, aRest)
+  // 2. Server durations scale presentation and dash cleanly
+  let aCur2 = cellNew(attacks);
+  while (match cellGet(aCur2) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
+    match cellGet(aCur2) {
+      Cons(act, aRest) -> {
+        let fCur = cellNew([0.6, 1.8]);
+        while (match cellGet(fCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
+          match cellGet(fCur) {
+            Cons(factor, fRest) -> {
+              let scaledDur = intToFloat(jsRound(act.adDurationMs * factor));
+              let ev = CombatEvt {
+                ceKind: "normal",
+                ceActorName: "行者",
+                ceTargetName: "守擂人",
+                ceMsgKind: "script",
+                ceText: act.adLabel,
+                ceEffectKind: "",
+                ceEffectAmount: 0,
+                ceDamage: Some(18),
+                ceHeal: None,
+                ceResult: ResHit,
+                ceHits: Nil,
+                ceActionId: act.adId,
+                ceTags: Nil,
+                ceLabel: None,
+                ceDurationMs: Some(scaledDur),
+                ceStagingOverride: None,
+              };
+              let actorWpn = defaultWeaponForStyle(act.adStyle);
+              let tl = resolveCombatTimeline(
+                catalog, ev, 1, SidePlayer, SideEnemy, act.adLabel,
+                ProfileFemale, ProfileMale, act.adStyle, StyleSword,
+                actorWpn, WeaponJian
+              );
+              let delayMs = tl.tlActor.raActionDelayMs;
+              let hitsInside = listAll(tl.tlHits, (h) -> h.rhAtMs > delayMs && h.rhAtMs < tl.tlDurationMs);
+              if (absFloat((tl.tlDurationMs - delayMs) - scaledDur) >= 0.000001) {
+                cellSet(errOpt, Some("duration scaling failed for " + act.adId))
+              } else if (delayMs <= 0.0) {
+                cellSet(errOpt, Some("positive dash delay failed for " + act.adId))
+              } else if (!hitsInside) {
+                cellSet(errOpt, Some("hits inside window failed for " + act.adId))
+              } else ();
+              cellSet(fCur, fRest)
             },
             Nil -> (),
-        }
-    };
-    match cellGet(errOpt) {
-        Some(e) -> returnErr(e)?,
-        None -> (),
-    };
-    printLn("✓ Server durations scale presentation and dash cleanly");
+          }
+        };
+        cellSet(aCur2, aRest)
+      },
+      Nil -> (),
+    }
+  };
+  match cellGet(errOpt) {
+    Some(e) -> returnErr(e)?,
+    None -> (),
+  };
+  printLn("✓ Server durations scale presentation and dash cleanly");
 
-    // 3. Multi-hit damage splits by share and sums to server total
-    let comboAct = battleActionFor(catalog, "rig.fist.combo_a", StyleFist);
-    let comboEv = CombatEvt {
-        ceKind: "normal",
-        ceActorName: "行者",
-        ceTargetName: "守擂人",
-        ceMsgKind: "script",
-        ceText: comboAct.adLabel,
-        ceEffectKind: "",
-        ceEffectAmount: 0,
-        ceDamage: Some(18),
-        ceHeal: None,
-        ceResult: ResHit,
-        ceHits: Nil,
-        ceActionId: "rig.fist.combo_a",
-        ceTags: Nil,
-        ceLabel: None,
-        ceDurationMs: None,
-        ceStagingOverride: None,
-    };
-    let comboTl = resolveCombatTimeline(
-        catalog, comboEv, 1, SidePlayer, SideEnemy, "连环三捶",
-        ProfileFemale, ProfileMale, StyleFist, StyleSword,
-        WeaponUnarmed, WeaponJian
-    );
-    ensure("combo_a has 3 hits", len(comboTl.tlHits) == 3)?;
-    match comboTl.tlHits {
-        Cons(h0, Cons(h1, Cons(h2, Nil))) -> {
-            let dmgsOk = match (h0.rhDamage, h1.rhDamage, h2.rhDamage) {
-                (Some(5), Some(4), Some(9)) -> true,
-                _ -> false,
-            };
-            let txtsOk = h0.rhFloatText == "-5" && h1.rhFloatText == "-4" && h2.rhFloatText == "-9";
-            ensure("combo_a share split [5,4,9]", dmgsOk)?;
-            ensure("combo_a float texts", txtsOk)?
-        },
-        _ -> returnErr("unexpected hit count for combo_a")?,
-    };
-    printLn("✓ Multi-hit damage splits by share ([5, 4, 9]) and sums to server total");
+  // 3. Multi-hit damage splits by share and sums to server total
+  let comboAct = battleActionFor(catalog, "rig.fist.combo_a", StyleFist);
+  let comboEv = CombatEvt {
+    ceKind: "normal",
+    ceActorName: "行者",
+    ceTargetName: "守擂人",
+    ceMsgKind: "script",
+    ceText: comboAct.adLabel,
+    ceEffectKind: "",
+    ceEffectAmount: 0,
+    ceDamage: Some(18),
+    ceHeal: None,
+    ceResult: ResHit,
+    ceHits: Nil,
+    ceActionId: "rig.fist.combo_a",
+    ceTags: Nil,
+    ceLabel: None,
+    ceDurationMs: None,
+    ceStagingOverride: None,
+  };
+  let comboTl = resolveCombatTimeline(
+    catalog, comboEv, 1, SidePlayer, SideEnemy, "连环三捶",
+    ProfileFemale, ProfileMale, StyleFist, StyleSword,
+    WeaponUnarmed, WeaponJian
+  );
+  ensure("combo_a has 3 hits", len(comboTl.tlHits) == 3)?;
+  match comboTl.tlHits {
+    Cons(h0, Cons(h1, Cons(h2, Nil))) -> {
+      let dmgsOk = match (h0.rhDamage, h1.rhDamage, h2.rhDamage) {
+        (Some(5), Some(4), Some(9)) -> true,
+        _ -> false,
+      };
+      let txtsOk = h0.rhFloatText == "-5" && h1.rhFloatText == "-4" && h2.rhFloatText == "-9";
+      ensure("combo_a share split [5,4,9]", dmgsOk)?;
+      ensure("combo_a float texts", txtsOk)?
+    },
+    _ -> returnErr("unexpected hit count for combo_a")?,
+  };
+  printLn("✓ Multi-hit damage splits by share ([5, 4, 9]) and sums to server total");
 
-    // 4. Weapon visual stays decoupled from action style (reused actions & kicks keep equipped weapon)
-    let saberReuseEv = CombatEvt {
-        ceKind: "normal", ceActorName: "行者", ceTargetName: "守擂人",
-        ceMsgKind: "script", ceText: "顺风斜斩", ceEffectKind: "", ceEffectAmount: 0,
-        ceDamage: Some(20), ceHeal: None, ceResult: ResHit, ceHits: Nil,
-        ceActionId: "rig.sword.chop_a", ceTags: Nil, ceLabel: None,
-        ceDurationMs: None, ceStagingOverride: None,
-    };
-    let saberTl = resolveCombatTimeline(
-        catalog, saberReuseEv, 2, SidePlayer, SideEnemy, "顺风斜斩",
-        ProfileFemale, ProfileMale, StyleBlade, StyleSword,
-        WeaponSaber, WeaponJian
-    );
-    ensure("saber keeps WeaponSaber when reusing rig.sword.chop_a", weaponEq(saberTl.tlActor.raVisual.avWeapon, WeaponSaber))?;
+  // 4. Weapon visual stays decoupled from action style (reused actions & kicks keep equipped weapon)
+  let saberReuseEv = CombatEvt {
+    ceKind: "normal", ceActorName: "行者", ceTargetName: "守擂人",
+    ceMsgKind: "script", ceText: "顺风斜斩", ceEffectKind: "", ceEffectAmount: 0,
+    ceDamage: Some(20), ceHeal: None, ceResult: ResHit, ceHits: Nil,
+    ceActionId: "rig.sword.chop_a", ceTags: Nil, ceLabel: None,
+    ceDurationMs: None, ceStagingOverride: None,
+  };
+  let saberTl = resolveCombatTimeline(
+    catalog, saberReuseEv, 2, SidePlayer, SideEnemy, "顺风斜斩",
+    ProfileFemale, ProfileMale, StyleBlade, StyleSword,
+    WeaponSaber, WeaponJian
+  );
+  ensure("saber keeps WeaponSaber when reusing rig.sword.chop_a", weaponEq(saberTl.tlActor.raVisual.avWeapon, WeaponSaber))?;
 
-    let spearKickEv = CombatEvt {
-        ceKind: "active_skill", ceActorName: "行者", ceTargetName: "守擂人",
-        ceMsgKind: "script", ceText: "翻桨踢", ceEffectKind: "", ceEffectAmount: 0,
-        ceDamage: Some(24), ceHeal: None, ceResult: ResHit, ceHits: Nil,
-        ceActionId: "rig.fist.kick_a", ceTags: Nil, ceLabel: None,
-        ceDurationMs: None, ceStagingOverride: None,
-    };
-    let spearKickTl = resolveCombatTimeline(
-        catalog, spearKickEv, 3, SidePlayer, SideEnemy, "翻桨踢",
-        ProfileFemale, ProfileMale, StyleSpear, StyleStaff,
-        WeaponSpear, WeaponStaff
-    );
-    ensure("spear stays in hand during fist/lightness kick", weaponEq(spearKickTl.tlActor.raVisual.avWeapon, WeaponSpear))?;
-    ensure("target keeps staff on reaction", weaponEq(spearKickTl.tlTarget.rtVisual.avWeapon, WeaponStaff))?;
-    printLn("✓ Weapon visual decoupling verified (reused actions & kicks preserve equipped weapons)");
-    Ok(())
+  let spearKickEv = CombatEvt {
+    ceKind: "active_skill", ceActorName: "行者", ceTargetName: "守擂人",
+    ceMsgKind: "script", ceText: "翻桨踢", ceEffectKind: "", ceEffectAmount: 0,
+    ceDamage: Some(24), ceHeal: None, ceResult: ResHit, ceHits: Nil,
+    ceActionId: "rig.fist.kick_a", ceTags: Nil, ceLabel: None,
+    ceDurationMs: None, ceStagingOverride: None,
+  };
+  let spearKickTl = resolveCombatTimeline(
+    catalog, spearKickEv, 3, SidePlayer, SideEnemy, "翻桨踢",
+    ProfileFemale, ProfileMale, StyleSpear, StyleStaff,
+    WeaponSpear, WeaponStaff
+  );
+  ensure("spear stays in hand during fist/lightness kick", weaponEq(spearKickTl.tlActor.raVisual.avWeapon, WeaponSpear))?;
+  ensure("target keeps staff on reaction", weaponEq(spearKickTl.tlTarget.rtVisual.avWeapon, WeaponStaff))?;
+  printLn("✓ Weapon visual decoupling verified (reused actions & kicks preserve equipped weapons)");
+  Ok(())
 }
 
 def returnErr(msg: String): Result Void String = Err(msg)
 
 pub def runClientCli(): Void = {
-    let argc = argCount();
-    let mode = cellNew("all");
-    let rootDir = cellNew(".");
-    let i = cellNew(1);
-    while (cellGet(i) < argc) {
-        let a = argAt(cellGet(i));
-        if (a == "--portraits") {
-            cellSet(mode, "portraits");
-            cellSet(i, cellGet(i) + 1)
-        } else if (a == "--battle") {
-            cellSet(mode, "battle");
-            cellSet(i, cellGet(i) + 1)
-        } else if (a == "--all") {
-            cellSet(mode, "all");
-            cellSet(i, cellGet(i) + 1)
-        } else if (a == "--root" && cellGet(i) + 1 < argc) {
-            cellSet(rootDir, argAt(cellGet(i) + 1));
-            cellSet(i, cellGet(i) + 2)
-        } else {
-            cellSet(i, cellGet(i) + 1)
-        }
-    };
-
-    let m = cellGet(mode);
-    let root = cellGet(rootDir);
-    let res =
-        if (m == "portraits") runPortraitSpec(root)
-        else if (m == "battle") runBattleSpec(root)
-        else {
-            match runPortraitSpec(root) {
-                Err(e) -> Err(e),
-                Ok(_) -> runBattleSpec(root),
-            }
-        };
-    match res {
-        Ok(_) -> (),
-        Err(msg) -> {
-            eprintLn("✗ FAILED: " + msg);
-            exit(1)
-        },
+  let argc = argCount();
+  let mode = cellNew("all");
+  let rootDir = cellNew(".");
+  let i = cellNew(1);
+  while (cellGet(i) < argc) {
+    let a = argAt(cellGet(i));
+    if (a == "--portraits") {
+      cellSet(mode, "portraits");
+      cellSet(i, cellGet(i) + 1)
+    } else if (a == "--battle") {
+      cellSet(mode, "battle");
+      cellSet(i, cellGet(i) + 1)
+    } else if (a == "--all") {
+      cellSet(mode, "all");
+      cellSet(i, cellGet(i) + 1)
+    } else if (a == "--root" && cellGet(i) + 1 < argc) {
+      cellSet(rootDir, argAt(cellGet(i) + 1));
+      cellSet(i, cellGet(i) + 2)
+    } else {
+      cellSet(i, cellGet(i) + 1)
     }
+  };
+
+  let m = cellGet(mode);
+  let root = cellGet(rootDir);
+  let res =
+    if (m == "portraits") runPortraitSpec(root)
+    else if (m == "battle") runBattleSpec(root)
+    else {
+      match runPortraitSpec(root) {
+        Err(e) -> Err(e),
+        Ok(_) -> runBattleSpec(root),
+      }
+    };
+  match res {
+    Ok(_) -> (),
+    Err(msg) -> {
+      eprintLn("✗ FAILED: " + msg);
+      exit(1)
+    },
+  }
 }
 
 def main(): Void =
-    if (argCount() > 1) runClientCli()
-    else match runPortraitSpec("../..") {
-        Err(msg) -> {
-            eprintLn("✗ FAILED: " + msg);
-            exit(1)
-        },
-        Ok(_) -> match runBattleSpec("../..") {
-            Err(msg) -> {
-                eprintLn("✗ FAILED: " + msg);
-                exit(1)
-            },
-            Ok(_) -> (),
-        },
-    }
+  if (argCount() > 1) runClientCli()
+  else match runPortraitSpec("../..") {
+    Err(msg) -> {
+      eprintLn("✗ FAILED: " + msg);
+      exit(1)
+    },
+    Ok(_) -> match runBattleSpec("../..") {
+      Err(msg) -> {
+        eprintLn("✗ FAILED: " + msg);
+        exit(1)
+      },
+      Ok(_) -> (),
+    },
+  }

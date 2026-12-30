@@ -12,156 +12,156 @@ pub use std.option.{unwrapOr as optOr, isSome as optIsSome, isNone as optIsNone}
 pub use std.control.{isEmpty as listIsEmpty, filter as listFilter, all as listAll}
 pub use std.str.strContains
 pub use crema.gfx.{
-    sin, cos, acos, atan2, sqrt, exp, pi, degToRad,
-    absInt, minInt, maxInt, clampInt, absFloat, minFloat, maxFloat, clampFloat, clamp01,
-    floorInt, ceilInt, utf8DecodeAt
+  sin, cos, acos, atan2, sqrt, exp, pi, degToRad,
+  absInt, minInt, maxInt, clampInt, absFloat, minFloat, maxFloat, clampFloat, clamp01,
+  floorInt, ceilInt, utf8DecodeAt
 }
 
 def isSpecialFloat(x: Float, wantNan: Bool): Bool = {
-    let bits = floatToBits64(x);
-    let expMask = intToI64(2047) << 52;
-    let frac = bits & ((intToI64(1) << 52) - intToI64(1));
-    (bits & expMask) == expMask && (if (wantNan) frac != intToI64(0) else frac == intToI64(0))
+  let bits = floatToBits64(x);
+  let expMask = intToI64(2047) << 52;
+  let frac = bits & ((intToI64(1) << 52) - intToI64(1));
+  (bits & expMask) == expMask && (if (wantNan) frac != intToI64(0) else frac == intToI64(0))
 }
 pub def isNanFloat(x: Float): Bool = isSpecialFloat(x, true)
 pub def isInfFloat(x: Float): Bool = isSpecialFloat(x, false)
 pub def floorDiv(a: Int, b: Int): Int = {
-    let q = a / b; let r = a % b;
-    if (r != 0 && ((r < 0 && b > 0) || (r > 0 && b < 0))) q - 1 else q
+  let q = a / b; let r = a % b;
+  if (r != 0 && ((r < 0 && b > 0) || (r > 0 && b < 0))) q - 1 else q
 }
 pub def floorMod(a: Int, b: Int): Int = {
-    let r = a % b;
-    if (r != 0 && ((r < 0 && b > 0) || (r > 0 && b < 0))) r + b else r
+  let r = a % b;
+  if (r != 0 && ((r < 0 && b > 0) || (r > 0 && b < 0))) r + b else r
 }
 // Round half to even (preserves exact damage/seed contract)
 pub def roundInt(x: Float): Int = {
-    let f = floorInt(x); let d = x - intToFloat(f);
-    if (d < 0.5) f else if (d > 0.5) f + 1 else if ((f & 1) == 0) f else f + 1
+  let f = floorInt(x); let d = x - intToFloat(f);
+  if (d < 0.5) f else if (d > 0.5) f + 1 else if ((f & 1) == 0) f else f + 1
 }
 pub def jsRound(x: Float): Int = floorInt(x + 0.5)
 pub def fmodPos(x: Float, m: Float): Float =
-    if (m <= 0.0) 0.0
-    else { let r = x - intToFloat(floorInt(x / m)) * m; if (r < 0.0) r + m else if (r >= m) r - m else r }
+  if (m <= 0.0) 0.0
+  else { let r = x - intToFloat(floorInt(x / m)) * m; if (r < 0.0) r + m else if (r >= m) r - m else r }
 pub def numVal(f: Float): Value =
-    if (isNanFloat(f) || isInfFloat(f)) VInt(intToI64(0))
-    else if (f >= -2147483000.0 && f <= 2147483000.0 && intToFloat(roundInt(f)) == f) VInt(intToI64(roundInt(f)))
-    else VFloat(if (f >= 0.0) f + 0.0000005 else f - 0.0000005)
+  if (isNanFloat(f) || isInfFloat(f)) VInt(intToI64(0))
+  else if (f >= -2147483000.0 && f <= 2147483000.0 && intToFloat(roundInt(f)) == f) VInt(intToI64(roundInt(f)))
+  else VFloat(if (f >= 0.0) f + 0.0000005 else f - 0.0000005)
 
 // List Utilities
 pub def listHead(xs: List a): Option a = match xs { Nil -> None, Cons(h, _) -> Some(h) }
 pub def listLast(xs: List a): Option a = match xs { Nil -> None, Cons(h, Nil) -> Some(h), Cons(_, t) -> listLast(t) }
 pub def listNth(xs: List a, idx: Int): Option a = if (idx < 0) None else match xs {
-    Nil -> None,
-    Cons(h, t) -> if (idx == 0) Some(h) else listNth(t, idx - 1),
+  Nil -> None,
+  Cons(h, t) -> if (idx == 0) Some(h) else listNth(t, idx - 1),
 }
 pub def listNthOr(xs: List a, idx: Int, fallback: a): a = optOr(listNth(xs, idx), fallback)
 pub def listFind(xs: List a, pred: a -> Bool): Option a = match xs {
-    Nil -> None, Cons(h, t) -> if (pred(h)) Some(h) else listFind(t, pred),
+  Nil -> None, Cons(h, t) -> if (pred(h)) Some(h) else listFind(t, pred),
 }
 def findIdxLoop(xs: List a, pred: a -> Bool, i: Int): Option Int = match xs {
-    Nil -> None, Cons(h, t) -> if (pred(h)) Some(i) else findIdxLoop(t, pred, i + 1),
+  Nil -> None, Cons(h, t) -> if (pred(h)) Some(i) else findIdxLoop(t, pred, i + 1),
 }
 pub def listFindIndex(xs: List a, pred: a -> Bool): Option Int = findIdxLoop(xs, pred, 0)
 def filterMapLoop(xs: List a, f: a -> Option b, acc: List b): List b = match xs {
-    Nil -> listRev(acc),
-    Cons(h, t) -> match f(h) { Some(y) -> filterMapLoop(t, f, Cons(y, acc)), None -> filterMapLoop(t, f, acc) },
+  Nil -> listRev(acc),
+  Cons(h, t) -> match f(h) { Some(y) -> filterMapLoop(t, f, Cons(y, acc)), None -> filterMapLoop(t, f, acc) },
 }
 pub def listFilterMap(xs: List a, f: a -> Option b): List b = filterMapLoop(xs, f, Nil)
 pub def listConcatMap(xs: List a, f: a -> List b): List b =
-    listRev(foldl(xs, Nil, (acc, h) -> foldl(f(h), acc, (a, y) -> Cons(y, a))))
+  listRev(foldl(xs, Nil, (acc, h) -> foldl(f(h), acc, (a, y) -> Cons(y, a))))
 def takeLoop(xs: List a, n: Int, acc: List a): List a =
-    if (n <= 0) listRev(acc) else match xs { Nil -> listRev(acc), Cons(h, t) -> takeLoop(t, n - 1, Cons(h, acc)) }
+  if (n <= 0) listRev(acc) else match xs { Nil -> listRev(acc), Cons(h, t) -> takeLoop(t, n - 1, Cons(h, acc)) }
 pub def listTake(xs: List a, n: Int): List a = takeLoop(xs, n, Nil)
 pub def listDrop(xs: List a, n: Int): List a =
-    if (n <= 0) xs else match xs { Nil -> Nil, Cons(_, t) -> listDrop(t, n - 1) }
+  if (n <= 0) xs else match xs { Nil -> Nil, Cons(_, t) -> listDrop(t, n - 1) }
 pub def listSumFloat(xs: List Float): Float = foldl(xs, 0.0, (acc, x) -> acc + x)
 pub def listContainsStr(xs: List String, target: String): Bool = match xs {
-    Nil -> false, Cons(h, t) -> if (h == target) true else listContainsStr(t, target),
+  Nil -> false, Cons(h, t) -> if (h == target) true else listContainsStr(t, target),
 }
 def rangeLoop(cur: Int, hi: Int, acc: List Int): List Int =
-    if (cur > hi) listRev(acc) else rangeLoop(cur + 1, hi, Cons(cur, acc))
+  if (cur > hi) listRev(acc) else rangeLoop(cur + 1, hi, Cons(cur, acc))
 pub def intRange(lo: Int, hi: Int): List Int = rangeLoop(lo, hi, Nil)
 
 // UTF-8 & String Utilities
 def isUnicodeSpace(cp: Int): Bool =
-    cp == 32 || (cp >= 9 && cp <= 13) || cp == 160 || cp == 12288 || cp == 65279
+  cp == 32 || (cp >= 9 && cp <= 13) || cp == 160 || cp == 12288 || cp == 65279
 pub def utf8Trim(s: String): String = {
-    let n = strLen(s);
-    if (n == 0) ""
+  let n = strLen(s);
+  if (n == 0) ""
+  else {
+    let start = cellNew(0); let scan = cellNew(true);
+    while (cellGet(start) < n && cellGet(scan)) {
+      let (cp, nxt) = utf8DecodeAt(s, cellGet(start));
+      if (isUnicodeSpace(cp)) cellSet(start, nxt) else cellSet(scan, false)
+    };
+    let st = cellGet(start);
+    if (st >= n) ""
     else {
-        let start = cellNew(0); let scan = cellNew(true);
-        while (cellGet(start) < n && cellGet(scan)) {
-            let (cp, nxt) = utf8DecodeAt(s, cellGet(start));
-            if (isUnicodeSpace(cp)) cellSet(start, nxt) else cellSet(scan, false)
-        };
-        let st = cellGet(start);
-        if (st >= n) ""
-        else {
-            let cur = cellNew(st); let ed = cellNew(st);
-            while (cellGet(cur) < n) {
-                let (cp, nxt) = utf8DecodeAt(s, cellGet(cur));
-                if (!isUnicodeSpace(cp)) cellSet(ed, nxt) else ();
-                cellSet(cur, nxt)
-            };
-            let endIdx = cellGet(ed);
-            if (st == 0 && endIdx == n) s else ptrSliceFromStr(s, st, endIdx - st)
-        }
+      let cur = cellNew(st); let ed = cellNew(st);
+      while (cellGet(cur) < n) {
+        let (cp, nxt) = utf8DecodeAt(s, cellGet(cur));
+        if (!isUnicodeSpace(cp)) cellSet(ed, nxt) else ();
+        cellSet(cur, nxt)
+      };
+      let endIdx = cellGet(ed);
+      if (st == 0 && endIdx == n) s else ptrSliceFromStr(s, st, endIdx - st)
     }
+  }
 }
 pub def utf8CharCount(s: String): Int = {
-    let n = strLen(s); let c = cellNew(0); let i = cellNew(0);
-    while (cellGet(i) < n) {
-        if ((strByteAt(s, cellGet(i)) & 192) != 128) cellSet(c, cellGet(c) + 1) else ();
-        cellSet(i, cellGet(i) + 1)
-    };
-    cellGet(c)
+  let n = strLen(s); let c = cellNew(0); let i = cellNew(0);
+  while (cellGet(i) < n) {
+    if ((strByteAt(s, cellGet(i)) & 192) != 128) cellSet(c, cellGet(c) + 1) else ();
+    cellSet(i, cellGet(i) + 1)
+  };
+  cellGet(c)
 }
 pub def utf8FoldCodepoints(s: String, init: a, step: (a, Int) -> a): a = {
-    let n = strLen(s); let cur = cellNew(0); let acc = cellNew(init);
-    while (cellGet(cur) < n) {
-        let (cp, nxt) = utf8DecodeAt(s, cellGet(cur));
-        cellSet(acc, step(cellGet(acc), cp)); cellSet(cur, nxt)
-    };
-    cellGet(acc)
+  let n = strLen(s); let cur = cellNew(0); let acc = cellNew(init);
+  while (cellGet(cur) < n) {
+    let (cp, nxt) = utf8DecodeAt(s, cellGet(cur));
+    cellSet(acc, step(cellGet(acc), cp)); cellSet(cur, nxt)
+  };
+  cellGet(acc)
 }
 pub def strToLowerAscii(s: String): String = {
-    let n = strLen(s); let hasU = cellNew(false); let k = cellNew(0);
-    while (cellGet(k) < n && !cellGet(hasU)) {
-        let c = strByteAt(s, cellGet(k));
-        if (c >= 65 && c <= 90) cellSet(hasU, true) else ();
-        cellSet(k, cellGet(k) + 1)
+  let n = strLen(s); let hasU = cellNew(false); let k = cellNew(0);
+  while (cellGet(k) < n && !cellGet(hasU)) {
+    let c = strByteAt(s, cellGet(k));
+    if (c >= 65 && c <= 90) cellSet(hasU, true) else ();
+    cellSet(k, cellGet(k) + 1)
+  };
+  if (!cellGet(hasU)) s
+  else {
+    let b = bufNew(); let i = cellNew(0);
+    while (cellGet(i) < n) {
+      let c = strByteAt(s, cellGet(i));
+      bufPushByte(b, if (c >= 65 && c <= 90) c + 32 else c); cellSet(i, cellGet(i) + 1)
     };
-    if (!cellGet(hasU)) s
-    else {
-        let b = bufNew(); let i = cellNew(0);
-        while (cellGet(i) < n) {
-            let c = strByteAt(s, cellGet(i));
-            bufPushByte(b, if (c >= 65 && c <= 90) c + 32 else c); cellSet(i, cellGet(i) + 1)
-        };
-        bufToString(b)
-    }
+    bufToString(b)
+  }
 }
 def matchesAt(hay: String, needle: String, start: Int, nlen: Int): Bool = {
-    let i = cellNew(0); let ok = cellNew(true);
-    while (cellGet(i) < nlen && cellGet(ok)) {
-        let k = cellGet(i);
-        if (strByteAt(hay, start + k) != strByteAt(needle, k)) cellSet(ok, false) else ();
-        cellSet(i, k + 1)
-    };
-    cellGet(ok)
+  let i = cellNew(0); let ok = cellNew(true);
+  while (cellGet(i) < nlen && cellGet(ok)) {
+    let k = cellGet(i);
+    if (strByteAt(hay, start + k) != strByteAt(needle, k)) cellSet(ok, false) else ();
+    cellSet(i, k + 1)
+  };
+  cellGet(ok)
 }
 pub def strReplace(haystack: String, needle: String, replacement: String): String = {
-    let hl = strLen(haystack); let nl = strLen(needle);
-    if (nl == 0 || nl > hl || !strContains(haystack, needle)) haystack
-    else {
-        let b = bufNew(); let limit = hl - nl; let i = cellNew(0);
-        while (cellGet(i) < hl) {
-            let cur = cellGet(i);
-            if (cur <= limit && matchesAt(haystack, needle, cur, nl)) { bufPushStr(b, replacement); cellSet(i, cur + nl) }
-            else { bufPushByte(b, strByteAt(haystack, cur)); cellSet(i, cur + 1) }
-        };
-        bufToString(b)
-    }
+  let hl = strLen(haystack); let nl = strLen(needle);
+  if (nl == 0 || nl > hl || !strContains(haystack, needle)) haystack
+  else {
+    let b = bufNew(); let limit = hl - nl; let i = cellNew(0);
+    while (cellGet(i) < hl) {
+      let cur = cellGet(i);
+      if (cur <= limit && matchesAt(haystack, needle, cur, nl)) { bufPushStr(b, replacement); cellSet(i, cur + nl) }
+      else { bufPushByte(b, strByteAt(haystack, cur)); cellSet(i, cur + 1) }
+    };
+    bufToString(b)
+  }
 }
 pub def parseIntOr(raw: String, fallback: Int): Int =
-    match std.str.parseInt(strTrim(raw)) { Ok(n) -> n, Err(_) -> fallback }
+  match std.str.parseInt(strTrim(raw)) { Ok(n) -> n, Err(_) -> fallback }
