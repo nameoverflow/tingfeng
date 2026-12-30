@@ -33,7 +33,7 @@ def tag2(tag: String, f1: String, d1: Decoder a, f2: String, d2: Decoder b, ctor
 def tag2Def(tag: String, f1: String, d1: Decoder a, f2: String, d2: Decoder b, def2: b, ctor: (a, b) -> r): (String, Decoder r) =
     (tag, succeed((x) -> (y) -> ctor(x, y)) |> req(f1, d1) |> withDefault(f2, d2, def2))
 
-pub data StoryTrigger : Eq { TriggerTalk(String), TriggerEnterRoom(String, (Int, Int)), TriggerKill(String) }
+pub data StoryTrigger { TriggerTalk(String), TriggerEnterRoom(String, (Int, Int)), TriggerKill(String) } : Eq
 pub def decodeStoryTrigger(): Decoder StoryTrigger = tagged("type", [
     tag1("talk", "npc", str, (n) -> TriggerTalk(n)),
     tag2("enter_room", "map", str, "position", decodePos(), (m, p) -> TriggerEnterRoom(m, p)),

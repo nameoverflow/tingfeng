@@ -198,12 +198,12 @@ instance Encode CombatMessage {
     }
 }
 
-pub data CombatEventKind : Eq { CombatEventNormal, CombatEventActiveSkill, CombatEventEffectTick }
+pub data CombatEventKind { CombatEventNormal, CombatEventActiveSkill, CombatEventEffectTick } : Eq
 pub def combatEventKindText(k: CombatEventKind): String = match k {
     CombatEventNormal -> "normal", CombatEventActiveSkill -> "active_skill", CombatEventEffectTick -> "effect_tick",
 }
 
-pub data CombatResult : Eq { CombatHit, CombatDodge, CombatParry, CombatEffect }
+pub data CombatResult { CombatHit, CombatDodge, CombatParry, CombatEffect } : Eq
 pub def combatResultText(r: CombatResult): String = match r {
     CombatHit -> "hit", CombatDodge -> "dodge", CombatParry -> "parry", CombatEffect -> "effect",
 }

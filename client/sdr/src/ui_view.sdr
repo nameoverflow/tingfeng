@@ -1,8 +1,10 @@
+use std.list.listRev
 // Declarative Song-Dynasty Xuan-Paper UI (`ui_view`) built 100% on `crema.ui`.
 // Replaces 1,700+ lines of imperative coordinate/tape code with composable `Element ClientMsg` trees.
 
 use std.option.{Option, Some, None}
-use std.list.{listLen, listAppend, listMap, listFold}
+use std.list.{listAppend}
+use std.control.{foldl, len, map}
 use std.map.mapGet
 use std.str.{intToStr, strJoin}
 use crema.gfx.{
@@ -92,7 +94,7 @@ def colGoldMuted: Color = hexColor("#8a6220")
 def trBi(zh: Bool, cn: String, en: String): String = if (zh) cn else en
 
 def listMapIndexedLoop(xs: List a, idx: Int, f: (Int, a) -> b, outRev: List b): List b = match xs {
-    Nil -> std.list.listRev(outRev),
+    Nil -> listRev(outRev),
     Cons(x, rest) -> listMapIndexedLoop(rest, idx + 1, f, Cons(f(idx, x), outRev)),
 }
 
@@ -272,7 +274,7 @@ def hRule(col: Color): Element ClientMsg =
 
 def viewEffectPills(effs: List (EffectInfo, Float)): Element ClientMsg =
     if (listIsEmpty(effs)) emptyEl()
-    else wrapRow([wGrow(1.0), gap(4.0)], 4.0, listMap(listTake(effs, 4), (pair) -> match pair {
+    else wrapRow([wGrow(1.0), gap(4.0)], 4.0, map(listTake(effs, 4), (pair) -> match pair {
         (ef, remS) -> {
             let isBad = ef.efType == "dot" || ef.efType == "debuff";
             let lbl = ef.efName + " " + intToStr(ceilInt(remS)) + "s";
@@ -397,7 +399,7 @@ def viewBattleLabDock(th: Theme, m: ClientModel, isMob: Bool): Element ClientMsg
     let acts = labActionOrder(m);
     let curActId =
         if (listIsEmpty(acts)) "rig.fist.punch_a"
-        else listNthOr(acts, floorMod(cellGet(m.cmLab.labActionIdx), listLen(acts)), "rig.fist.punch_a");
+        else listNthOr(acts, floorMod(cellGet(m.cmLab.labActionIdx), len(acts)), "rig.fist.punch_a");
     let curActLbl = match mapGet(m.cmCatalog.acActions, curActId) {
         Some(ad) -> ad.adLabel,
         None -> curActId,
@@ -406,7 +408,7 @@ def viewBattleLabDock(th: Theme, m: ClientModel, isMob: Bool): Element ClientMsg
     let sideLbl = listNthOr(["行者", "守擂人"], floorMod(cellGet(m.cmLab.labSideIdx), 2), "行者");
     let lookLbl = if (lookEq(cellGet(m.cmVp.vpLookStyle), LookMaiden)) "发髻披发" else "高马尾";
     let ws = allWeaponVisuals();
-    let wn = maxInt(1, listLen(ws));
+    let wn = maxInt(1, len(ws));
     let pWpnLbl = "行者:" + weaponVisualLabel(listNthOr(ws, floorMod(cellGet(m.cmLab.labPlayerWeaponIdx), wn), WeaponUnarmed));
     let eWpnLbl = "守擂:" + weaponVisualLabel(listNthOr(ws, floorMod(cellGet(m.cmLab.labEnemyWeaponIdx), wn), WeaponJian));
 
@@ -590,7 +592,7 @@ def viewCreateBody(th: Theme, m: ClientModel, zh: Bool): Element ClientMsg =
                     let who = if (strLen(uTxt) == 0) "无名客" else uTxt;
                     col([wGrow(1.0), gap(8.0)], listAppend(
                         [heading(th, 17.0, who + trBi(zh, " 是：", ":"))],
-                        listMap(cfg.cfgGenders, (pair) -> match pair {
+                        map(cfg.cfgGenders, (pair) -> match pair {
                             (gid, glbl) ->
                                 woodBtn(
                                     "gender-" + gid, [wGrow(1.0)], 36.0, 13.5,
@@ -605,7 +607,7 @@ def viewCreateBody(th: Theme, m: ClientModel, zh: Bool): Element ClientMsg =
                         else if (step == 3) ("childhood1", cfg.cfgChildhood1, trBi(zh, "幼年经历", "Childhood"), cc.ccChildhood1)
                         else ("childhood2", cfg.cfgChildhood2, trBi(zh, "后来际遇", "Youth"), cc.ccChildhood2);
                     let pName = if (strLen(utf8Trim(uTxt)) == 0) "无名客" else utf8Trim(uTxt);
-                    let optCards = listMap(opts, (o) -> {
+                    let optCards = map(opts, (o) -> {
                         let sel = curId == o.coId;
                         interactive(
                             "cpick:" + field + ":" + o.coId,
@@ -629,7 +631,7 @@ def viewCreateBody(th: Theme, m: ClientModel, zh: Bool): Element ClientMsg =
                         Some(o) -> o.coBonus,
                         None -> protocol.emptyBonus(),
                     };
-                    let tot: CreationBonus = listFold([
+                    let tot: CreationBonus = foldl([
                         bonusOf(cc.ccOrigin, cfg.cfgOrigins),
                         bonusOf(cc.ccChildhood1, cfg.cfgChildhood1),
                         bonusOf(cc.ccChildhood2, cfg.cfgChildhood2)
@@ -735,7 +737,7 @@ def viewDesktopHeader(th: Theme, m: ClientModel, floating: Bool): Element Client
     let hpPct = intToFloat(presHp) / intToFloat(maxInt(1, presMaxHp));
     let qiPct = intToFloat(presQi) / intToFloat(maxInt(1, presMaxQi));
     let pillActive = cellGet(m.cmUi.uiDesktopDrawer) == "character";
-    let activeQ = listLen(listFilter(cellGet(m.cmHero.hsQuests), (q) -> !q.qiCompleted));
+    let activeQ = len(listFilter(cellGet(m.cmHero.hsQuests), (q) -> !q.qiCompleted));
     let dotSep = if (floating) "·" else " · ";
     let questLbl = trBi(zh, "任务", "Quests") + (if (activeQ > 0) dotSep + intToStr(activeQ) else "");
     let vSep = box([fixedSize(1.0, if (floating) 16.0 else 18.0), bg(rgba(124, 110, 88, if (floating) 72 else 58))], emptyEl());
@@ -869,7 +871,7 @@ def viewMobileHeader(th: Theme, m: ClientModel): Element ClientMsg = {
 
 def viewMobileTabbar(th: Theme, m: ClientModel): Element ClientMsg = {
     let zh = isZh(cellGet(m.cmVp.vpLocale));
-    let activeQ = listLen(listFilter(cellGet(m.cmHero.hsQuests), (q) -> !q.qiCompleted));
+    let activeQ = len(listFilter(cellGet(m.cmHero.hsQuests), (q) -> !q.qiCompleted));
     let ageS = maxFloat(0.0, (cellGet(m.cmVp.vpClockMs) - cellGet(m.cmHero.hsStatsSyncedAtMs)) / 1000.0);
     let liveInj = maxInt(0, cellGet(m.cmHero.hsStats).psInjuredSeconds - floorInt(ageS));
     let inB = cellGet(m.cmBattle.btInBattle);
@@ -885,7 +887,7 @@ def viewMobileTabbar(th: Theme, m: ClientModel): Element ClientMsg = {
     row([
         wGrow(1.0), hFixed(54.0),
         bg(withAlpha(th.thSurfaceTop, 0.99)), border(0.75, rgba(130, 118, 98, 68))
-    ], listMap(tabs, (item) -> match item {
+    ], map(tabs, (item) -> match item {
         (tid, lbl, hasDot, badgeCnt) -> {
             let act = cellGet(m.cmUi.uiMobileTab) == tid;
             let colIcon = if (act) colCinnabar else colSubInk;
@@ -981,7 +983,7 @@ def viewMessageDock(
                 else trBi(zh, "风声渐起……", "Listening to the wind...")
             )]
         else
-            listMap(shownLogs, (l) -> {
+            map(shownLogs, (l) -> {
                 let isNarrative = l.llKind == "story" || l.llKind == "dialogue";
                 let wt = if (l.llKind == "move" || l.llKind == "reward") 600 else 400;
                 let fnt = if (isNarrative) fontSerif(13.0, 400) else fontSans(12.5, wt);
@@ -996,7 +998,7 @@ def viewMessageDock(
     );
 
     let logStack =
-        if (!logPinnedBottom && listLen(shownLogs) > 3) {
+        if (!logPinnedBottom && len(shownLogs) > 3) {
             zstack([fillSpace()], [
                 logScroll,
                 col([fillSpace(), pad(6.0), alignX(AlignEnd), alignY(AlignEnd)], [
@@ -1112,7 +1114,7 @@ def viewCharDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
             if (listIsEmpty(cellGet(m.cmHero.hsInventory)))
                 [label(fontSans(12.5, 400), colHint, trBi(zh, "行囊空空如也。", "Inventory is empty."))]
             else
-                listMap(cellGet(m.cmHero.hsInventory), (it) -> {
+                map(cellGet(m.cmHero.hsInventory), (it) -> {
                     let slotTag = match it.iiEquipSlot { Some(sl) -> "[" + formatEquipSlot(loc, sl) + "] ", None -> "" };
                     let lbl = slotTag + it.iiName + " ×" + intToStr(it.iiAmount) + (if (it.iiEquipped) trBi(zh, " · 已佩带", " · Eq") else "");
                     let useLbl = if (optIsSome(it.iiEquipSlot)) (if (it.iiEquipped) trBi(zh, "卸下", "Unequip") else trBi(zh, "佩带", "Equip")) else trBi(zh, "使用", "Use");
@@ -1234,7 +1236,7 @@ def viewArtsDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
         if (listIsEmpty(cellGet(m.cmHero.hsArts)))
             [label(fontSans(12.5, 400), colHint, trBi(zh, "尚未习得武学。", "No martial arts learned."))]
         else
-            listMap(cellGet(m.cmHero.hsArts), (a) -> {
+            map(cellGet(m.cmHero.hsArts), (a) -> {
                 let blkTxt = match a.aiBlocker {
                     Some("combat_exp") -> trParams(loc, "art.blocker.combat_exp", [("required", intToStr(a.aiNextCombatExp))]),
                     Some("foundation") -> tr(loc, "art.blocker.foundation"),
@@ -1285,8 +1287,8 @@ def viewQuestsDrawerBody(m: ClientModel, zh: Bool): Element ClientMsg = {
     if (listIsEmpty(cellGet(m.cmHero.hsQuests)))
         label(fontSans(12.5, 400), colHint, trBi(zh, "暂无江湖轶闻。", "No quests yet."))
     else
-        col([wGrow(1.0), gap(8.0)], listMap(cellGet(m.cmHero.hsQuests), (q) -> {
-            let rewTxt = strJoin(listMap(q.qiRewards, (r) -> if (r.rwKind == "money") formatMoney(loc, r.rwAmount) else r.rwName + " ×" + intToStr(r.rwAmount)), "、");
+        col([wGrow(1.0), gap(8.0)], map(cellGet(m.cmHero.hsQuests), (q) -> {
+            let rewTxt = strJoin(map(q.qiRewards, (r) -> if (r.rwKind == "money") formatMoney(loc, r.rwAmount) else r.rwName + " ×" + intToStr(r.rwAmount)), "、");
             paperCard([gap(6.0)], colPaperWarm, 1.0, if (q.qiCompleted) colBorderWarm else colGold, [
                 row([wGrow(1.0), alignY(AlignMid)], [
                     box([wGrow(1.0)], label(fontSans(13.0, 700), colInkDark, q.qiName)),
@@ -1312,17 +1314,17 @@ def viewSideDrawerPanel(m: ClientModel, isMob: Bool, drawerKind: String): Elemen
     let hdrRow = match drawerKind {
         "character" -> row([wGrow(1.0), gap(6.0), alignY(AlignMid)], [
             woodBtn("sub-status", [wFixed(92.0)], 28.0, 12.0, if (cellGet(m.cmUi.uiCharSubTab) == "status") ToneActive else ToneGhost, false, trBi(zh, "角色属性", "Status"), MsgUi("char_subtab", "status", "")),
-            woodBtn("sub-bag", [wFixed(110.0)], 28.0, 12.0, if (cellGet(m.cmUi.uiCharSubTab) == "inventory") ToneActive else ToneGhost, false, trBi(zh, "行囊器物 ", "Bag ") + "(" + intToStr(listLen(cellGet(m.cmHero.hsInventory))) + ")", MsgUi("char_subtab", "inventory", "")),
+            woodBtn("sub-bag", [wFixed(110.0)], 28.0, 12.0, if (cellGet(m.cmUi.uiCharSubTab) == "inventory") ToneActive else ToneGhost, false, trBi(zh, "行囊器物 ", "Bag ") + "(" + intToStr(len(cellGet(m.cmHero.hsInventory))) + ")", MsgUi("char_subtab", "inventory", "")),
             growSpacer(),
             closeBtn
         ]),
         "arts" -> row([wGrow(1.0), alignY(AlignMid)], [
-            label(fontSerif(16.0, 700), colInkDark, trBi(zh, "武学修为", "Martial Arts") + " (" + intToStr(listLen(cellGet(m.cmHero.hsArts))) + ")"),
+            label(fontSerif(16.0, 700), colInkDark, trBi(zh, "武学修为", "Martial Arts") + " (" + intToStr(len(cellGet(m.cmHero.hsArts))) + ")"),
             growSpacer(),
             closeBtn
         ]),
         _ -> row([wGrow(1.0), alignY(AlignMid)], [
-            label(fontSerif(16.0, 700), colInkDark, trBi(zh, "江湖轶闻", "Quests") + " (" + intToStr(listLen(cellGet(m.cmHero.hsQuests))) + ")"),
+            label(fontSerif(16.0, 700), colInkDark, trBi(zh, "江湖轶闻", "Quests") + " (" + intToStr(len(cellGet(m.cmHero.hsQuests))) + ")"),
             growSpacer(),
             closeBtn
         ]),
@@ -1375,7 +1377,7 @@ def viewNpcModal(th: Theme, vp: Rect, m: ClientModel): Element ClientMsg = {
                 if (listIsEmpty(npc.rcTeaches)) emptyEl()
                 else col([wGrow(1.0), gap(6.0)], listAppend(
                     [label(fontSans(11.5, 700), colHint, trBi(zh, "可传武学", "Teaches"))],
-                    listMap(npc.rcTeaches, (ta) ->
+                    map(npc.rcTeaches, (ta) ->
                         row([wGrow(1.0), gap(6.0), alignY(AlignMid)], [
                             box([wGrow(1.0)], label(fontSans(12.5, 600), colInkDark, ta.taName + " (≤" + intToStr(ta.taMaxLevel) + ")")),
                             woodBtn("lrn1:" + ta.taId, [wFixed(56.0)], 26.0, 11.5, ToneDefault, !idle, trBi(zh, "学艺", "Learn"), MsgUi("learn", npc.rcId + ":" + ta.taId, "1")),
@@ -1390,7 +1392,7 @@ def viewNpcModal(th: Theme, vp: Rect, m: ClientModel): Element ClientMsg = {
                         growSpacer(),
                         label(fontSans(11.5, 700), colGold, trBi(zh, "随身：", "Purse: ") + formatMoney(loc, cellGet(m.cmHero.hsMoney)))
                     ])],
-                    listMap(npc.rcShop, (s) -> {
+                    map(npc.rcShop, (s) -> {
                         let canAfford = cellGet(m.cmHero.hsMoney) >= s.siPrice && !cellGet(m.cmWorld.wvStoryActive) && !cellGet(m.cmBattle.btInBattle);
                         let slotTag = match s.siSlot { Some(sl) -> "[" + formatEquipSlot(loc, sl) + "] ", None -> "" };
                         col([wGrow(1.0), padXY(8.0, 6.0), gap(3.0), bg(colPaperWarm), border(0.9, colBorderWarm), rounded(3.0)], [
@@ -1413,7 +1415,7 @@ def viewNpcModal(th: Theme, vp: Rect, m: ClientModel): Element ClientMsg = {
                         if (listIsEmpty(sellables))
                             [label(fontSans(11.5, 400), colHint, trBi(zh, "行囊里暂无可典卖的器物或战利品。", "No sellable items in bag."))]
                         else
-                            listMap(sellables, (it) ->
+                            map(sellables, (it) ->
                                 row([wGrow(1.0), padXY(8.0, 6.0), gap(6.0), alignY(AlignMid), bg(colPaperWarm), border(0.9, colBorderWarm), rounded(3.0)], [
                                     box([wGrow(1.0)], col([wGrow(1.0), gap(2.0)], [
                                         label(fontSans(12.0, 600), colInkDark, it.iiName + " ×" + intToStr(it.iiAmount) + (if (it.iiEquipped) trBi(zh, "（已佩）", " (Eq)") else "")),
@@ -1466,7 +1468,7 @@ def viewRoomInscription(m: ClientModel, isMob: Bool): Element ClientMsg = {
     let chars = cellGet(m.cmWorld.wvRoomChars);
     let npcChips =
         if (listIsEmpty(chars)) emptyEl()
-        else wrapRow([wGrow(1.0), gap(6.0)], 6.0, listMap(chars, (npc) -> {
+        else wrapRow([wGrow(1.0), gap(6.0)], 6.0, map(chars, (npc) -> {
             let isHostile = listContainsStr(npc.rcActions, "attack");
             let sel = optStrEqLocal(cellGet(m.cmUi.uiSelectedNpc), Some(npc.rcId));
             let tone = if (sel) ToneActive else if (isHostile) ToneDanger else ToneJade;

@@ -2,13 +2,14 @@
 
 use std.option.{Option, Some, None}
 use std.result.{Ok, Err}
-use std.list.{listRev, listNth, listFold}
+use std.list.listRev
+use std.control.{foldl}
 use std.buf.{bufNew, bufPushByte, bufPushStr, bufToString}
 use std.str.strTrim
 use std.codec.{Value, VInt, VFloat}
 
 pub use std.option.{unwrapOr as optOr, isSome as optIsSome, isNone as optIsNone}
-pub use std.list.{listIsEmpty, listFilter, listAll}
+pub use std.control.{isEmpty as listIsEmpty, filter as listFilter, all as listAll}
 pub use std.str.strContains
 pub use crema.gfx.{
     sin, cos, acos, atan2, sqrt, exp, pi, degToRad,
@@ -49,6 +50,10 @@ pub def numVal(f: Float): Value =
 // List Utilities
 pub def listHead(xs: List a): Option a = match xs { Nil -> None, Cons(h, _) -> Some(h) }
 pub def listLast(xs: List a): Option a = match xs { Nil -> None, Cons(h, Nil) -> Some(h), Cons(_, t) -> listLast(t) }
+pub def listNth(xs: List a, idx: Int): Option a = if (idx < 0) None else match xs {
+    Nil -> None,
+    Cons(h, t) -> if (idx == 0) Some(h) else listNth(t, idx - 1),
+}
 pub def listNthOr(xs: List a, idx: Int, fallback: a): a = optOr(listNth(xs, idx), fallback)
 pub def listFind(xs: List a, pred: a -> Bool): Option a = match xs {
     Nil -> None, Cons(h, t) -> if (pred(h)) Some(h) else listFind(t, pred),
@@ -63,13 +68,13 @@ def filterMapLoop(xs: List a, f: a -> Option b, acc: List b): List b = match xs 
 }
 pub def listFilterMap(xs: List a, f: a -> Option b): List b = filterMapLoop(xs, f, Nil)
 pub def listConcatMap(xs: List a, f: a -> List b): List b =
-    listRev(listFold(xs, Nil, (acc, h) -> listFold(f(h), acc, (a, y) -> Cons(y, a))))
+    listRev(foldl(xs, Nil, (acc, h) -> foldl(f(h), acc, (a, y) -> Cons(y, a))))
 def takeLoop(xs: List a, n: Int, acc: List a): List a =
     if (n <= 0) listRev(acc) else match xs { Nil -> listRev(acc), Cons(h, t) -> takeLoop(t, n - 1, Cons(h, acc)) }
 pub def listTake(xs: List a, n: Int): List a = takeLoop(xs, n, Nil)
 pub def listDrop(xs: List a, n: Int): List a =
     if (n <= 0) xs else match xs { Nil -> Nil, Cons(_, t) -> listDrop(t, n - 1) }
-pub def listSumFloat(xs: List Float): Float = listFold(xs, 0.0, (acc, x) -> acc + x)
+pub def listSumFloat(xs: List Float): Float = foldl(xs, 0.0, (acc, x) -> acc + x)
 pub def listContainsStr(xs: List String, target: String): Bool = match xs {
     Nil -> false, Cons(h, t) -> if (h == target) true else listContainsStr(t, target),
 }

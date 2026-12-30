@@ -1,7 +1,9 @@
+use prelude.listNth
 // 2D Game Stage Renderers (`stage_view`) built directly on `crema.gfx.DrawList` & `crema.ui`.
 
 use std.option.{Option, Some, None}
-use std.list.{listLen, listRev}
+use std.list.{listRev}
+use std.control.{len}
 use std.vec.{Vec, vecNew, vecPush, vecToList}
 use std.str.intToStr
 use std.map.{Map, mapNew, mapGet, mapInsert}
@@ -588,7 +590,7 @@ pub def renderBattleStage(stageRect: Rect, _ptr: Vec2, dl: DrawList, m: ClientMo
                     drawText(dl, ox + w * 0.5, bannerY + 23.0, fontSerif(15.5, 700), AlignCenter, colInkDark, "「" + tl.tlLabel + "」")
                 } else ();
                 let hIdx = scene.scHitIndex;
-                let curFloat = if (hIdx >= 0 && hIdx < listLen(tl.tlHits)) match std.list.listNth(tl.tlHits, hIdx) { Some(rh) -> rh.rhFloatText, None -> tl.tlFloatText } else tl.tlFloatText;
+                let curFloat = if (hIdx >= 0 && hIdx < len(tl.tlHits)) match listNth(tl.tlHits, hIdx) { Some(rh) -> rh.rhFloatText, None -> tl.tlFloatText } else tl.tlFloatText;
                 if (scene.scTextAlpha > 0.03 && strLen(curFloat) > 0) {
                     let playerTarget = sideEq(tl.tlTargetSide, SidePlayer);
                     let (_, headY) = if (playerTarget) pPose.spHead else ePose.spHead;
@@ -610,7 +612,7 @@ pub def viewPoseSheet(_vp: Rect, m: ClientModel): Element ClientMsg =
         let pids = allPoseIds(m.cmPoseLib);
         let cols = maxInt(2, floorInt((r.rw - 40.0) / 176.0)); let cellW = (r.rw - 40.0) / intToFloat(cols);
         drawText(dl, r.rx + r.rw * 0.5, r.ry + 42.0, fontSerif(18.0, 700), AlignCenter, colInkDark,
-            "听风录 · 宣纸剪影姿势总览（svg-poses.json 共 " + intToStr(listLen(pids)) + " 式）");
+            "听风录 · 宣纸剪影姿势总览（svg-poses.json 共 " + intToStr(len(pids)) + " 式）");
         forEachIdx(pids, (idx, pid) -> {
             let cx = r.rx + 20.0 + intToFloat(idx % cols) * cellW + cellW * 0.5;
             let cy = r.ry + 72.0 + intToFloat(idx / cols) * 168.0 + 126.0;

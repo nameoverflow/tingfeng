@@ -2,7 +2,8 @@
 
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
-use std.list.{listLen, listNth}
+use std.control.{len}
+use fp.listNth
 use std.vec.{Vec, vecNew, vecLen, vecPush, vecToList}
 use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapRemove, mapEntries}
 use std.rand.{Rng, nextRange}
@@ -99,7 +100,7 @@ pub def rollRange(ctx: GameCtx, lo: Int, hi: Int): Int = {
 }
 
 pub def pickRandom(ctx: GameCtx, xs: List a): Option a =
-    if (listLen(xs) == 0) None else listNth(xs, rollRange(ctx, 0, listLen(xs) - 1))
+    if (len(xs) == 0) None else listNth(xs, rollRange(ctx, 0, len(xs) - 1))
 
 pub def errStructured(code: String, params: List (String, String)): Result a GameException =
     Err(StructuredException(mkErrSum(code, params)))
@@ -314,7 +315,7 @@ pub def txRollRange(tx: PlayerTx, lo: Int, hi: Int): Int = {
     v
 }
 pub def txPickRandom(tx: PlayerTx, xs: List a): Option a =
-    if (listLen(xs) == 0) None else listNth(xs, txRollRange(tx, 0, listLen(xs) - 1))
+    if (len(xs) == 0) None else listNth(xs, txRollRange(tx, 0, len(xs) - 1))
 pub def txLookupWorldChar(tx: PlayerTx, cid: String): Option Character =
     match mapGet(tx.txCharOverrides, cid) {
         Some(c) -> Some(snapshotCharacter(c)),

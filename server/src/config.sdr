@@ -2,7 +2,8 @@
 // + `Configurable` Concept for declarative single/list/manifest loading.
 
 use std.result.{Result, Ok, Err}
-use std.list.{listRev, listFilter}
+use std.list.{listRev}
+use std.control.{filter}
 use std.str.{strEndsWith, strJoin}
 use std.path.pathJoin
 use sys.fs.{isDir, readDir, readFile}
@@ -73,7 +74,7 @@ pub def (Configurable a) => loadConfigurableDir(dir: String): Result (Map String
         Err("Directory does not exist: " + dir)
     } else {
         let entries = readDir(dir)?;
-        let sortedFiles = sortListBy(listFilter(entries, isConfigFilename), compareStr);
+        let sortedFiles = sortListBy(filter(entries, isConfigFilename), compareStr);
         let dec = configDecoder();
         let acc: Map String a = mapNew();
         let errs: Cell (List String) = cell Nil;

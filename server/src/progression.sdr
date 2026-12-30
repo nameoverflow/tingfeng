@@ -6,7 +6,7 @@ use fp.{minInt, maxInt, clampFloat, floorDiv, floorInt}
 pub def artProgressRequired(targetLevel: Int): Int = 10 * maxInt(1, targetLevel) + 20
 pub def combatExpRequiredForLevel(targetLevel: Int): Int = { let lv = maxInt(0, targetLevel); floorDiv(lv * lv * lv, 10) }
 
-pub data LevelBlock : Eq { BlockedByMaxLevel, BlockedByCombatExp(Int), BlockedBySourceCap(Int) }
+pub data LevelBlock { BlockedByMaxLevel, BlockedByCombatExp(Int), BlockedBySourceCap(Int) } : Eq
 
 pub def levelBlock(maxLevel: Int, combatExp: Int, sourceCap: Option Int, level: Int): Option LevelBlock =
     if (level >= maxLevel) Some(BlockedByMaxLevel)

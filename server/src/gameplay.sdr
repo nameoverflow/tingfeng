@@ -6,7 +6,7 @@
 
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
-use std.list.{listMap, listFilter, listAll, listAny, listLen, listFold}
+use std.control.{all, any, filter, foldl, len, map}
 use std.str.{intToStr, strJoin}
 use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapRemove, mapLen}
 use std.rand.Rng
@@ -79,7 +79,7 @@ use state.{
 }
 
 pub data PreparedActiveSkill { preparedActiveSkillArt: MartialArt, preparedActiveSkillSkill: ActiveSkill }
-pub data BattleSyncPolicy : Eq { SyncEveryTick, SyncOnVisibleResponse }
+pub data BattleSyncPolicy { SyncEveryTick, SyncOnVisibleResponse } : Eq
 
 def comparePos(a: (Int, Int), b: (Int, Int)): Int = match (a, b) { ((x1, y1), (x2, y2)) -> if (x1 != x2) x1 - x2 else y1 - y2 }
 
@@ -235,7 +235,7 @@ def formatItemStats(it: Item): String = match it.itemUse {
 
 def sendPlayerInventoryTx(tx: PlayerTx): Result Void GameException = {
     let player = txPlayer(tx);
-    let eqIds = setFromList(listMap(mapValuesList(player.playerCharacter.charEquipped), (e) -> e.equippedItemId));
+    let eqIds = setFromList(map(mapValuesList(player.playerCharacter.charEquipped), (e) -> e.equippedItemId));
     let summaries = listFilterMap(mapEntriesSortedStr(player.playerInventory), (p) -> match p {
         (iid, amt) -> if (amt <= 0) None else {
             let maybeItem = mapGet(tx.txWorld.items, iid);
@@ -268,13 +268,13 @@ pub def playerKnownArtEntity(player: Player, artId: String): Option (ArtType, Ar
     });
     match matches {
         Nil -> None,
-        Cons(first, rest) -> Some(listFold(rest, first, (best, cur) -> match (best, cur) { ((_, bEnt), (_, cEnt)) -> if (cEnt.artLevel > bEnt.artLevel) cur else best })),
+        Cons(first, rest) -> Some(foldl(rest, first, (best, cur) -> match (best, cur) { ((_, bEnt), (_, cEnt)) -> if (cEnt.artLevel > bEnt.artLevel) cur else best })),
     }
 }
 pub def playerKnownArtLevel(player: Player, artId: String): Option Int = optMap(playerKnownArtEntity(player, artId), (p) -> match p { (_, e) -> e.artLevel })
 
 def nextUnlocks(level: Int, ma: MartialArt): List String = {
-    let all = listMap(ma.artAttackMoves, (m) -> (m.attackMoveUnlockLevel, m.attackMoveName)) <+> listMap(ma.artActiveSkills, (s) -> (s.activeSkillUnlockLevel, s.activeSkillName));
+    let all = map(ma.artAttackMoves, (m) -> (m.attackMoveUnlockLevel, m.attackMoveName)) <+> map(ma.artActiveSkills, (s) -> (s.activeSkillUnlockLevel, s.activeSkillName));
     match listFilterMap(all, (p) -> match p { (ul, _) -> if (ul > level) Some(ul) else None }) {
         Nil -> Nil,
         higher -> { let nextLv = listMinInt(higher, 0); listFilterMap(all, (p) -> match p { (ul, nm) -> if (ul == nextLv) Some(nm) else None }) },
@@ -289,7 +289,7 @@ def artToSummary(martialArtMap: Map String MartialArt, player: Player, known: Ar
         Some(BlockedByCombatExp(_)) -> Some("combat_exp"),
         _ -> match fndLevelOpt { Some(fl) if (lvl >= fl) -> Some("foundation"), _ -> None },
     };
-    let reqSums = listMap(ma.artRequires, (r) -> VObj([
+    let reqSums = map(ma.artRequires, (r) -> VObj([
         "artRequirementSummaryId" := r.artRequirementArt,
         "artRequirementSummaryName" := match mapGet(martialArtMap, r.artRequirementArt) { Some(rm) -> rm.artName, None -> r.artRequirementArt },
         "artRequirementSummaryLevel" := r.artRequirementLevel,
@@ -322,13 +322,13 @@ def playerViewTx(tx: PlayerTx): Result Void GameException = {
     let player = txPlayer(tx);
     let curRoom = getsPlayerRoomTx(tx, player)?;
     let storyState = txEnsureStory(tx);
-    let curChars = listFilterMap(listFilter(curRoom.roomChar, (cid) -> !mapContains(storyState.storyHiddenNpcs, cid)), (cid) ->
+    let curChars = listFilterMap(filter(curRoom.roomChar, (cid) -> !mapContains(storyState.storyHiddenNpcs, cid)), (cid) ->
         match txLookupWorldChar(tx, cid) {
             Some(ch) if (ch.charStatus == CharAlive) -> {
-                let teaches = listMap(mapEntriesSortedStr(ch.charNpc.charTeaches), (tp) -> match tp {
+                let teaches = map(mapEntriesSortedStr(ch.charNpc.charTeaches), (tp) -> match tp {
                     (aid, maxL) -> VObj(["artId" := aid, "name" := match mapGet(tx.txWorld.martialArts, aid) { Some(ma) -> ma.artName, None -> aid }, "maxLevel" := maxL]),
                 });
-                let shop = listMap(mapEntriesSortedStr(ch.charNpc.charShop), (sp) -> match sp {
+                let shop = map(mapEntriesSortedStr(ch.charNpc.charShop), (sp) -> match sp {
                     (iid, price) -> {
                         let maybeIt = mapGet(tx.txWorld.items, iid);
                         let nm = match maybeIt { Some(it) -> it.itemName, None -> iid };
@@ -338,7 +338,7 @@ def playerViewTx(tx: PlayerTx): Result Void GameException = {
                         VObj(["itemId" := iid, "name" := nm, "desc" := ds, "stats" := stTxt, "slot" := slOpt, "price" := price])
                     },
                 });
-                let actions = listMap(sortListBy(mapKeysList(ch.charNpc.charActions), (a, b) -> charActionRank(a) - charActionRank(b)), charActionRoomText);
+                let actions = map(sortListBy(mapKeysList(ch.charNpc.charActions), (a, b) -> charActionRank(a) - charActionRank(b)), charActionRoomText);
                 Some(RoomCharacterSummary {
                     roomCharacterSummaryId: cid, roomCharacterSummaryName: ch.charProfile.charName, roomCharacterSummaryDesc: ch.charProfile.charDesc,
                     roomCharacterSummaryActions: actions, roomCharacterSummaryTeaches: teaches,
@@ -363,7 +363,7 @@ def playerMapOverviewTx(tx: PlayerTx): Result Void GameException = {
     let player = txPlayer(tx); let (curMapId, curPos) = player.playerPosition;
     let curMap = worldMap(tx.txWorld, curMapId)?;
     let roomPairs = mapEntriesSortedBy(curMap.mapRooms, comparePos);
-    let roomSums = listMap(roomPairs, (rp) -> match rp {
+    let roomSums = map(roomPairs, (rp) -> match rp {
         (pos, r) -> MapRoomSummary { mapRoomSummaryRoomId: r.roomId, mapRoomSummaryRoomName: r.roomName, mapRoomSummaryRoomKind: r.roomKind, mapRoomSummaryPosition: pos },
     });
     let edgeSums = listConcatMap(roomPairs, (rp) -> match rp {
@@ -494,7 +494,7 @@ def grantArtRewardsTx(tx: PlayerTx, artId: String, level: Int): Result (List Val
 
 def grantArtTx(tx: PlayerTx, artId: String, level: Int): Result Void GameException = {
     let rewards = grantArtRewardsTx(tx, artId, level)?;
-    if (listLen(rewards) > 0) txEmit(tx, RewardMsg(rewards));
+    if (len(rewards) > 0) txEmit(tx, RewardMsg(rewards));
     Ok(())
 }
 
@@ -516,7 +516,7 @@ def grantQuestRewardSummariesTx(tx: PlayerTx, qid: String): Result (List Value) 
 
 def grantQuestRewardTx(tx: PlayerTx, qid: String): Result Void GameException = {
     let sums = grantQuestRewardSummariesTx(tx, qid)?;
-    if (listLen(sums) > 0) txEmit(tx, RewardMsg(sums));
+    if (len(sums) > 0) txEmit(tx, RewardMsg(sums));
     Ok(())
 }
 
@@ -564,7 +564,7 @@ def battleStateDerivedStats(effectDefs: Map String Effect, st: BattleState): Der
 
 def dedupePreparedSkills(xs: List PreparedActiveSkill): List PreparedActiveSkill = match xs {
     Nil -> Nil,
-    Cons(h, rest) -> Cons(h, dedupePreparedSkills(listFilter(rest, (p) -> p.preparedActiveSkillSkill.activeSkillId != h.preparedActiveSkillSkill.activeSkillId))),
+    Cons(h, rest) -> Cons(h, dedupePreparedSkills(filter(rest, (p) -> p.preparedActiveSkillSkill.activeSkillId != h.preparedActiveSkillSkill.activeSkillId))),
 }
 
 pub def preparedActiveSkills(wrld: World, player: Player): List PreparedActiveSkill =
@@ -573,14 +573,14 @@ pub def preparedActiveSkills(wrld: World, player: Player): List PreparedActiveSk
         Some(ent) -> match mapGet(wrld.martialArts, ent.artDef) {
             None -> Nil,
             Some(ma) -> listFilterMap(ma.artActiveSkills, (sk) ->
-                if (sk.activeSkillUnlockLevel <= ent.artLevel && listAll(sk.activeSkillReqArts, (ra) -> optOr(playerKnownArtLevel(player, ra), 0) > 0))
+                if (sk.activeSkillUnlockLevel <= ent.artLevel && all(sk.activeSkillReqArts, (ra) -> optOr(playerKnownArtLevel(player, ra), 0) > 0))
                     Some(PreparedActiveSkill { preparedActiveSkillArt: ma, preparedActiveSkillSkill: sk }) else None),
         },
     }))
 
 def encodeCombatantSnapshot(effectDefs: Map String Effect, st: BattleState): Value = {
     let ch = st.battleChar; let d = battleStateDerivedStats(effectDefs, st);
-    let effSums = listMap(mapEntriesSortedStr(st.battleEffects), (pair) -> match pair {
+    let effSums = map(mapEntriesSortedStr(st.battleEffects), (pair) -> match pair {
         (_, ae) -> {
             let (eName, eType) = match mapGet(effectDefs, ae.activeEffectDef) { Some(eff) -> (eff.effectName, effectTypeToText(eff.effectType)), None -> (ae.activeEffectDef, "unknown") };
             VObj(["effectSummaryId" := ae.activeEffectDef, "effectSummaryName" := eName, "effectSummaryType" := eType, "effectSummaryRemaining" := ae.activeEffectRemaining, "effectSummaryValue" := ae.activeEffectValue])
@@ -598,17 +598,17 @@ def encodeCombatantSnapshot(effectDefs: Map String Effect, st: BattleState): Val
 
 def sendBattleSnapshotTx(tx: PlayerTx, battle: Battle): Result Void GameException = {
     let player = txPlayer(tx); let effDefs = tx.txWorld.effects;
-    let availSkills = listMap(preparedActiveSkills(tx.txWorld, player), (ps) -> {
+    let availSkills = map(preparedActiveSkills(tx.txWorld, player), (ps) -> {
         let sk = ps.preparedActiveSkillSkill;
         ActiveSkillSummary {
             activeSkillSummaryId: sk.activeSkillId, activeSkillSummaryName: sk.activeSkillName, activeSkillSummaryDesc: sk.activeSkillDesc,
             activeSkillSummaryCost: sk.activeSkillCost, activeSkillSummaryApReq: sk.activeSkillApReq, activeSkillSummaryUnlockLevel: sk.activeSkillUnlockLevel,
             activeSkillSummaryCooldown: sk.activeSkillCooldown, activeSkillSummaryReqStatus: sk.activeSkillReqStatus,
-            activeSkillSummaryReqStatusNames: listMap(sk.activeSkillReqStatus, (eid) -> match mapGet(effDefs, eid) { Some(e) -> e.effectName, None -> eid }),
+            activeSkillSummaryReqStatusNames: map(sk.activeSkillReqStatus, (eid) -> match mapGet(effDefs, eid) { Some(e) -> e.effectName, None -> eid }),
             activeSkillSummaryDamage: sk.activeSkillDamage, activeSkillSummaryHeal: sk.activeSkillHeal,
         }
     });
-    let cds = listMap(mapEntriesSortedStr(battle.battleState.battleActiveSkillCooldowns), (cp) -> match cp {
+    let cds = map(mapEntriesSortedStr(battle.battleState.battleActiveSkillCooldowns), (cp) -> match cp {
         (sid, rem) -> VObj(["activeSkillCooldownSummaryActiveSkillId" := sid, "activeSkillCooldownSummaryRemaining" := rem]),
     });
     txEmit(tx, BattleStateMsg(BattleSnapshot {
@@ -725,7 +725,7 @@ def executeAllStoryActionsTx(tx: PlayerTx, elapsedMs: Int, actions: List StoryAc
 def executeStoryActionsTx(tx: PlayerTx, actions: List StoryAction): Result Void GameException = {
     txEmit(tx, StorySequenceMsg(true));
     let rewards = executeAllStoryActionsTx(tx, 0, actions)?;
-    if (listLen(rewards) > 0) txEmit(tx, RewardMsg(rewards));
+    if (len(rewards) > 0) txEmit(tx, RewardMsg(rewards));
     sendPlayerInventoryTx(tx)?; playerQuestLogTx(tx)?;
     txEmit(tx, StorySequenceMsg(false)); Ok(())
 }
@@ -1002,7 +1002,7 @@ def gainArtProgressTx(tx: PlayerTx, ma: MartialArt, sourceCap: Option Int, gain:
 def currentRoomInsight(w: World, player: Player, artType: ArtType): (Int, Int) =
     match lookupPlayerRoom(w, player) {
         Some(room) -> match room.roomInsight {
-            Some(ri) if (listLen(ri.roomInsightArts) == 0 || listAny(ri.roomInsightArts, (t) -> t == artType)) -> (maxInt(0, ri.roomInsightBonus), maxInt(0, ri.roomInsightJingDiscount)),
+            Some(ri) if (len(ri.roomInsightArts) == 0 || any(ri.roomInsightArts, (t) -> t == artType)) -> (maxInt(0, ri.roomInsightBonus), maxInt(0, ri.roomInsightJingDiscount)),
             _ -> (0, 0),
         },
         None -> (0, 0),
@@ -1026,7 +1026,7 @@ def deductJingTx(tx: PlayerTx, cost: Int): Void =
         txMarkDirty(tx)
     }
 def sendTrainingResultTx(tx: PlayerTx, rewards: List Value): Result Void GameException = {
-    if (listLen(rewards) > 0) txEmit(tx, RewardMsg(rewards));
+    if (len(rewards) > 0) txEmit(tx, RewardMsg(rewards));
     playerArtsTx(tx)?; sendPlayerStatsTx(tx)?; txMarkDirty(tx); Ok(())
 }
 
@@ -1074,7 +1074,7 @@ pub def practiceStep(ctx: GameCtx, pid: String, artId: String): Result Void Game
 def learnStepTx(tx: PlayerTx, teacherId: String, artId: String): Result Void GameException = {
     let teacher = getsRoomCharacterTx(tx, teacherId, Dialogue)?; let st = txEnsureStory(tx);
     match teacher.charNpc.charTeachRequires {
-        Some(req) if (listAny(req.teachForbidFlags, (fl) -> mapContains(st.storyFlags, fl))) -> errStructured("teacher_refuses", [("teacher", teacher.charProfile.charName), ("reason", optOr(req.teachForbidRefusal, req.teachRefusal))])?,
+        Some(req) if (any(req.teachForbidFlags, (fl) -> mapContains(st.storyFlags, fl))) -> errStructured("teacher_refuses", [("teacher", teacher.charProfile.charName), ("reason", optOr(req.teachForbidRefusal, req.teachRefusal))])?,
         Some(req) if (!mapContains(st.storyFlags, req.teachRequiresFlag)) -> errStructured("teacher_refuses", [("teacher", teacher.charProfile.charName), ("reason", req.teachRefusal)])?,
         _ -> (),
     };
@@ -1264,7 +1264,7 @@ def activeSkillUseFailure(sk: ActiveSkill, battle: Battle): Option ActiveSkillFa
     if (st.battleQi < sk.activeSkillCost) Some(ActiveSkillNeedQi(sk.activeSkillCost, st.battleQi))
     else match mapGet(st.battleActiveSkillCooldowns, sk.activeSkillId) {
         Some(rem) -> Some(ActiveSkillOnCooldown(ceilInt(rem))),
-        None -> match listFilter(sk.activeSkillReqStatus, (eid) -> !mapContains(st.battleEffects, eid)) { Nil -> None, missing -> Some(ActiveSkillMissingStatus(missing)) },
+        None -> match filter(sk.activeSkillReqStatus, (eid) -> !mapContains(st.battleEffects, eid)) { Nil -> None, missing -> Some(ActiveSkillMissingStatus(missing)) },
     }
 }
 
@@ -1305,7 +1305,7 @@ def grantBattleGrowthRewardTx(tx: PlayerTx, enemy: Character): Result Void GameE
             emitSystemTx(tx, "combat_insight_gained", [("stacks", intToStr(stacks))])
         }
     };
-    if (listLen(rewards) == 0) emitSystemTx(tx, "battle_reward_none", [("enemy", enemy.charProfile.charName)])
+    if (len(rewards) == 0) emitSystemTx(tx, "battle_reward_none", [("enemy", enemy.charProfile.charName)])
     else txEmit(tx, RewardMsg(rewards));
     Ok(())
 }
@@ -1333,7 +1333,7 @@ def grantBattleDropsTx(tx: PlayerTx, enemy: Character): Result Void GameExceptio
                 }
             };
             let allRews = moneyRews <+> @itemRews;
-            if (listLen(allRews) > 0) {
+            if (len(allRews) > 0) {
                 txEmit(tx, RewardMsg(allRews));
                 sendPlayerInventoryTx(tx)?;
                 txMarkDirty(tx)
@@ -1395,7 +1395,7 @@ def updateBattleTx(tx: PlayerTx, policy: BattleSyncPolicy, combatTick: (World, B
     let battle = txRequireBattle(tx)?;
     let (battleOver, b2, rng2, msgs) = combatTick(tx.txWorld, battle, @tx.txRng, dt)?;
     tx.txRng <- rng2;
-    let shouldSync = policy == SyncEveryTick || battleOver || listLen(msgs) > 0
+    let shouldSync = policy == SyncEveryTick || battleOver || len(msgs) > 0
         || mapLen(b2.battleState.battleActiveSkillCooldowns) < mapLen(battle.battleState.battleActiveSkillCooldowns)
         || mapLen(b2.battleState.battleEffects) < mapLen(battle.battleState.battleEffects)
         || mapLen(b2.battleEnemyState.battleEffects) < mapLen(battle.battleEnemyState.battleEffects);
@@ -1443,7 +1443,7 @@ pub def tickRespawns(ctx: GameCtx, dt: Float): Result Void GameException = {
         match mapGet(ctx.gs.players, pid) {
             Some(pl) -> {
                 let rChars = match lookupPlayerRoom(ctx.gs.world, pl) { Some(r) -> r.roomChar, None -> Nil };
-                if (listAny(rChars, (cid) -> mapContains(revivedSet, cid))) playerView(ctx, pid)?
+                if (any(rChars, (cid) -> mapContains(revivedSet, cid))) playerView(ctx, pid)?
             },
             None -> (),
         }

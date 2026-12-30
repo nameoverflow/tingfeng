@@ -4,7 +4,7 @@
 
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
-use std.list.{listLen, listMap, listFold}
+use std.control.{foldl, len, map}
 use std.map.{Map, mapNew, mapInsert, mapLen, mapKeys, mapValues}
 use std.vec.vecToList
 use std.str.{intToStr, floatToStr}
@@ -78,7 +78,7 @@ pub def runPortraitSpec(rootDir: String): Result Void String = {
                     match cellGet(sCur) {
                         Cons(score, sRest) -> {
                             let ids: Map String Bool = mapNew();
-                            let _ = listFold(names, (), (_, nm) -> mapInsert(ids, portraitScoreFile(gender, score, nm), true));
+                            let _ = foldl(names, (), (_, nm) -> mapInsert(ids, portraitScoreFile(gender, score, nm), true));
                             let expectedCount = if (score >= 8) 3 else 1;
                             if (mapLen(ids) != expectedCount) {
                                 cellSet(errOpt, Some("wrong number of variants for " + gender + ", " + intToStr(score)))
@@ -135,10 +135,10 @@ pub def runBattleSpec(rootDir: String): Result Void String = {
 
     let allActs = vecToList(mapValues(catalog.acActions));
     let attacks = listFilter(allActs, (a) -> isTravelMotion(a.adActorMotion));
-    ensure("loaded attack actions", listLen(attacks) >= 10)?;
+    ensure("loaded attack actions", len(attacks) >= 10)?;
     printLn(
         "✓ Loaded " + intToStr(mapLen(catalog.acActions))
-        + " actions & " + intToStr(listLen(allPoseIds(poseLib)))
+        + " actions & " + intToStr(len(allPoseIds(poseLib)))
         + " SVG poses in Sidra"
     );
 
@@ -297,7 +297,7 @@ pub def runBattleSpec(rootDir: String): Result Void String = {
         ProfileFemale, ProfileMale, StyleFist, StyleSword,
         WeaponUnarmed, WeaponJian
     );
-    ensure("combo_a has 3 hits", listLen(comboTl.tlHits) == 3)?;
+    ensure("combo_a has 3 hits", len(comboTl.tlHits) == 3)?;
     match comboTl.tlHits {
         Cons(h0, Cons(h1, Cons(h2, Nil))) -> {
             let dmgsOk = match (h0.rhDamage, h1.rhDamage, h2.rhDamage) {

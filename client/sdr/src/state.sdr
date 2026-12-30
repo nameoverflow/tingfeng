@@ -1,7 +1,9 @@
+use prelude.listNth
 // Client State Machine (`state`) with `Cell`-backed domain sub-records for 0-alloc 60fps ticks.
 
 use std.option.{Option, Some, None}
-use std.list.{listLen, listAppend, listMap, listFold}
+use std.list.{listAppend}
+use std.control.{foldl, len, map}
 use std.map.{Map, mapNew, mapGet, mapInsert, mapValues}
 use std.vec.{Vec, vecNew, vecPush, vecToList}
 use std.str.{intToStr, strStartsWith, strEndsWith, strJoin, strSplitChar}
@@ -171,7 +173,7 @@ pub def initClientModel(page: AppPage, lib: PoseLibrary, cat: ActionCatalog, w: 
 pub def pushLog(kind: String, txt: String, m: ClientModel): Void =
     if (strLen(utf8Trim(txt)) == 0) ()
     else {
-        let u = m.cmUi; let lid = cellGet(u.uiNextLogId); let prev = cellGet(u.uiLogs); let nPrev = listLen(prev);
+        let u = m.cmUi; let lid = cellGet(u.uiNextLogId); let prev = cellGet(u.uiLogs); let nPrev = len(prev);
         let entry = LogLine { llId: lid, llKind: kind, llText: txt };
         cellSet(u.uiLogs, listAppend(if (nPrev >= 80) listDrop(prev, nPrev - 79) else prev, [entry]));
         cellSet(u.uiNextLogId, lid + 1);
@@ -238,7 +240,7 @@ def commitHitsUpTo(elapsed: Float, m: ClientModel, cmds: Vec ClientCmd): Void = 
     let bt = m.cmBattle;
     match cellGet(bt.btActiveTimeline) {
         Some(tl) if (tl.tlKind != "settlement") -> {
-            let hits = tl.tlHits; let nHits = listLen(hits); let already = cellGet(bt.btAppliedHits);
+            let hits = tl.tlHits; let nHits = len(hits); let already = cellGet(bt.btAppliedHits);
             let fallbackHit = ResolvedHit {
                 rhAtMs: 999999.0, rhHitStopMs: 0.0, rhDamage: None, rhHeal: None, rhFloatText: "",
                 rhResult: ResHit, rhReaction: catalog.ReactNone, rhTargetVisual: tl.tlTarget.rtVisual, rhStaging: tl.tlStaging,
@@ -250,7 +252,7 @@ def commitHitsUpTo(elapsed: Float, m: ClientModel, cmds: Vec ClientCmd): Void = 
                 let eMax = match mSnap { Some(bs) -> bs.bsEnemy.cbMaxHp, None -> 180 };
                 let pr0 = optOr(cellGet(bt.btPresentation), PresentationState { prPlayerHp: 100, prEnemyHp: 100, prPlayerQi: 100, prEnemyQi: 100, prPlayerEffects: Nil, prEnemyEffects: Nil });
                 let defH = optOr(listHead(hits), fallbackHit);
-                let pr1 = listFold(dueIdx, pr0, (pr, idx) -> {
+                let pr1 = foldl(dueIdx, pr0, (pr, idx) -> {
                     let h = listNthOr(hits, idx, defH);
                     let delta = -(if (combatResEq(h.rhResult, ResHit)) optOr(h.rhDamage, 0) else 0) + optOr(h.rhHeal, 0);
                     let isP = sideEq(tl.tlTargetSide, SidePlayer);
@@ -470,7 +472,7 @@ def applyServerMessageNow(msg: ServerMsg, m: ClientModel, cmds: Vec ClientCmd): 
                     let skills = match cellGet(bt.btSnap) { Some(bs) -> bs.bsActiveSkills, None -> Nil };
                     let resolveName = (sid: String) -> optOr(listHead(listFilterMap(skills, (sk) ->
                         match listFindIndex(sk.asReqStatus, (r) -> r == sid) { Some(idx) -> Some(listNthOr(sk.asReqStatusNames, idx, sid)), None -> None })), sid);
-                    (if (zh) "缺少前置状态：" else "Missing status: ") + strJoin(listMap(sts, resolveName), "、")
+                    (if (zh) "缺少前置状态：" else "Missing status: ") + strJoin(map(sts, resolveName), "、")
                 },
                 FailUnavailable(sid) -> (if (zh) "当前无法施展：" else "Unavailable: ") + sid,
             }, m)
@@ -520,7 +522,7 @@ def applyServerMessageNow(msg: ServerMsg, m: ClientModel, cmds: Vec ClientCmd): 
         SmReward(rs) -> {
             let loc = cellGet(vp.vpLocale);
             let fmtRew = (r: protocol.RewardInfo) -> if (r.rwKind == "money") formatMoney(loc, r.rwAmount) else r.rwName + " ×" + intToStr(r.rwAmount);
-            pushLog("reward", (if (isZh(loc)) "获得奖励：" else "Reward: ") + strJoin(listMap(rs, fmtRew), "、"), m)
+            pushLog("reward", (if (isZh(loc)) "获得奖励：" else "Reward: ") + strJoin(map(rs, fmtRew), "、"), m)
         },
         SmAuthSession(user, tok, _) -> {
             let remMe = cellGet(au.auRememberMe); let effUser = if (strLen(user) > 0) user else cellGet(au.auUsername);
@@ -656,7 +658,7 @@ pub def stepClientFrame(rawDtMs: Float, rawW: Float, rawH: Float, m: ClientModel
         let prevBanner = cellGet(wv.wvTransitionBanner);
         let nextBanner = match prevBanner { None -> None, Some((txt, remMs)) -> if (remMs - dtMs <= 0.0) None else Some((txt, remMs - dtMs)) };
         let prevParts = cellGet(fx.fxParticles);
-        let liveParts = listFilter(listMap(prevParts, (p) -> InkParticle {
+        let liveParts = listFilter(map(prevParts, (p) -> InkParticle {
             ipX: p.ipX + p.ipVx * dtSec, ipY: p.ipY + p.ipVy * dtSec, ipVx: p.ipVx * (1.0 - 3.2 * dtSec),
             ipVy: p.ipVy + 340.0 * dtSec, ipRadius: p.ipRadius, ipLife: p.ipLife + dtSec, ipMaxLife: p.ipMaxLife, ipColor: p.ipColor,
         }), (p) -> p.ipLife < p.ipMaxLife);
@@ -755,7 +757,7 @@ pub def labActionOrder(m: ClientModel): List String = listFilter(m.cmCatalog.acO
 })
 def cycleLabWeapon(isPlayer: Bool, m: ClientModel): List ClientCmd = {
     let ws = allWeaponVisuals(); let wCell = if (isPlayer) m.cmLab.labPlayerWeaponIdx else m.cmLab.labEnemyWeaponIdx;
-    let nextIdx = floorMod(cellGet(wCell) + 1, maxInt(1, listLen(ws))); cellSet(wCell, nextIdx);
+    let nextIdx = floorMod(cellGet(wCell) + 1, maxInt(1, len(ws))); cellSet(wCell, nextIdx);
     let wv = listNthOr(ws, nextIdx, if (isPlayer) WeaponUnarmed else WeaponJian);
     handleLabCommand("weapon", if (isPlayer) "player" else "enemy", weaponVisualText(wv), "", 0.0, m)
 }
@@ -798,13 +800,13 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m: ClientModel): Li
             markDirty(m); [CmdSendWs(encodeLogout()), CmdSaveLocal("tingfeng.sessionToken", ""), CmdCloseWs]
         },
         "scroll_log_bottom" -> Nil, "portrait_loaded" -> Nil, "send_say_draft" -> handleTextSubmit("say", m),
-        "lab_cycle_action" -> { let n = maxInt(1, listLen(labActionOrder(m))); cellSet(lb.labActionIdx, floorMod(cellGet(lb.labActionIdx) + (if (a1 == "prev") -1 else 1) + n, n)); Nil },
+        "lab_cycle_action" -> { let n = maxInt(1, len(labActionOrder(m))); cellSet(lb.labActionIdx, floorMod(cellGet(lb.labActionIdx) + (if (a1 == "prev") -1 else 1) + n, n)); Nil },
         "lab_cycle_outcome" -> { cellSet(lb.labOutcomeIdx, floorMod(cellGet(lb.labOutcomeIdx) + 1, 4)); Nil },
         "lab_cycle_side" -> { cellSet(lb.labSideIdx, floorMod(cellGet(lb.labSideIdx) + 1, 2)); Nil },
         "lab_cycle_p_weapon" -> cycleLabWeapon(true, m), "lab_cycle_e_weapon" -> cycleLabWeapon(false, m),
         "lab_play_selected" -> {
             let acts = labActionOrder(m);
-            let aid = if (listIsEmpty(acts)) "rig.fist.punch_a" else listNthOr(acts, floorMod(cellGet(lb.labActionIdx), listLen(acts)), "rig.fist.punch_a");
+            let aid = if (listIsEmpty(acts)) "rig.fist.punch_a" else listNthOr(acts, floorMod(cellGet(lb.labActionIdx), len(acts)), "rig.fist.punch_a");
             let out = listNthOr(["hit", "dodge", "parry", "effect"], floorMod(cellGet(lb.labOutcomeIdx), 4), "hit");
             let side = listNthOr(["player", "enemy"], floorMod(cellGet(lb.labSideIdx), 2), "player");
             listAppend(handleLabCommand("seed", "female", "male", "", 0.0, m), handleLabCommand("submit", aid, out, side, 18.0, m))
@@ -865,7 +867,7 @@ pub def handleUiAction(kind: String, a1: String, a2: String, m: ClientModel): Li
         "perform_index" -> {
             let idx = parseIntOr(a1, -1);
             let skills = match cellGet(m.cmBattle.btSnap) { Some(bs) -> bs.bsActiveSkills, None -> Nil };
-            if (idx >= 0 && idx < listLen(skills)) match std.list.listNth(skills, idx) { Some(sk) -> sendAct(ActPerform(sk.asId)), None -> Nil } else Nil
+            if (idx >= 0 && idx < len(skills)) match listNth(skills, idx) { Some(sk) -> sendAct(ActPerform(sk.asId)), None -> Nil } else Nil
         },
         "practice" -> sendAct(ActPractice(a1, parseIntOr(a2, 1))), "research" -> sendAct(ActResearch(a1, 1)),
         "enable" -> sendAct(ActEnable(a1, a2)), "meditate" -> sendAct(ActMeditate(20, 10)), "halt" -> sendAct(ActOther("halt")),
@@ -902,7 +904,7 @@ pub def handleLabCommand(cmd: String, a1: String, a2: String, a3: String, numArg
     match cmd {
         "seed" -> {
             let pGender = if (strLen(a1) == 0) "female" else a1; let eGender = if (strLen(a2) == 0) "male" else a2;
-            let ws = allWeaponVisuals(); let wn = maxInt(1, listLen(ws));
+            let ws = allWeaponVisuals(); let wn = maxInt(1, len(ws));
             let pWv = listNthOr(ws, floorMod(cellGet(lb.labPlayerWeaponIdx), wn), WeaponUnarmed);
             let eWv = listNthOr(ws, floorMod(cellGet(lb.labEnemyWeaponIdx), wn), WeaponJian);
             let snap = BattleSnap {
@@ -978,7 +980,7 @@ pub def handleLabCommand(cmd: String, a1: String, a2: String, a3: String, numArg
                 ("rig.fist.healing_palm", "effect", "player", 0.0), ("rig.sword.rising_cut_a", "dodge", "enemy", 18.0),
                 ("rig.fist.heavy_a", "hit", "player", 109.0),
             ];
-            let cMid = listFold(steps, handleLabCommand("seed", "female", "male", "", 0.0, m), (accC, step) -> match step {
+            let cMid = foldl(steps, handleLabCommand("seed", "female", "male", "", 0.0, m), (accC, step) -> match step {
                 (aid, r, s, d) -> listAppend(accC, handleLabCommand("submit", aid, r, s, d, m)),
             });
             listAppend(cMid, applyServerMessage(SmCombatSettlement("行者", "守擂人", true), m))
@@ -1017,9 +1019,9 @@ pub def evalSkillState(m: ClientModel): List SkillEval = match cellGet(m.cmBattl
         let cdAgeSec = maxFloat(0.0, (cellGet(m.cmVp.vpClockMs) - cellGet(m.cmBattle.btCooldownSyncedMs)) / 1000.0);
         let pEffs = liveEffectsOf(m, true);
         let presQi = match cellGet(m.cmBattle.btPresentation) { Some(pr) -> pr.prPlayerQi, None -> bs.bsPlayer.cbQi };
-        listMap(bs.bsActiveSkills, (sk) -> {
+        map(bs.bsActiveSkills, (sk) -> {
             let cdRem = maxFloat(0.0, optOr(mapGet(bs.bsCooldowns, sk.asId), 0.0) - cdAgeSec);
-            let missingReqs = listFilterMap(intRange(0, listLen(sk.asReqStatus) - 1), (idx) -> {
+            let missingReqs = listFilterMap(intRange(0, len(sk.asReqStatus) - 1), (idx) -> {
                 let reqId = listNthOr(sk.asReqStatus, idx, "");
                 if (!optIsSome(listFind(pEffs, (p) -> match p { (ef, _) -> ef.efId == reqId }))) Some(listNthOr(sk.asReqStatusNames, idx, "")) else None
             });
@@ -1067,7 +1069,7 @@ pub def buildLabStateJson(m: ClientModel): String = {
     stringify(object([
         "stageEventId" := match mTl { Some(tl) -> intToStr(tl.tlId), None -> "idle" },
         "playerDashX" := numVal(playerDashX), "playerDashY" := numVal(playerDashY),
-        "soundOn" := cellGet(m.cmVp.vpSoundOn), "logCount" := listLen(cellGet(m.cmUi.uiLogs)),
+        "soundOn" := cellGet(m.cmVp.vpSoundOn), "logCount" := len(cellGet(m.cmUi.uiLogs)),
         "game" := object([
             "battle" := object([
                 "active" := cellGet(bt.btInBattle),
@@ -1082,7 +1084,7 @@ pub def buildLabStateJson(m: ClientModel): String = {
                         None -> VNull,
                         Some(tl) -> object(["id" := tl.tlId, "kind" := tl.tlKind, "durationMs" := numVal(tl.tlDurationMs), "impactAtMs" := numVal(tl.tlImpactAtMs)]),
                     },
-                    "queueDepth" := listLen(cellGet(bt.btQueue)) + (if (optIsSome(mTl)) 1 else 0),
+                    "queueDepth" := len(cellGet(bt.btQueue)) + (if (optIsSome(mTl)) 1 else 0),
                 ]),
             ]),
         ]),

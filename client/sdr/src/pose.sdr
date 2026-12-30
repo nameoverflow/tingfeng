@@ -2,7 +2,8 @@
 
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
-use std.list.{listLen, listRev, listAppend, listMap, listFold}
+use std.list.{listRev, listAppend}
+use std.control.{foldl, len, map}
 use std.map.{Map, mapNew, mapGet, mapInsert}
 use std.codec.{Value, VNull, VArr, VObj}
 use json.parse
@@ -276,11 +277,11 @@ pub def parsePoseLibrary(raw: String): Result PoseLibrary String = {
             let rigsMap = match vLookup(fs, "rigs") { Some(rv) -> decodeRigsMap(rv), None -> emptyRigPartials() };
             let pfs = match vLookup(fs, "poses") { Some(VObj(xs)) -> xs, _ -> { let _ = Err("Missing poses map")?; Nil } };
             let posesDefs: Map String PoseDef = mapNew();
-            let _ = listFold(pfs, (), (_, p) -> match p { (k, v) -> mapInsert(posesDefs, k, decodePoseDef(v)) });
-            let pids = listFold(pfs, Nil, (acc, p) -> match p { (k, _) -> insertSortedUniqueStr(acc, k) });
+            let _ = foldl(pfs, (), (_, p) -> match p { (k, v) -> mapInsert(posesDefs, k, decodePoseDef(v)) });
+            let pids = foldl(pfs, Nil, (acc, p) -> match p { (k, _) -> insertSortedUniqueStr(acc, k) });
             let buildMap = (st: CombatStyle) -> {
                 let mp: Map String PoseParams = mapNew();
-                let _ = listFold(pids, (), (_, pid) -> mapInsert(mp, pid, resolveOnePose(posesDefs, rigsMap, baseParams, st, pid, Nil)));
+                let _ = foldl(pids, (), (_, pid) -> mapInsert(mp, pid, resolveOnePose(posesDefs, rigsMap, baseParams, st, pid, Nil)));
                 mp
             };
             Ok(PoseLibrary {
@@ -387,8 +388,8 @@ def taperPts(a: (Float, Float), b: (Float, Float), ra: Float, rb: Float): List V
 }
 
 def closedCurvePts(pts: List (Float, Float)): List Vec2 = {
-    let n = listLen(pts);
-    if (n < 3) listMap(pts, (p) -> match p { (x, y) -> vec2(x, y) })
+    let n = len(pts);
+    if (n < 3) map(pts, (p) -> match p { (x, y) -> vec2(x, y) })
     else {
         let arr = listToArray(pts, n, (0.0, 0.0));
         let atIdx = (i: Int) -> arrayGet(arr, ((i + n) % n + n) % n);
@@ -396,7 +397,7 @@ def closedCurvePts(pts: List (Float, Float)): List Vec2 = {
             let (x0, y0) = atIdx(i - 1); let (x1, y1) = atIdx(i); let (x2, y2) = atIdx(i + 1); let (x3, y3) = atIdx(i + 2);
             let c1x = x1 + (x2 - x0) / 6.0; let c1y = y1 + (y2 - y0) / 6.0;
             let c2x = x2 - (x3 - x1) / 6.0; let c2y = y2 - (y3 - y1) / 6.0;
-            listMap([0, 1, 2, 3, 4, 5], (k) -> {
+            map([0, 1, 2, 3, 4, 5], (k) -> {
                 let t = intToFloat(k) / 6.0; let u = 1.0 - t; let u2 = u * u; let t2 = t * t;
                 vec2(u2 * u * x1 + 3.0 * u2 * t * c1x + 3.0 * u * t2 * c2x + t2 * t * x2,
                      u2 * u * y1 + 3.0 * u2 * t * c1y + 3.0 * u * t2 * c2y + t2 * t * y2)
@@ -411,10 +412,10 @@ def catmull(q0: Float, q1: Float, q2: Float, q3: Float, t: Float): Float = {
 }
 
 def ribbonPts(pts: List (Float, Float), leftW: List Float, rightW: List Float): List Vec2 = {
-    let n = listLen(pts);
-    if (n < 2) listMap(pts, (p) -> match p { (x, y) -> vec2(x, y) })
+    let n = len(pts);
+    if (n < 2) map(pts, (p) -> match p { (x, y) -> vec2(x, y) })
     else {
-        let nl = listLen(leftW); let nr = listLen(rightW);
+        let nl = len(leftW); let nr = len(rightW);
         let ptArr = listToArray(pts, n, (0.0, 0.0)); let lwArr = listToArray(leftW, nl, 1.0); let rwArr = listToArray(rightW, nr, 1.0);
         let atPt = (i: Int) -> arrayGet(ptArr, clampInt(0, n - 1, i));
         let atL = (i: Int) -> if (nl <= 0) 1.0 else arrayGet(lwArr, clampInt(0, nl - 1, i));
@@ -456,8 +457,8 @@ def forearmProf(): LimbProfile = LimbProfile([0.0, 0.14, 0.3, 0.88, 1.0], [5.4, 
 
 def organicLimb(a: (Float, Float), b: (Float, Float), prof: LimbProfile, k: Float): List ShapePrim = match (a, b, prof) {
     ((ax, ay), (bx, by), LimbProfile(ts, ls, rs)) -> {
-        let pts = listMap(ts, (t) -> (ax + (bx - ax) * t, ay + (by - ay) * t));
-        let lsS = listMap(ls, (w) -> w * k); let rsS = listMap(rs, (w) -> w * k);
+        let pts = map(ts, (t) -> (ax + (bx - ax) * t, ay + (by - ay) * t));
+        let lsS = map(ls, (w) -> w * k); let rsS = map(rs, (w) -> w * k);
         let rStart = match (lsS, rsS) { (Cons(l0, _), Cons(r0, _)) -> maxFloat(l0, r0), _ -> 6.0 };
         [sPoly(ribbonPts(pts, lsS, rsS)), sCircle(a, rStart)]
     },
@@ -474,32 +475,32 @@ def footShapes(knee: (Float, Float), ankle: (Float, Float), planted: Bool, k: Fl
     let (fx, fy) = if (planted) (1.0, 0.0) else ptUnit(ptRot(ptUnit(ptSub(ankle, knee)), -18.0));
     let ux = fy; let uy = -fx;
     let (gx, gy) = ptAdd(ankle, (ux, uy), -(if (planted) ankleHeight() else ankleHeight() * 0.68));
-    [sCircle(ankle, 4.1 * k), sPoly(listMap(ink_marks.shoe(), (pt) -> match pt { (x, h) -> vec2(gx + fx * x * k + ux * h, gy + fy * x * k + uy * h) }))]
+    [sCircle(ankle, 4.1 * k), sPoly(map(ink_marks.shoe(), (pt) -> match pt { (x, h) -> vec2(gx + fx * x * k + ux * h, gy + fy * x * k + uy * h) }))]
 }
 def headShape(center: (Float, Float), up: (Float, Float), r: Float): ShapePrim = match (center, up) {
     ((cx, cy), (ux, uy)) -> {
         let fx = uy; let fy = -ux;
         let rawPts = [(0.1, 1.05), (-0.5, 0.9), (-0.82, 0.5), (-0.88, 0.0), (-0.82, -0.42), (-0.6, -0.8), (-0.2, -0.92), (0.3, -0.74), (0.7, -0.45), (0.92, 0.05), (0.82, 0.6), (0.5, 0.95)];
-        sPoly(closedCurvePts(listMap(rawPts, (p) -> match p { (x, y) -> (cx + fx * x * r + ux * y * r, cy + fy * x * r + uy * y * r) })))
+        sPoly(closedCurvePts(map(rawPts, (p) -> match p { (x, y) -> (cx + fx * x * r + ux * y * r, cy + fy * x * r + uy * y * r) })))
     },
 }
 def femaleHeadShape(center: (Float, Float), up: (Float, Float), s: Float): ShapePrim = {
     let (cx, cy) = center; let (ux, uy) = up;
-    sPoly(listMap(female_head.outline(), (pt) -> match pt {
+    sPoly(map(female_head.outline(), (pt) -> match pt {
         (x0, y0) -> { let x = x0 * s; let y = y0 * s; vec2(cx - uy * x - ux * y, cy + ux * x - uy * y) },
     }))
 }
 def rotatedPoly(origin: (Float, Float), deg: Float, pts: List (Float, Float)): List Vec2 = match origin {
     (ox, oy) -> {
         let r = degToRad(deg); let c = cos(r); let s = sin(r);
-        listMap(pts, (p) -> match p { (x, y) -> vec2(ox + x * c - y * s, oy + x * s + y * c) })
+        map(pts, (p) -> match p { (x, y) -> vec2(ox + x * c - y * s, oy + x * s + y * c) })
     },
 }
 def swingWave(phase: Float, lag: Float): Float = sin(phase / 300.0 - lag) + sin(phase / 170.0 - lag * 1.6) * 0.4
 
-def projectFarLimb(shapes: List ShapePrim, dy: Float): List ShapePrim = listMap(shapes, (shape) -> match shape {
+def projectFarLimb(shapes: List ShapePrim, dy: Float): List ShapePrim = map(shapes, (shape) -> match shape {
     SCircle(x, y, r, fill, alpha) -> SCircle(4.0 + x * 0.96, dy + y * 0.96, r * 0.96, fill, alpha),
-    SPoly(pts, fill, alpha) -> SPoly(listMap(pts, (pt) -> vec2(4.0 + pt.vx * 0.96, dy + pt.vy * 0.96)), fill, alpha),
+    SPoly(pts, fill, alpha) -> SPoly(map(pts, (pt) -> vec2(4.0 + pt.vx * 0.96, dy + pt.vy * 0.96)), fill, alpha),
 })
 
 def forearmArmorShapes(elbow: (Float, Float), wrist: (Float, Float), w: WeaponVisual, k: Float): List ShapePrim = match w {

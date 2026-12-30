@@ -2,7 +2,8 @@
 
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
-use std.list.{listFilter, listAppend}
+use std.list.{listAppend}
+use std.control.{filter}
 use std.str.{strJoin, intToStr}
 use std.path.pathJoin
 use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapRemove, mapClear, mapLen}
@@ -81,7 +82,7 @@ pub data HubState {
 def isCurrentSession(st: HubState, user: String, sid: Int): Bool =
     match mapGet(st.sessions, user) { Some(h) -> h.sessionId == sid, None -> false }
 
-def removeOnlineUser(xs: List String, target: String): List String = listFilter(xs, (u) -> u != target)
+def removeOnlineUser(xs: List String, target: String): List String = filter(xs, (u) -> u != target)
 
 def broadcastInHub(st: HubState, resp: ActionResp): Void =
     for uid in @st.onlineUsers {

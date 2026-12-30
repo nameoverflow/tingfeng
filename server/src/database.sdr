@@ -1,6 +1,7 @@
 // Player & Account Persistence (`PlayerSave` v6 JSON Codec, SQLite WAL, Legacy Import, Async `PersistActor`) (`database`).
 
 use std.option.{Option, Some, None}
+use std.control.{map}
 use std.result.{Result, Ok, Err}
 use std.bytes.{bytesNew, bytesPushByte, bytesToString, bytesFromString}
 use std.path.pathJoin
@@ -337,7 +338,7 @@ pub def saveSerializedBatchDb(db: Db, saves: List SerializedPlayerSave): Result 
 }
 
 pub def savePlayerBatchDb(db: Db, saves: List PlayerSave): Result Int String =
-    saveSerializedBatchDb(db, std.list.listMap(saves, serializePlayerSave))
+    saveSerializedBatchDb(db, map(saves, serializePlayerSave))
 
 def upsertAccountSql(): String =
     "INSERT INTO accounts (player_id, salt, password_hash, token_hash, token_expires_at_ms, last_login_ms, status, updated_at_ms) "
@@ -458,7 +459,7 @@ pub def persistEnqueueSerialized(persist: Actor PersistState, saves: List Serial
     match saves { Nil -> (), _ -> actorSend(persist, (ps) -> for s in saves { mapInsert(ps.psPendingSaves, s.spsPlayerId, s) }) }
 
 pub def persistEnqueueSaves(persist: Actor PersistState, saves: List PlayerSave): Void =
-    persistEnqueueSerialized(persist, std.list.listMap(saves, serializePlayerSave))
+    persistEnqueueSerialized(persist, map(saves, serializePlayerSave))
 
 pub def persistFlushPendingAsync(persist: Actor PersistState): Void = actorSend(persist, (ps) -> { let _ = flushPendingInActor(ps); () })
 pub def persistFlushPendingSync(persist: Actor PersistState): Result Int String = actorAsk(persist, flushPendingInActor)

@@ -1,6 +1,7 @@
+use std.control.{len}
 // High-Taste Wuxia Character Name Generator (`names`): 120 curated + ~38,900 structured combinations.
 
-use std.list.listLen
+use std.control.len
 use std.str.strHash
 use prelude.{floorMod, listNthOr}
 
@@ -73,7 +74,7 @@ def nextSeed(s: Int): Int = {
     if (m < 0) -m else m
 }
 def pickFrom(xs: List String, s: Int): String = {
-    let n = listLen(xs);
+    let n = len(xs);
     if (n <= 0) "沈青蝉" else listNthOr(xs, floorMod(s, n), "沈青蝉")
 }
 def pickBucket(bucket: String, m: List String, f: List String, u: List String, s: Int): String =

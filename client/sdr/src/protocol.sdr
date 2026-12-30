@@ -1,8 +1,9 @@
+use std.control.{foldl}
 // Network Protocol Models & 100% Aeson-Compatible Wire Codecs (`protocol`).
 
 use std.option.{Option, Some, None, unwrapOr, andThenOption}
 use std.result.{Result, Ok, Err}
-use std.list.listFold
+use std.control.foldl
 use std.map.{Map, mapNew, mapInsert}
 use std.codec.{Value, VNull, VBool, VInt, VFloat, VStr, VArr, VObj, object, (:=)}
 use json.{parse, stringify}
@@ -261,7 +262,7 @@ def decBattleSnap(fs: List (String, Value)): Option BattleSnap =
     match (andThenOption(vLookup(fs, "battleSnapshotPlayer"), decCombatant), andThenOption(vLookup(fs, "battleSnapshotEnemy"), decCombatant)) {
         (Some(pl), Some(en)) -> {
             let cds: Map String Float = mapNew();
-            let _ = listFold(fArr(fs, "battleSnapshotActiveSkillCooldowns"), (), (_, cv) -> match cv {
+            let _ = foldl(fArr(fs, "battleSnapshotActiveSkillCooldowns"), (), (_, cv) -> match cv {
                 VObj(cfs) -> mapInsert(cds, fStrOr(cfs, "activeSkillCooldownSummaryActiveSkillId", ""), fFloatOr(cfs, "activeSkillCooldownSummaryRemaining", 0.0)),
                 _ -> (),
             });

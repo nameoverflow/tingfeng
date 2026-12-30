@@ -2,7 +2,8 @@
 
 use std.option.{Option, Some, None, andThenOption}
 use std.result.{Result, Ok, Err}
-use std.list.{listRev, listMap, listFold}
+use std.list.{listRev}
+use std.control.{foldl, map}
 use std.map.{Map, mapNew, mapGet, mapInsert}
 use std.codec.{Value, VObj}
 use json.parse
@@ -101,7 +102,7 @@ pub def applyStagingOverride(ov: Value, base: StagingProfile): StagingProfile = 
 }
 
 pub def stagingFor(cat: ActionCatalog, weight: String, overrides: List (Option Value)): StagingProfile =
-    listFold(overrides, optOr(mapGet(cat.acPresets, weight), defaultLightStaging()), (acc, mOv) -> match mOv { Some(ov) -> applyStagingOverride(ov, acc), None -> acc })
+    foldl(overrides, optOr(mapGet(cat.acPresets, weight), defaultLightStaging()), (acc, mOv) -> match mOv { Some(ov) -> applyStagingOverride(ov, acc), None -> acc })
 
 def decObj(v: Value, f: List (String, Value) -> a): Option a = match v { VObj(fs) -> Some(f(fs)), _ -> None }
 def decFrame(v: Value): Option FrameHold = decObj(v, (fs) -> FrameHold { fhFrameId: fStrOr(fs, "frameId", "idle"), fhHoldMs: fFloatOr(fs, "holdMs", 200.0) })
@@ -177,7 +178,7 @@ pub def parseActionCatalog(stagingRaw: String, manifestRaws: List String): Resul
         VObj(sm) -> match vLookup(sm, "presets") {
             Some(VObj(pfs)) -> {
                 let light = match vLookup(pfs, "light") { Some(lv) -> applyStagingOverride(lv, defaultLightStaging()), None -> defaultLightStaging() };
-                let _ = listFold(pfs, (), (_, kv) -> match kv {
+                let _ = foldl(pfs, (), (_, kv) -> match kv {
                     (k, val) -> mapInsert(presets, k, match val {
                         VObj(vfs) -> applyStagingOverride(VObj(vfs), match fStr(vfs, "extends") { Some("light") -> light, _ -> defaultLightStaging() }),
                         _ -> light,
@@ -192,8 +193,8 @@ pub def parseActionCatalog(stagingRaw: String, manifestRaws: List String): Resul
     let manifests = parseManifestsLoop(manifestRaws, Nil)?;
     let actions = listConcatMap(manifests, (mv) -> match mv { VObj(mfs) -> listFilterMap(fArr(mfs, "actions"), decAction), _ -> Nil });
     let mp: Map String ActionDef = mapNew();
-    let _ = listFold(actions, (), (_, a) -> mapInsert(mp, a.adId, a));
-    Ok(ActionCatalog { acActions: mp, acOrder: listMap(actions, (a) -> a.adId), acPresets: presets })
+    let _ = foldl(actions, (), (_, a) -> mapInsert(mp, a.adId, a));
+    Ok(ActionCatalog { acActions: mp, acOrder: map(actions, (a) -> a.adId), acPresets: presets })
 }
 
 pub def defaultActionIdForStyle(style: CombatStyle): String = match style {

@@ -1,7 +1,8 @@
 // Deterministic Combat Timeline Resolver, IK Contact Pinning, and Stage Director (`battle`).
 
 use std.option.{Option, Some, None}
-use std.list.{listLen, listRev, listAppend, listMap}
+use std.list.{listRev, listAppend}
+use std.control.{foldl, len, map}
 use std.str.intToStr
 use std.codec.Value
 use prelude.{
@@ -61,13 +62,13 @@ def splitShareLoop(total: Int, sumS: Float, before: Int, acc: Float, shares: Lis
         },
     }
 pub def splitByShare(mTotal: Option Int, shares: List Float): List (Option Int) = match mTotal {
-    None -> listMap(shares, (_) -> None),
+    None -> map(shares, (_) -> None),
     Some(total) -> splitShareLoop(total, maxFloat(0.000001, listSumFloat(shares)), 0, 0.0, shares, Nil),
 }
 
 def clipImpactOffsetMs(frames: List FrameHold, impactIdx: Int, playbackMs: Float): Float = {
-    let totalHold = maxFloat(1.0, listSumFloat(listMap(frames, (f) -> f.fhHoldMs)));
-    listSumFloat(listMap(listTake(frames, maxInt(0, impactIdx)), (f) -> f.fhHoldMs)) * playbackMs / totalHold
+    let totalHold = maxFloat(1.0, listSumFloat(map(frames, (f) -> f.fhHoldMs)));
+    listSumFloat(map(listTake(frames, maxInt(0, impactIdx)), (f) -> f.fhHoldMs)) * playbackMs / totalHold
 }
 def clipFrameLoop(acc: Float, scaledT: Float, fs: List FrameHold): String = match fs {
     Nil -> "idle", Cons(f, Nil) -> f.fhFrameId,
@@ -76,7 +77,7 @@ def clipFrameLoop(acc: Float, scaledT: Float, fs: List FrameHold): String = matc
 def clipFrameAt(frames: List FrameHold, elapsed: Float, totalDur: Float): String =
     if (listIsEmpty(frames)) "idle"
     else {
-        let rawSum = maxFloat(1.0, listSumFloat(listMap(frames, (f) -> f.fhHoldMs)));
+        let rawSum = maxFloat(1.0, listSumFloat(map(frames, (f) -> f.fhHoldMs)));
         clipFrameLoop(0.0, clampFloat(0.0, rawSum, elapsed * rawSum / maxFloat(1.0, totalDur)), frames)
     }
 
@@ -110,7 +111,7 @@ def resolvePoseKeys(action: ActionDef, choreo: Choreography, hits: List Resolved
     else if (!listIsEmpty(action.adPoseTrack)) {
         let retreatPose = match action.adKeyPoses { Some(kp) -> optOr(kp.kpRetreat, "retreat"), None -> "retreat" };
         let retreatKey = poseKey(choreo.chRecoverAtMs, retreatPose);
-        let track = listMap(action.adPoseTrack, (pk) -> PoseKey {
+        let track = map(action.adPoseTrack, (pk) -> PoseKey {
             pkAtMs: delayMs + pk.pkAtMs * scale, pkPose: pk.pkPose, pkPin: pk.pkPin, pkReach: pk.pkReach, pkContactY: pk.pkContactY,
         });
         if (isTravelMotion(action.adActorMotion))
@@ -145,15 +146,15 @@ pub def resolveCombatTimeline(
     let scale = actionDur / maxFloat(1.0, action.adDurationMs); let delayMs = apDur * scale; let c0 = action.adChoreography;
 
     let rawHits: List (Float, Float, Float, Option Value) = if (!listIsEmpty(action.adHits))
-        listMap(action.adHits, (h) -> (delayMs + h.hdAtMs * scale, h.hdHitStopMs * scale, h.hdShare, h.hdStaging))
+        map(action.adHits, (h) -> (delayMs + h.hdAtMs * scale, h.hdHitStopMs * scale, h.hdShare, h.hdStaging))
         else [(delayMs + clipImpactOffsetMs(action.adFrames, action.adImpactFrame, actionDur), c0.chHitStopMs * scale, 1.0, None)];
 
-    let rawCount = listLen(rawHits); let hasOutcomes = listLen(ev.ceHits) == rawCount;
-    let shares = listMap(rawHits, (rh) -> match rh { (_, _, sh, _) -> sh });
-    let dmgParts = if (hasOutcomes) listMap(ev.ceHits, (ch) -> ch.chDamage) else splitByShare(ev.ceDamage, shares);
-    let healParts = if (hasOutcomes) listMap(ev.ceHits, (ch) -> ch.chHeal) else splitByShare(ev.ceHeal, shares);
+    let rawCount = len(rawHits); let hasOutcomes = len(ev.ceHits) == rawCount;
+    let shares = map(rawHits, (rh) -> match rh { (_, _, sh, _) -> sh });
+    let dmgParts = if (hasOutcomes) map(ev.ceHits, (ch) -> ch.chDamage) else splitByShare(ev.ceDamage, shares);
+    let healParts = if (hasOutcomes) map(ev.ceHits, (ch) -> ch.chHeal) else splitByShare(ev.ceHeal, shares);
 
-    let hits = listMap(intRange(0, rawCount - 1), (idx) -> {
+    let hits = map(intRange(0, rawCount - 1), (idx) -> {
         let (atT, stopT, _, hStg) = listNthOr(rawHits, idx, (0.0, 0.0, 1.0, None));
         let res = if (hasOutcomes) listNthOr(ev.ceHits, idx, CombatHit { chResult: ev.ceResult, chDamage: None, chHeal: None }).chResult else ev.ceResult;
         let react = reactionForResult(action.adTargetReaction, res);
@@ -171,7 +172,7 @@ pub def resolveCombatTimeline(
         chRecoverAtMs: delayMs + c0.chRecoverAtMs * scale, chRestAtMs: delayMs + c0.chRestAtMs * scale,
         chReach: c0.chReach, chContactY: c0.chContactY, chWeight: c0.chWeight,
     };
-    let offsetKeys = listMap(action.adOffsetTrack, (ok) -> OffsetKey {
+    let offsetKeys = map(action.adOffsetTrack, (ok) -> OffsetKey {
         okAtMs: delayMs + ok.okAtMs * scale, okX: ok.okX, okY: ok.okY, okAngle: ok.okAngle, okEase: ok.okEase,
     });
     let lbl = match ev.ceLabel {
@@ -219,7 +220,7 @@ def lastIndexAtOrBefore(xs: List a, getAt: a -> Float, t: Float, idx: Int, acc: 
     Nil -> acc, Cons(x, rest) -> lastIndexAtOrBefore(rest, getAt, t, idx + 1, if (t >= getAt(x)) idx else acc),
 }
 pub def hitIndexAt(tl: ResolvedTimeline, t: Float): Int = lastIndexAtOrBefore(tl.tlHits, (h) -> h.rhAtMs, t, 0, -1)
-def poseKeyAt(keys: List PoseKey, t: Float): Option PoseKey = std.list.listFold(keys, None, (acc, k) -> if (t >= k.pkAtMs) Some(k) else acc)
+def poseKeyAt(keys: List PoseKey, t: Float): Option PoseKey = foldl(keys, None, (acc, k) -> if (t >= k.pkAtMs) Some(k) else acc)
 
 pub def reachPointAt(tl: ResolvedTimeline, t: Float): PinPoint = {
     let keys = tl.tlActor.raPoseKeys;
@@ -254,7 +255,7 @@ def hitForPinnedKey(tl: ResolvedTimeline, key: PoseKey): ResolvedHit = {
     let pinned = listFilter(tl.tlActor.raPoseKeys, (k) -> optIsSome(k.pkPin));
     let idx = optOr(listFindIndex(pinned, (k) -> k.pkAtMs == key.pkAtMs && k.pkPose == key.pkPose), 0);
     let hs = tl.tlHits;
-    listNthOr(hs, clampInt(0, maxInt(0, listLen(hs) - 1), idx), optOr(listHead(hs), emptyHit(0.0, ResHit, ReactHit, tl.tlTarget.rtVisual, tl.tlStaging)))
+    listNthOr(hs, clampInt(0, maxInt(0, len(hs) - 1), idx), optOr(listHead(hs), emptyHit(0.0, ResHit, ReactHit, tl.tlTarget.rtVisual, tl.tlStaging)))
 }
 
 def easeOut(v: Float): Float = { let u = 1.0 - v; 1.0 - u * u * u }
@@ -263,7 +264,7 @@ pub def actorOffsetAt(tl: ResolvedTimeline, t: Float): (Float, Float, Float) = m
     Nil -> (0.0, 0.0, 0.0),
     Cons(k0, _) if (t < k0.okAtMs) -> (0.0, 0.0, 0.0),
     keys -> {
-        let n = listLen(keys); let idx = lastIndexAtOrBefore(keys, (k) -> k.okAtMs, t, 0, 0);
+        let n = len(keys); let idx = lastIndexAtOrBefore(keys, (k) -> k.okAtMs, t, 0, 0);
         let fromK = listNthOr(keys, idx, OffsetKey { okAtMs: 0.0, okX: 0.0, okY: 0.0, okAngle: 0.0, okEase: EaseCut });
         if (idx + 1 >= n) (fromK.okX, fromK.okY, fromK.okAngle)
         else {
@@ -511,7 +512,7 @@ pub def sampleBattleScene(mTl: Option ResolvedTimeline, elapsedMs: Float, idleP:
 pub def spawnHitParticles(impactPt: (Float, Float), actorSide: BattleSide, res: CombatResult, force: Float, seed0: Int): List InkParticle = {
     let (ix, iy) = impactPt; let dir = if (sideEq(actorSide, SidePlayer)) 1.0 else -1.0; let isHeavy = force >= 0.85;
     let count = match res { ResDodge -> 6, ResParry -> 16, ResEffect -> 10, ResHit -> if (isHeavy) 26 else 16 };
-    listMap(intRange(1, count), (i) -> {
+    map(intRange(1, count), (i) -> {
         let h1 = intToFloat(floorMod(seed0 * 1103515245 + i * 7919 + 12345, 1000)) / 1000.0;
         let h2 = intToFloat(floorMod(seed0 * 48271 + i * 104729 + 54321, 1000)) / 1000.0;
         let ang = (-0.9 + h1 * 1.8) + (if (dir > 0.0) 0.0 else pi());

@@ -1,7 +1,7 @@
 // Bilingual UI Dictionary, Martial Art Rank Titles, and System/Error Message Formatting (`i18n`).
 
 use std.option.{Option, Some, None}
-use std.list.{listFold, listMap}
+use std.control.{foldl, map}
 use std.str.intToStr
 use std.map.{Map, mapNew, mapGet, mapInsert}
 use prelude.{strReplace, strToLowerAscii, parseIntOr}
@@ -109,7 +109,7 @@ def getDicts(): (Map String String, Map String String) = match cellGet(dictCache
     Some(pair) -> pair,
     None -> {
         let zh: Map String String = mapNew(); let en: Map String String = mapNew();
-        let _ = listFold(dictEntries(), (), (_, e) -> match e { (k, z, s) -> { mapInsert(zh, k, z); mapInsert(en, k, s) } });
+        let _ = foldl(dictEntries(), (), (_, e) -> match e { (k, z, s) -> { mapInsert(zh, k, z); mapInsert(en, k, s) } });
         cellSet(dictCache, Some((zh, en))); (zh, en)
     },
 }
@@ -122,7 +122,7 @@ pub def tr(loc: Locale, key: String): String = {
     }
 }
 pub def trParams(loc: Locale, key: String, kvs: List (String, String)): String =
-    listFold(kvs, tr(loc, key), (acc, p) -> match p { (k, v) -> strReplace(acc, "{" + k + "}", v) })
+    foldl(kvs, tr(loc, key), (acc, p) -> match p { (k, v) -> strReplace(acc, "{" + k + "}", v) })
 
 pub def artRankTitle(loc: Locale, lvl: Int): String = tr(loc,
     if (lvl >= 90) "art.rank.90" else if (lvl >= 70) "art.rank.70" else if (lvl >= 50) "art.rank.50"
@@ -169,7 +169,7 @@ pub def formatSystemMsg(loc: Locale, code: String, params: List (String, String)
     } else code;
     let key = "system." + effCode;
     if (tr(loc, key) == key) trParams(loc, "system.unknown", [("code", code)])
-    else trParams(loc, key, listMap(params, (p) -> match p {
+    else trParams(loc, key, map(params, (p) -> match p {
         (k, v) -> (k,
             if (k == "action") trOrRaw(loc, "training.action.", v)
             else if (k == "price") formatMoney(loc, parseIntOr(v, 0))
@@ -196,7 +196,7 @@ pub def formatErrorMsg(loc: Locale, code: String, params: List (String, String))
                 _ -> trParams(loc, "error.unknown", [("code", code)]),
             },
         }
-    } else trParams(loc, key, listMap(params, (p) -> match p {
+    } else trParams(loc, key, map(params, (p) -> match p {
         (k, v) ->
             if (k == "direction") (k, localizeDirectionParam(loc, v))
             else if (k == "action") (k, if (v == "attack" || v == "talk" || v == "spar") tr(loc, "action." + v) else v)

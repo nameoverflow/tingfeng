@@ -2,7 +2,7 @@
 
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
-use std.list.{listAll, listAny}
+use std.control.{all, any}
 use std.str.{intToStr, strJoin}
 use std.path.pathJoin
 use std.map.{Map, mapGet, mapContains}
@@ -111,7 +111,7 @@ def validateCharacter(wrld: World, ch: Character): List String =
 
 def validateCombatActionTiming(t: CombatActionTiming): List String =
     checkWhen(t.combatActionTimingApproachMs < 0, "combat action " + t.combatActionTimingId + " has a negative approach duration")
-    <+> checkWhen(listAny(t.combatActionTimingHitShares, (s) -> s <= 0.0), "combat action " + t.combatActionTimingId + " has a non-positive hit share")
+    <+> checkWhen(any(t.combatActionTimingHitShares, (s) -> s <= 0.0), "combat action " + t.combatActionTimingId + " has a non-positive hit share")
     <+> checkWhen(t.combatActionTimingLockMs <= 0, "combat action " + t.combatActionTimingId + " has non-positive lock_ms")
 
 def validateMartialArt(wrld: World, ma: MartialArt): List String = {
@@ -136,7 +136,7 @@ def validateMartialArt(wrld: World, ma: MartialArt): List String = {
         <+> foldMapList(sk.activeSkillReqArts, (ra) -> checkWhen(!mapContains(wrld.martialArts, ra), "martial art " + aid + " active skill " + sk.activeSkillId + " requires missing martial art " + ra))
         <+> validateAnimationRef(wrld, aid, "active skill " + sk.activeSkillId, sk.activeSkillAnimation));
     checkWhen(ma.artMaxLevel <= 0, "martial art " + aid + " has non-positive max_level")
-    <+> checkWhen(ma.artTier != EntryTier && listAll(ma.artRequires, (r) -> r.artRequirementLevel <= 1), "martial art " + aid + " is above entry tier but requires no foundation beyond level 1")
+    <+> checkWhen(ma.artTier != EntryTier && all(ma.artRequires, (r) -> r.artRequirementLevel <= 1), "martial art " + aid + " is above entry tier but requires no foundation beyond level 1")
     <+> checkWhen(ma.artResearchFrom < 1 || ma.artResearchFrom > ma.artMaxLevel, "martial art " + aid + " research_from is outside 1..max_level")
     <+> fndErrs <+> reqErrs <+> moveErrs <+> skillErrs
 }

@@ -3,7 +3,8 @@
 
 use std.option.{Option, Some, None}
 use std.result.{Ok, Err}
-use std.list.{listAppend, listMap}
+use std.list.{listAppend}
+use std.control.{map}
 use crema.gfx.{Rect, maxFloat}
 use crema.app.{
     Cmd, CmdNone, CmdScrollTo, CmdScrollToBottom, CmdBlurIme, cmdBatch, cmdPerform, cmdRedraw,
@@ -58,7 +59,7 @@ def translateClientCmd(c: ClientCmd): Cmd ClientMsg = match c {
     CmdBlurInput -> CmdBlurIme,
 }
 
-def translateCmdList(cs: List ClientCmd): Cmd ClientMsg = match cs { Nil -> CmdNone, _ -> cmdBatch(listMap(cs, translateClientCmd)) }
+def translateCmdList(cs: List ClientCmd): Cmd ClientMsg = match cs { Nil -> CmdNone, _ -> cmdBatch(map(cs, translateClientCmd)) }
 
 def handleNetClose(m0: ClientModel): Cmd ClientMsg = {
     let lastMode = cellGet(activeWsModeRef); let au = m0.cmAuth; let loc = cellGet(m0.cmVp.vpLocale);

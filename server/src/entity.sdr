@@ -2,7 +2,8 @@
 
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
-use std.list.{listRev, listMap}
+use std.list.{listRev}
+use std.control.{map}
 use std.str.intToStr
 use std.hash.Hash
 use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapEntries, mapLen}
@@ -43,9 +44,9 @@ pub def (Hash k) => decodeTypedMap(keyParse: String -> Result k String, valDec: 
 pub def decodeStrMap(valDec: Decoder v): Decoder (Map String v) = decodeTypedMap((k) -> Ok(k), valDec)
 
 pub def encodeTypedMapSorted(cmp: (k, k) -> Int, keyToStr: k -> String, valEnc: v -> Value, m: Map k v): Value =
-    VObj(listMap(mapEntriesSortedBy(m, cmp), (p) -> match p { (k, v) -> (keyToStr(k), valEnc(v)) }))
+    VObj(map(mapEntriesSortedBy(m, cmp), (p) -> match p { (k, v) -> (keyToStr(k), valEnc(v)) }))
 pub def (Encode v) => encodeStrMap(m: Map String v): Value =
-    VObj(listMap(mapEntriesSortedStr(m), (p) -> match p { (k, v) -> (k, encode(v)) }))
+    VObj(map(mapEntriesSortedStr(m), (p) -> match p { (k, v) -> (k, encode(v)) }))
 
 pub def (Hash a) => decodeSet(elemDec: Decoder a): Decoder (Set a) = std.codec.map((xs) -> setFromList(xs), list(elemDec))
 pub def encodeStrSet(s: Set String): Value = encode(setToSortedStrList(s))
@@ -55,7 +56,7 @@ pub def decodeEnum(label: String, parse: String -> Option a): Decoder a = decode
     match parse(s) { Some(x) -> Ok(x), None -> Err(makeErr("$", "Invalid " + label + ": " + s)) }
 })
 
-pub data EquipSlot : Eq { WeaponSlot, ArmorSlot, FootwearSlot, AccessorySlot }
+pub data EquipSlot { WeaponSlot, ArmorSlot, FootwearSlot, AccessorySlot } : Eq
 pub def equipSlotRank(s: EquipSlot): Int = match s { WeaponSlot -> 0, ArmorSlot -> 1, FootwearSlot -> 2, AccessorySlot -> 3 }
 instance Hash EquipSlot { def hash(s) = equipSlotRank(s) }
 pub def equipSlotToText(s: EquipSlot): String = match s { WeaponSlot -> "weapon", ArmorSlot -> "armor", FootwearSlot -> "footwear", AccessorySlot -> "accessory" }
@@ -65,7 +66,7 @@ pub def equipSlotFromText(raw: String): Option EquipSlot = match strToLowerAscii
 pub def decodeEquipSlot(): Decoder EquipSlot = decodeEnum("EquipSlot", equipSlotFromText)
 instance Encode EquipSlot { def encode(s) = encode(equipSlotToText(s)) }
 
-pub data WeaponKind : Eq { SwordWeapon, FistWeapon, BladeWeapon, SpearWeapon, StaffWeapon }
+pub data WeaponKind { SwordWeapon, FistWeapon, BladeWeapon, SpearWeapon, StaffWeapon } : Eq
 pub def weaponKindToText(w: WeaponKind): String = match w {
     SwordWeapon -> "sword", FistWeapon -> "fist", BladeWeapon -> "blade", SpearWeapon -> "spear", StaffWeapon -> "staff",
 }
@@ -171,7 +172,7 @@ pub def decodeItem(): Decoder Item = decoderFrom((v) -> {
 })
 instance Configurable Item { def configId(i) = i.itemId; def configDecoder() = decodeItem() }
 
-pub data EffectType : Eq { DoT, HoT, Buff, DeBuff }
+pub data EffectType { DoT, HoT, Buff, DeBuff } : Eq
 pub def listContainsEffectType(xs: List EffectType, target: EffectType): Bool = match xs { Nil -> false, Cons(h, t) -> if (h == target) true else listContainsEffectType(t, target) }
 pub def effectTypeToText(et: EffectType): String = match et { DoT -> "dot", HoT -> "hot", Buff -> "buff", DeBuff -> "debuff" }
 pub def decodeEffectType(): Decoder EffectType = decodeEnum("EffectType", (s) -> match s { "dot" -> Some(DoT), "hot" -> Some(HoT), "buff" -> Some(Buff), "debuff" -> Some(DeBuff), _ -> None })
@@ -198,7 +199,7 @@ pub def decodeCombatActionTiming(): Decoder CombatActionTiming = decoderFrom((v)
 })
 instance Configurable CombatActionTiming { def configId(t) = t.combatActionTimingId; def configDecoder() = decodeCombatActionTiming() }
 
-pub data ActiveSkillTarget : Eq { SingleTarget, AllTarget, SelfTarget }
+pub data ActiveSkillTarget { SingleTarget, AllTarget, SelfTarget } : Eq
 pub def decodeActiveSkillTarget(): Decoder ActiveSkillTarget = decodeEnum("ActiveSkillTarget", (raw) -> match strToLowerAscii(raw) {
     "single" -> Some(SingleTarget), "all" -> Some(AllTarget), "self" -> Some(SelfTarget), _ -> None,
 })
@@ -254,7 +255,7 @@ pub def decodeAttackMove(): Decoder AttackMove = decoderFrom((v) -> {
     })
 })
 
-pub data ArtType : Eq { Foundation, Internal, Lightness, Sword, Fist, Blade, Spear, Staff }
+pub data ArtType { Foundation, Internal, Lightness, Sword, Fist, Blade, Spear, Staff } : Eq
 pub def artTypeRank(t: ArtType): Int = match t { Foundation -> 0, Internal -> 1, Lightness -> 2, Sword -> 3, Fist -> 4, Blade -> 5, Spear -> 6, Staff -> 7 }
 instance Hash ArtType { def hash(t) = artTypeRank(t) }
 pub def artTypeToText(t: ArtType): String = match t {
@@ -274,7 +275,7 @@ pub def decodeArtRequirement(): Decoder ArtRequirement = decoderFrom((v) -> {
     let fs = asObj(v)?; Ok(ArtRequirement { artRequirementArt: reqStr(fs, "art")?, artRequirementLevel: reqInt(fs, "level")? })
 })
 
-pub data ArtTier : Eq { EntryTier, RegionalTier, LineageTier }
+pub data ArtTier { EntryTier, RegionalTier, LineageTier } : Eq
 pub def artTierToText(t: ArtTier): String = match t { EntryTier -> "entry", RegionalTier -> "regional", LineageTier -> "lineage" }
 pub def decodeArtTier(): Decoder ArtTier = decodeEnum("ArtTier", (s) -> match s { "entry" -> Some(EntryTier), "regional" -> Some(RegionalTier), "lineage" -> Some(LineageTier), _ -> None })
 
@@ -301,18 +302,18 @@ pub def decodeArtEntity(): Decoder ArtEntity = decoderFrom((v) -> {
 })
 instance Encode ArtEntity { def encode(a) = VObj(["id" := a.artDef, "level" := a.artLevel, "progress" := a.artProgress]) }
 
-pub data CharAction : Eq { Attacking, Dialogue, Sparring }
+pub data CharAction { Attacking, Dialogue, Sparring } : Eq
 pub def charActionRank(a: CharAction): Int = match a { Attacking -> 0, Dialogue -> 1, Sparring -> 2 }
 instance Hash CharAction { def hash(a) = charActionRank(a) }
 pub def decodeCharAction(): Decoder CharAction = decodeEnum("CharAction", (s) -> match s { "attacking" -> Some(Attacking), "sparring" -> Some(Sparring), "dialogue" -> Some(Dialogue), _ -> None })
 
-pub data CharStatus : Eq { CharAlive, CharDead, CharBattle, CharBusy }
-pub data Gender : Eq { Male, Female, UnknownGender }
+pub data CharStatus { CharAlive, CharDead, CharBattle, CharBusy } : Eq
+pub data Gender { Male, Female, UnknownGender } : Eq
 pub def genderToText(g: Gender): String = match g { Male -> "male", Female -> "female", UnknownGender -> "unknown" }
 pub def decodeGender(): Decoder Gender = decodeEnum("Gender", (raw) -> match strToLowerAscii(raw) { "male" -> Some(Male), "female" -> Some(Female), "unknown" -> Some(UnknownGender), _ -> None })
 instance Encode Gender { def encode(g) = encode(genderToText(g)) }
 
-pub data InnateAttrs : Eq { innateStrength: Int, innateAgility: Int, innateVitality: Int }
+pub data InnateAttrs { innateStrength: Int, innateAgility: Int, innateVitality: Int } : Eq
 pub def clampAppearanceScore(score: Int): Int = clampInt(0, 10, score)
 pub def clampInnateScore(score: Int): Int = clampInt(1, 60, score)
 pub def clampLegacyInnateScore(score: Int): Int = clampInt(6, 45, score)
@@ -420,7 +421,7 @@ pub def decodeCharacter(): Decoder Character = decoderFrom((v) -> {
 })
 instance Configurable Character { def configId(c) = c.charId; def configDecoder() = decodeCharacter() }
 
-pub data PlayerStatus : Eq { PlayerNormal, PlayerInBattle, PlayerDead, PlayerBanned }
+pub data PlayerStatus { PlayerNormal, PlayerInBattle, PlayerDead, PlayerBanned } : Eq
 pub def decodePlayerStatus(): Decoder PlayerStatus = decodeEnum("PlayerStatus", (s) -> match s {
     "normal" -> Some(PlayerNormal), "inbattle" -> Some(PlayerInBattle), "dead" -> Some(PlayerDead), "banned" -> Some(PlayerBanned), _ -> None,
 })
@@ -554,7 +555,7 @@ pub def deriveCharacterStats(char: Character, combatExp: Int, sources: DerivedSt
 pub def deriveStats(player: Player): DerivedStats =
     deriveCharacterStats(player.playerCharacter, player.playerCombatExp, characterDerivedStatSources(mapNew(), mapNew(), player.playerCharacter))
 
-pub data Direction : Eq { North, South, East, West, NorthEast, NorthWest, SouthEast, SouthWest }
+pub data Direction { North, South, East, West, NorthEast, NorthWest, SouthEast, SouthWest } : Eq
 pub def directionRank(d: Direction): Int = match d { North -> 0, South -> 1, East -> 2, West -> 3, NorthEast -> 4, NorthWest -> 5, SouthEast -> 6, SouthWest -> 7 }
 instance Hash Direction { def hash(d) = directionRank(d) }
 pub def directionToText(d: Direction): String = match d {
@@ -608,7 +609,7 @@ def resolveRoomLocalExits(targetMapId: String, room: Room): Room = {
 }
 pub def decodeGameMap(): Decoder GameMap = decoderFrom((v) -> {
     let fs = asObj(v)?; let id = reqStr(fs, "id")?;
-    let pairs = listMap(reqField(fs, "rooms", list(decodeRoom()))?, (r) -> { let r2 = resolveRoomLocalExits(id, r); (r2.roomPos, r2) });
+    let pairs = map(reqField(fs, "rooms", list(decodeRoom()))?, (r) -> { let r2 = resolveRoomLocalExits(id, r); (r2.roomPos, r2) });
     Ok(GameMap { mapId: id, mapName: reqStr(fs, "name")?, mapDesc: reqStr(fs, "desc")?, mapRooms: mapFromList(pairs) })
 })
 instance Configurable GameMap { def configId(m) = m.mapId; def configDecoder() = decodeGameMap() }

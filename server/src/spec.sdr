@@ -3,7 +3,8 @@
 
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
-use std.list.{listLen, listAppend, listMap, listFilter, listAll, listAny}
+use std.list.{listAppend}
+use std.control.{all, any, filter, len, map}
 use std.str.intToStr
 use std.map.{Map, mapNew, mapGet, mapContains, mapInsert, mapRemove, mapLen}
 use std.vec.{vecNew, vecLen, vecToList}
@@ -180,9 +181,9 @@ def assertThat(tr: TestRunner, cond: Bool, msg: String): Void =
     }
 
 def runTest(tr: TestRunner, name: String, fn: TestRunner -> Void): Void = {
-    let before = listLen(@tr.failures);
+    let before = len(@tr.failures);
     fn(tr);
-    if (listLen(@tr.failures) == before) {
+    if (len(@tr.failures) == before) {
         tr.passedCount <- @tr.passedCount + 1;
         printLn("  [PASS] " + name)
     }
@@ -333,7 +334,7 @@ def artProgressOf(aid: String, player: Player): Option Int = {
 }
 
 def setArtListLevel(aid: String, lvl: Int, prog: Int, xs: List ArtEntity): List ArtEntity =
-    listMap(xs, (k) -> if (k.artDef == aid) ArtEntity { artDef: k.artDef, artLevel: lvl, artProgress: prog } else k)
+    map(xs, (k) -> if (k.artDef == aid) ArtEntity { artDef: k.artDef, artLevel: lvl, artProgress: prog } else k)
 
 def setTesterArt(ty: ArtType, aid: String, lvl: Int, prog: Int, gs: GameState): GameState =
     updateTester((p) -> {
@@ -374,7 +375,7 @@ def repeatCtx(ctx: GameCtx, n: Int, step: GameCtx -> Result Void GameException):
 def testWorldValidation(tr: TestRunner, baseGs: GameState): Void = {
     let w = cloneWorld(baseGs.world);
     // 1. Broken quest NPC reference
-    match listFilter(mapEntriesSortedStr(w.quests), (pair) -> match pair { (_, q) -> listLen(q.questEvents) > 0 }) {
+    match filter(mapEntriesSortedStr(w.quests), (pair) -> match pair { (_, q) -> len(q.questEvents) > 0 }) {
         Cons((qid, q), _) -> match q.questEvents {
             Cons(ev0, evRest) -> {
                 let badEv = QuestEvent {
@@ -485,10 +486,10 @@ def testFoundationCreationAndStats(tr: TestRunner, baseGs: GameState): Void = {
     assertThat(tr, combatStyleForCharacter(p.playerCharacter) == "sword", "player combat style != sword");
     match mapGet(gs.world.martialArts, "nameless_trial_sword") {
         Some(ma) -> {
-            let acts = listMap(ma.artAttackMoves, (mv) -> mv.attackMoveAnimation.animationRefAction);
+            let acts = map(ma.artAttackMoves, (mv) -> mv.attackMoveAnimation.animationRefAction);
             assertThat(
                 tr,
-                listLen(acts) == 3
+                len(acts) == 3
                 && match acts {
                     Cons(a1, Cons(a2, Cons(a3, Nil))) ->
                         a1 == "rig.sword.thrust_a" && a2 == "rig.sword.chop_a" && a3 == "rig.sword.rising_cut_a",
@@ -560,12 +561,12 @@ def testMovementAndMapOverview(tr: TestRunner, baseGs: GameState): Void = {
     assertThat(tr, playerPosEq(pRoad.playerPosition, ("bianshui_road", (0, 0))), "did not switch to bianshui_road (0, 0)");
     assertThat(tr, !mapContains(roomPlayersAtMap("weiyuan_road", inRoad, (3, 3)), "tester"), "remained in source map room");
     assertThat(tr, mapContains(roomPlayersAtMap("bianshui_road", inRoad, (0, 0)), "tester"), "missing in target map room");
-    let hasReturnExit = listAny(respsEast, (pr) -> match pr {
-        (_, ViewMsg(_, _, _, exits)) -> listAny(exits, (ex) -> ex.roomExitSummaryMapId == "weiyuan_road" && posEq(ex.roomExitSummaryPosition, (3, 3))),
+    let hasReturnExit = any(respsEast, (pr) -> match pr {
+        (_, ViewMsg(_, _, _, exits)) -> any(exits, (ex) -> ex.roomExitSummaryMapId == "weiyuan_road" && posEq(ex.roomExitSummaryPosition, (3, 3))),
         _ -> false,
     });
     assertThat(tr, hasReturnExit, "target room view missing return cross-map exit");
-    let hasCrossMapOverview = listAny(respsEast, (pr) -> match pr {
+    let hasCrossMapOverview = any(respsEast, (pr) -> match pr {
         (_, MapOverviewMsg(ov)) -> ov.mapOverviewSummaryMapId == "bianshui_road" && posEq(ov.mapOverviewSummaryCurrentPosition, (0, 0)),
         _ -> false,
     });
@@ -575,21 +576,21 @@ def testMovementAndMapOverview(tr: TestRunner, baseGs: GameState): Void = {
 
     // MapOverviewMsg graph
     let (ovResps, _) = runOk(tr, "map overview", gs0, (ctx) -> playerMapOverview(ctx, "tester"));
-    match listFilter(ovResps, (pr) -> match pr { (_, MapOverviewMsg(_)) -> true, _ -> false }) {
+    match filter(ovResps, (pr) -> match pr { (_, MapOverviewMsg(_)) -> true, _ -> false }) {
         Cons((_, MapOverviewMsg(ov)), Nil) -> {
             assertThat(tr, ov.mapOverviewSummaryMapId == "weiyuan_road", "overview mapId != weiyuan_road");
             assertThat(tr, posEq(ov.mapOverviewSummaryCurrentPosition, (3, 3)), "overview pos != (3, 3)");
             match mapGet(gs0.world.maps, "weiyuan_road") {
                 Some(mp) -> {
-                    let expectedIds = listMap(mapEntriesList(mp.mapRooms), (pair) -> match pair { (_, r) -> r.roomId });
-                    let gotIds = listMap(ov.mapOverviewSummaryRooms, (rs) -> rs.mapRoomSummaryRoomId);
-                    assertThat(tr, listLen(gotIds) == listLen(expectedIds), "overview room count mismatch");
-                    let localEdgeCount = listLen(listConcatMap(mapEntriesList(mp.mapRooms), (pair) -> match pair {
-                        (_, r) -> listFilter(mapEntriesList(r.roomExits), (ep) -> match ep {
+                    let expectedIds = map(mapEntriesList(mp.mapRooms), (pair) -> match pair { (_, r) -> r.roomId });
+                    let gotIds = map(ov.mapOverviewSummaryRooms, (rs) -> rs.mapRoomSummaryRoomId);
+                    assertThat(tr, len(gotIds) == len(expectedIds), "overview room count mismatch");
+                    let localEdgeCount = len(listConcatMap(mapEntriesList(mp.mapRooms), (pair) -> match pair {
+                        (_, r) -> filter(mapEntriesList(r.roomExits), (ep) -> match ep {
                             (_, ref) -> ref.roomRefMapId == "weiyuan_road" && mapContains(mp.mapRooms, ref.roomRefPos),
                         }),
                     }));
-                    assertThat(tr, listLen(ov.mapOverviewSummaryEdges) == localEdgeCount, "overview local edges mismatch")
+                    assertThat(tr, len(ov.mapOverviewSummaryEdges) == localEdgeCount, "overview local edges mismatch")
                 },
                 None -> assertThat(tr, false, "weiyuan_road missing"),
             }
@@ -651,7 +652,7 @@ def testCombatSkillsTicksAndEffects(tr: TestRunner, baseGs: GameState): Void = {
     // 1. Specific ActiveSkillNeedQi(30, 0)
     let drained = updateTesterBattle("tester", (b) -> mapBattleSide(b, PlayerSide, (s) -> bsSetQi(s, 0)), inBattleFist);
     let (failResps, _) = runOk(tr, "skill without qi", drained, (ctx) -> playerPerformActiveSkill(ctx, "tester", "power_strike"));
-    let gotNeedQi = listAny(failResps, (pr) -> match pr { (_, ActiveSkillFailureMsg(ActiveSkillNeedQi(30, 0))) -> true, _ -> false });
+    let gotNeedQi = any(failResps, (pr) -> match pr { (_, ActiveSkillFailureMsg(ActiveSkillNeedQi(30, 0))) -> true, _ -> false });
     assertThat(tr, gotNeedQi, "missing ActiveSkillNeedQi(30, 0)");
 
     // 2. Active skill ignores AP, consumes Qi (30 -> 70), deals 37 damage (114 -> 77), emits snapshot
@@ -661,31 +662,31 @@ def testCombatSkillsTicksAndEffects(tr: TestRunner, baseGs: GameState): Void = {
     assertThat(tr, bSk.battleState.battleAp == 0, "active skill changed AP");
     assertThat(tr, bSk.battleState.battleQi == 70, "active skill Qi != 70");
     assertThat(tr, bSk.battleEnemyState.battleChar.charVitals.charHP == 77, "active skill enemy HP != 77");
-    let gotSkEv = listAny(skResps, (pr) -> match pr {
+    let gotSkEv = any(skResps, (pr) -> match pr {
         (_, CombatEventMsg(ev)) ->
             ev.combatEventKind == CombatEventActiveSkill
             && match ev.combatEventDamage { Some(37) -> true, _ -> false }
             && strLen(ev.combatEventVisual.combatVisualActionId) > 0,
         _ -> false,
     });
-    let gotSnap = listAny(skResps, (pr) -> match pr { (_, BattleStateMsg(_)) -> true, _ -> false });
+    let gotSnap = any(skResps, (pr) -> match pr { (_, BattleStateMsg(_)) -> true, _ -> false });
     assertThat(tr, gotSkEv && gotSnap, "active skill missing CombatEventMsg(37) or BattleStateMsg");
 
     // 3. Active skill queues during action lock and fires when lock expires
     let lockedSkill = updateTesterBattle("tester", (b) -> Battle { ..mapBattleSide(b, PlayerSide, (s) -> bsSetAp(s, 0)), battleActionLockRemaining: 0.5 }, inBattleFist);
     let (qResps, queued) = runOk(tr, "queue power_strike", lockedSkill, (ctx) -> playerPerformActiveSkill(ctx, "tester", "power_strike"));
     let bQueued = getBattle(tr, queued, "tester");
-    assertThat(tr, !listAny(qResps, (pr) -> match pr { (_, CombatEventMsg(_)) -> true, _ -> false }), "queued skill fired early");
+    assertThat(tr, !any(qResps, (pr) -> match pr { (_, CombatEventMsg(_)) -> true, _ -> false }), "queued skill fired early");
     assertThat(tr, match bQueued.battlePendingActiveSkill { Some(_) -> true, None -> false }, "skill not queued");
     assertThat(tr, bQueued.battleState.battleQi == 100, "queued skill consumed Qi before firing");
 
     let (midResps, stillQueued) = runOk(tr, "half lock tick", queued, (ctx) -> onBattleTick(ctx, 0.25));
-    assertThat(tr, listLen(midResps) == 0, "mid-lock tick emitted responses");
+    assertThat(tr, len(midResps) == 0, "mid-lock tick emitted responses");
     let (fireResps, fired) = runOk(tr, "expire lock tick", stillQueued, (ctx) -> onBattleTick(ctx, 0.5));
     let bFired = getBattle(tr, fired, "tester");
     assertThat(tr, match bFired.battlePendingActiveSkill { None -> true, Some(_) -> false }, "queued skill not cleared");
     assertThat(tr, bFired.battleState.battleQi == 70 && bFired.battleEnemyState.battleChar.charVitals.charHP == 77 && bFired.battleActionLockRemaining > 0.0, "queued skill execution state mismatch");
-    assertThat(tr, listAny(fireResps, (pr) -> match pr { (_, CombatEventMsg(_)) -> true, _ -> false }), "queued skill emitted no event");
+    assertThat(tr, any(fireResps, (pr) -> match pr { (_, CombatEventMsg(_)) -> true, _ -> false }), "queued skill emitted no event");
 
     // 4. Normal attack pipeline & multi-hit splitByShares
     let s18 = splitByShares(18, [1.0, 1.0, 2.0]);
@@ -694,13 +695,13 @@ def testCombatSkillsTicksAndEffects(tr: TestRunner, baseGs: GameState): Void = {
     let sum7 = match s7 { Cons(a, Cons(b, Cons(c, Nil))) -> a + b + c, _ -> 0 };
     assertThat(tr, sum7 == 7, "splitByShares(7, [1,1,1]) sum != 7");
     match mapGet(gs0.world.combatActionTimings, "rig.fist.combo_a") {
-        Some(tm) -> assertThat(tr, tm.combatActionTimingApproachMs == 280 && listLen(tm.combatActionTimingHitShares) == 3, "combo_a timing mismatch"),
+        Some(tm) -> assertThat(tr, tm.combatActionTimingApproachMs == 280 && len(tm.combatActionTimingHitShares) == 3, "combo_a timing mismatch"),
         None -> assertThat(tr, false, "rig.fist.combo_a missing"),
     };
 
     let comboArts = mapMapNew(gs0.world.martialArts, (ma) -> MartialArt {
         ..ma,
-        artAttackMoves: listMap(ma.artAttackMoves, (mv) -> AttackMove {
+        artAttackMoves: map(ma.artAttackMoves, (mv) -> AttackMove {
             ..mv,
             attackMoveAnimation: AnimationRef { ..mv.attackMoveAnimation, animationRefAction: "rig.fist.combo_a" },
         }),
@@ -715,8 +716,8 @@ def testCombatSkillsTicksAndEffects(tr: TestRunner, baseGs: GameState): Void = {
     );
     let hpBefore = getBattle(tr, comboReady, "tester").battleEnemyState.battleChar.charVitals.charHP;
     let (comboResps, afterCombo) = runOk(tr, "combo attack", comboReady, (ctx) -> updateBattle(ctx, 0.0, "tester"));
-    let comboChecked = listAny(comboResps, (pr) -> match pr {
-        (_, CombatEventMsg(ev)) if (listLen(ev.combatEventHits) == 3) -> {
+    let comboChecked = any(comboResps, (pr) -> match pr {
+        (_, CombatEventMsg(ev)) if (len(ev.combatEventHits) == 3) -> {
             let hitSum = cell 0;
             for h in ev.combatEventHits {
                 if (h.combatHitResult == CombatHit) hitSum <- @hitSum + optOr(h.combatHitDamage, 0)
@@ -734,7 +735,7 @@ def testCombatSkillsTicksAndEffects(tr: TestRunner, baseGs: GameState): Void = {
     let (_, inPlainBattle) = startTrainingBattle(tr, gs0);
     let (apResps, afterFast) = runOk(tr, "ap fast tick", inPlainBattle, (ctx) -> onBattleTick(ctx, 0.05));
     let bFast = getBattle(tr, afterFast, "tester");
-    assertThat(tr, listLen(apResps) == 0 && bFast.battleState.battleAp > 0 && bFast.battleEnemyState.battleAp > 0, "AP fast tick behavior wrong");
+    assertThat(tr, len(apResps) == 0 && bFast.battleState.battleAp > 0 && bFast.battleEnemyState.battleAp > 0, "AP fast tick behavior wrong");
 
     let wounded = updateTesterBattle("tester", (b) ->
         mapBattleSide(mapBattleSide(b, PlayerSide, (s) -> bsSetQi(bsSetHp(s, 40), 10)), EnemySide, (s) -> bsSetQi(bsSetHp(s, 50), 12)),
@@ -762,7 +763,7 @@ def testCombatSkillsTicksAndEffects(tr: TestRunner, baseGs: GameState): Void = {
     let bBlocked = getBattle(tr, blockedBState, "tester");
     assertThat(
         tr,
-        listLen(blkResps) == 0 && bBlocked.battleState.battleAp == pApLocked
+        len(blkResps) == 0 && bBlocked.battleState.battleAp == pApLocked
         && bBlocked.battleEnemyState.battleAp == eApLocked && bBlocked.battleActionLockRemaining < remLock,
         "AP grew or lock did not decay during action lock"
     );
@@ -834,8 +835,8 @@ def testProgressionAndTraining(tr: TestRunner, baseGs: GameState): Void = {
     });
     let seasoned = setTesterArt(Foundation, "basic_sword", 10, 0, updateTester((p) -> Player { ..p, playerCombatExp: 1000 }, learnedWy));
     let (lowMsgs, _) = startTrainingBattle(tr, seasoned);
-    let hasSkillInMsgs = (sid: String, msgs: List PlayerResp) -> listAny(msgs, (pr) -> match pr {
-        (_, BattleStateMsg(snap)) -> listAny(snap.battleSnapshotActiveSkills, (s) -> s.activeSkillSummaryId == sid),
+    let hasSkillInMsgs = (sid: String, msgs: List PlayerResp) -> any(msgs, (pr) -> match pr {
+        (_, BattleStateMsg(snap)) -> any(snap.battleSnapshotActiveSkills, (s) -> s.activeSkillSummaryId == sid),
         _ -> false,
     });
     assertThat(tr, hasSkillInMsgs("steady_cut", lowMsgs) && !hasSkillInMsgs("eight_direction_thrusts", lowMsgs), "lv1 weiyuan_sword skills wrong");
@@ -891,7 +892,7 @@ def testProgressionAndTraining(tr: TestRunner, baseGs: GameState): Void = {
     expectStructuredError(tr, "busy guard", "player_busy", qStarted, (ctx) -> processPlayerAction(ctx, "tester", Practice("nameless_trial_sword", 1)));
     let (qFinResps, qFinished) = runOk(tr, "tick 5 steps", qStarted, (ctx) -> repeatCtx(ctx, 5, (c) -> tickTraining(c, practiceBusySeconds())));
     assertThat(tr, match artProgressOf("nameless_trial_sword", requirePlayer(tr, qFinished)) { Some(25) -> true, _ -> false }, "queued 5 steps progress != 25");
-    assertThat(tr, listAny(qFinResps, (pr) -> match pr {
+    assertThat(tr, any(qFinResps, (pr) -> match pr {
         (_, SystemMsg(sys)) -> sys.systemMessageKey == "training_finished" && optOr(mapGet(sys.systemMessageParams, "completed"), "") == "5",
         _ -> false,
     }), "training_finished completed=5 missing");
@@ -900,7 +901,7 @@ def testProgressionAndTraining(tr: TestRunner, baseGs: GameState): Void = {
     let (_, qTiredStart) = runOk(tr, "queue tired", qTired, (ctx) -> processPlayerAction(ctx, "tester", Practice("nameless_trial_sword", 5)));
     let (qStopResps, qStopped) = runOk(tr, "exhaust jing", qTiredStart, (ctx) -> repeatCtx(ctx, 3, (c) -> tickTraining(c, practiceBusySeconds())));
     assertThat(tr, match artProgressOf("nameless_trial_sword", requirePlayer(tr, qStopped)) { Some(10) -> true, _ -> false }, "failed step undid completed steps");
-    assertThat(tr, listAny(qStopResps, (pr) -> match pr {
+    assertThat(tr, any(qStopResps, (pr) -> match pr {
         (_, SystemMsg(sys)) -> sys.systemMessageKey == "training_finished" && optOr(mapGet(sys.systemMessageParams, "reason"), "") == "not_enough_jing",
         _ -> false,
     }), "stop reason not_enough_jing missing");
@@ -1007,7 +1008,7 @@ def testWeiyuanAndStoryIsolation(tr: TestRunner, baseGs: GameState): Void = {
     };
     let kickIdx = requireRespIndex(tr, "door kick", warnResps, (r) -> match r { StoryMsg("旁白", txt) -> strContains(txt, "踹开"), _ -> false });
     let revealIdx = requireRespIndex(tr, "black-clad reveal", warnResps, (r) -> match r {
-        ViewMsg(_, _, chars, _) -> listAny(chars, (c) -> c.roomCharacterSummaryId == "temple_black_clad"),
+        ViewMsg(_, _, chars, _) -> any(chars, (c) -> c.roomCharacterSummaryId == "temple_black_clad"),
         _ -> false,
     });
     let threatIdx = requireRespIndex(tr, "black-clad threat", warnResps, (r) -> match r { StoryMsg("黑衣人", _) -> true, _ -> false });
@@ -1084,16 +1085,16 @@ def testKaifengRegionalAndEconomy(tr: TestRunner, baseGs: GameState): Void = {
         ..r, roomDescVariants: [("test.later", "庙里只剩冷灰。")],
     }, condChecked);
     let (vPlain, _) = runOk(tr, "view plain", varGs, (ctx) -> playerView(ctx, "tester"));
-    assertThat(tr, listAny(vPlain, (pr) -> match pr { (_, ViewMsg(_, d, _, _)) -> d != "庙里只剩冷灰。", _ -> false }), "variant shown early");
+    assertThat(tr, any(vPlain, (pr) -> match pr { (_, ViewMsg(_, d, _, _)) -> d != "庙里只剩冷灰。", _ -> false }), "variant shown early");
     let varFlagged = updateTesterStory((st) -> setInsert(st.storyFlags, "test.later"), varGs);
     let (vFlagged, _) = runOk(tr, "view flagged", varFlagged, (ctx) -> playerView(ctx, "tester"));
-    assertThat(tr, listAny(vFlagged, (pr) -> match pr { (_, ViewMsg(_, d, _, _)) -> d == "庙里只剩冷灰。", _ -> false }), "variant not shown with flag");
+    assertThat(tr, any(vFlagged, (pr) -> match pr { (_, ViewMsg(_, d, _, _)) -> d == "庙里只剩冷灰。", _ -> false }), "variant not shown with flag");
 
     let (artsResps, _) = runOk(tr, "arts query", gs0, (ctx) -> playerArts(ctx, "tester"));
-    assertThat(tr, listAny(artsResps, (pr) -> match pr {
+    assertThat(tr, any(artsResps, (pr) -> match pr {
         (_, ArtsMsg(arts)) ->
-            listAny(arts, (a) -> a.artSummaryId == "basic_sword" && a.artSummaryIsFoundation)
-            && listAny(arts, (a) -> a.artSummaryId == "nameless_trial_fist" && a.artSummaryType == "fist"),
+            any(arts, (a) -> a.artSummaryId == "basic_sword" && a.artSummaryIsFoundation)
+            && any(arts, (a) -> a.artSummaryId == "nameless_trial_fist" && a.artSummaryType == "fist"),
         _ -> false,
     }), "ArtsMsg missing expected starter/foundation arts");
 
@@ -1133,7 +1134,7 @@ def testKaifengRegionalAndEconomy(tr: TestRunner, baseGs: GameState): Void = {
     let eqD = deriveStats(pEq);
     assertThat(tr, eqD.dsDamageBonus > baseD.dsDamageBonus && eqD.dsMaxHp == baseD.dsMaxHp + 45 && eqD.dsDodge > baseD.dsDodge && mapLen(pEq.playerCharacter.charEquipped) == 4, "4-slot equipped stats mismatch");
     let swordAtks = unlockedPreparedAttacks(sh4c.world.martialArts, pEq.playerCharacter);
-    assertThat(tr, listLen(swordAtks) > 0 && listAll(swordAtks, (pa) -> pa.preparedAttackMartialArt.artType == Sword), "sword weapon should filter to Sword moves only");
+    assertThat(tr, len(swordAtks) > 0 && all(swordAtks, (pa) -> pa.preparedAttackMartialArt.artType == Sword), "sword weapon should filter to Sword moves only");
 
     // Selling equipped item auto-unequips and refunds 50% base value; quest items cannot be sold
     let moneyBeforeSell = requirePlayer(tr, sh4c).playerMoney;
@@ -1145,7 +1146,7 @@ def testKaifengRegionalAndEconomy(tr: TestRunner, baseGs: GameState): Void = {
     let (_, sh5) = runOk(tr, "buy bracers", shSold, (ctx) -> processNormalAction(ctx, "tester", Buy(Some("kaifeng_blacksmith"), "iron_fist_bracers")));
     let (_, sh6) = runOk(tr, "use bracers", sh5, (ctx) -> processNormalAction(ctx, "tester", Use("iron_fist_bracers")));
     let fistAtks = unlockedPreparedAttacks(sh6.world.martialArts, requirePlayer(tr, sh6).playerCharacter);
-    assertThat(tr, listLen(fistAtks) > 0 && listAll(fistAtks, (pa) -> pa.preparedAttackMartialArt.artType == Fist), "fist weapon should filter to Fist moves only");
+    assertThat(tr, len(fistAtks) > 0 && all(fistAtks, (pa) -> pa.preparedAttackMartialArt.artType == Fist), "fist weapon should filter to Fist moves only");
 
     // Battle drops: defeating bounty_north_raider grants money within [90, 180]
     let dropGs0 = updateTester((p) -> Player { ..p, playerPosition: ("north_post_road", (-1, 3)), playerMoney: 0 }, gs0);
@@ -1206,7 +1207,7 @@ def testKaifengRegionalAndEconomy(tr: TestRunner, baseGs: GameState): Void = {
     match mapGet(gs0.world.chars, "bounty_north_raider") {
         Some(raider) -> {
             let eSt = combat.newBattleState(raider, 0);
-            assertThat(tr, listLen(combat.enemyReadyActiveSkills(gs0.world, eSt)) > 0, "enemy AI found no ready active skills for bounty_north_raider")
+            assertThat(tr, len(combat.enemyReadyActiveSkills(gs0.world, eSt)) > 0, "enemy AI found no ready active skills for bounty_north_raider")
         },
         None -> assertThat(tr, false, "bounty_north_raider missing from world"),
     };
@@ -1721,7 +1722,7 @@ def testAtomicTxRollback(tr: TestRunner, baseGs: GameState): Void = {
     let ctxTick = GameCtx { gs: cloneGameState(gsSettle), rng: cell seed0, out: vecNew() };
     let _ = tickBattlesWith(ctxTick, gameplay.SyncEveryTick, combat.runBattleTick, 0.0);
     assertThat(tr, mapContains(ctxTick.gs.battles, "tester") && getNpc(tr, ctxTick.gs, testCombatNpcId()).charStatus == CharBattle && !mapContains(ctxTick.gs.respawn, testCombatNpcId()), "tickBattlesWith leaked state on Err");
-    assertThat(tr, listAny(vecToList(ctxTick.out), (pr) -> match pr { (_, ErrorMsg(_)) -> true, _ -> false }), "tickBattlesWith did not emit ErrorMsg on Err")
+    assertThat(tr, any(vecToList(ctxTick.out), (pr) -> match pr { (_, ErrorMsg(_)) -> true, _ -> false }), "tickBattlesWith did not emit ErrorMsg on Err")
 }
 
 def testTxIsolationAndReadYourOwnWrites(tr: TestRunner, baseGs: GameState): Void = {
@@ -1743,7 +1744,7 @@ def testTxIsolationAndReadYourOwnWrites(tr: TestRunner, baseGs: GameState): Void
     // 3. Multi-hop Move -> Say -> Move room occupancy read-your-own-writes + uncommitted World isolation
     let moves = state.runPlayerTx(ctx, "tester", gameplay.probeMoveAndReadTx);
     assertThat(tr, match moves { Ok((b, c, oldTx, oldWorld, pos)) -> b && c && !oldTx && oldWorld && pos, Err(_) -> false }, "room membership or position stale before commit");
-    assertThat(tr, listAny(vecToList(ctx.out), (pr) -> match pr { ("tester", SayMsg(_, "review-occupancy")) -> true, _ -> false }), "mover misses own Say after move within one tx");
+    assertThat(tr, any(vecToList(ctx.out), (pr) -> match pr { ("tester", SayMsg(_, "review-occupancy")) -> true, _ -> false }), "mover misses own Say after move within one tx");
     assertThat(tr, !mapContains(roomPlayersAtMap("weiyuan_road", gs, (3, 3)), "tester") && !mapContains(roomPlayersAtMap("bianshui_road", gs, (0, 0)), "tester") && mapContains(roomPlayersAtMap("kaifeng_city", gs, (0, 1)), "tester"), "committed room membership");
 
     // 4. Direct txPushCmd(CmdSetWorldChar) updates txWorldChar immediately & commits
@@ -1911,7 +1912,7 @@ pub def runAllTests(): Bool = {
             runTest(tr, "Auth password verification, session token persistence & stale disconnect guard", (r) -> testAuthSessionAndPersistence(r, baseGs));
             runTest(tr, "SQLite WAL schema, legacy JSON auto-import & PersistActor coalescing", (r) -> testSqlitePersistenceAndPersistActor(r, baseGs));
 
-            let failCount = listLen(@tr.failures);
+            let failCount = len(@tr.failures);
             if (failCount == 0) {
                 printLn("All tests passed (" + intToStr(@tr.passedCount) + " suites, 0 failures)");
                 true

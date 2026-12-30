@@ -3,7 +3,8 @@
 use std.option.{Option, Some, None, unwrapOr, isSome, isNone}
 use std.math.{floor, ceil}
 use std.result.{Result, Ok, Err}
-use std.list.{listRev, listAppend, listFold}
+use std.list.{listRev, listAppend}
+use std.control.{foldl}
 use std.vec.{Vec, vecLen, vecPop, vecToList}
 use std.hash.Hash
 use std.map.{Map, mapNew, mapGet, mapInsert, mapRemove, mapEntries, mapKeys, mapValues}
@@ -184,8 +185,8 @@ def zipWithLoop(xs: List a, ys: List b, f: (a, b) -> c, acc: List c): List c = m
 pub def listZipWith(xs: List a, ys: List b, f: (a, b) -> c): List c = zipWithLoop(xs, ys, f, Nil)
 
 pub def listContainsStr(xs: List String, target: String): Bool = match xs { Nil -> false, Cons(h, t) -> if (h == target) true else listContainsStr(t, target) }
-pub def listMaxInt(xs: List Int, fallback: Int): Int = match xs { Nil -> fallback, Cons(h, t) -> listFold(t, h, (acc, x) -> maxInt(acc, x)) }
-pub def listMinInt(xs: List Int, fallback: Int): Int = match xs { Nil -> fallback, Cons(h, t) -> listFold(t, h, (acc, x) -> minInt(acc, x)) }
+pub def listMaxInt(xs: List Int, fallback: Int): Int = match xs { Nil -> fallback, Cons(h, t) -> foldl(t, h, (acc, x) -> maxInt(acc, x)) }
+pub def listMinInt(xs: List Int, fallback: Int): Int = match xs { Nil -> fallback, Cons(h, t) -> foldl(t, h, (acc, x) -> minInt(acc, x)) }
 
 pub def strToLowerAscii(s: String): String = {
     let b = bytesNew();
@@ -201,4 +202,9 @@ pub def utf8CharCount(s: String): Int = {
         if ((c & 192) != 128) count <- @count + 1
     };
     @count
+}
+
+pub def listNth(xs: List a, idx: Int): Option a = if (idx < 0) None else match xs {
+    Nil -> None,
+    Cons(h, t) -> if (idx == 0) Some(h) else listNth(t, idx - 1),
 }

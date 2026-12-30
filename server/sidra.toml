@@ -4,7 +4,7 @@ src_dir = "src"
 entry = "src/mod.sdr"
 
 [deps]
-net = { git = "github.com/sidra-lang/net.sdr", version = "0.2.0" }
-sqlite = { git = "github.com/sidra-lang/sqlite.sdr", version = "0.2.0" }
-json = { git = "github.com/sidra-lang/json.sdr", version = "0.2.0" }
-yaml = { git = "github.com/sidra-lang/yaml.sdr", version = "0.2.0" }
+net = { git = "github.com/sidra-lang/net.sdr", rev = "bedb2f0776bf9893ef45fe91bdcfb30496c296fe" }
+sqlite = { git = "github.com/sidra-lang/sqlite.sdr", rev = "e341a2509b7627bd2d072c2dc9bdafc691a2b0cd" }
+json = { git = "github.com/sidra-lang/json.sdr", rev = "ef0b84742cbebd489458640ae930df5d4688e6cd" }
+yaml = { git = "github.com/sidra-lang/yaml.sdr", rev = "19733e277dfd8f3acf6ba6b50b174976691a1f4c" }

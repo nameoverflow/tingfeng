@@ -5,19 +5,19 @@ version = 2
 name = "crema"
 url = "github.com/sidra-lang/crema"
 version = "0.6.2"
-rev = "108d2439fa4115d1c56fa6454d290f2859f6d62c"
-sha256 = "a5f2db13038ba56e15e7b86b23628f92a56884ada7fec5cf6a8b2bcce9c81ab1"
+rev = "56fbbd3cc7166f9362d2df21a5665a91f73614db"
+sha256 = "53c540b4e37f26d052d991e9da37ea765fb6b97adb0c86e58abceb76c53a20d8"
 
 [[pkg]]
 name = "json"
 url = "github.com/sidra-lang/json.sdr"
-version = "0.2.1"
-rev = "3dd42e5e2d69faad46ec4a8ed7feceae05612497"
-sha256 = "f7085bb098cd42a6817b476833f7049d266ae1e8bb069963b302f0d1b625cd42"
+version = "0.2.2"
+rev = "ef0b84742cbebd489458640ae930df5d4688e6cd"
+sha256 = "f8316d8a0e02e17e8a5db00e793ebcb2abebd413439bf05956e15bfeaa62cd21"
 
 [[pkg]]
 name = "parsec"
 url = "github.com/sidra-lang/parsec.sdr"
-version = "0.4.1"
-rev = "196a8e477103a4f55a1494cec99e2313319ffa75"
-sha256 = "11670b503eaac1541346221cf7fb1a5eb19213d0efc6cf89fec6cb7791446bcb"
+version = "0.4.3"
+rev = "3bd5944e6fbe1625a0cf3e5cec952e5af93942a8"
+sha256 = "16f7a540d8979676ea2d710c7d0e188bbc5eb58c97692f6b1fbbe5ffc9fb8ab5"
