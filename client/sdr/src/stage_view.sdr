@@ -305,7 +305,7 @@ pub def renderMapStage(stageRect: Rect, _ptr: Vec2, hoveredKey: String, dl: Draw
       });
       forEach(mo.moEdges, (e) -> if (strLen(e.meToMapId) > 0 && e.meToMapId != mo.moMapId && posEq(e.meFrom, curPos)
         && optIsSome(listFind(roomExits, (ex) -> dirEq(ex.reDirection, e.meDirection))))
-        cellSet(preCovered, Cons(e.meDirection, cellGet(preCovered))) else ());
+          cellSet(preCovered, Cons(e.meDirection, cellGet(preCovered))) else ());
       let coveredDirs = cellGet(preCovered);
 
       // PASS 1: Roads & cross-map portal dashed lines

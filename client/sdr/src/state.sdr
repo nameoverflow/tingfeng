@@ -693,7 +693,7 @@ pub def stepClientFrame(rawDtMs: Float, rawW: Float, rawH: Float, m: ClientModel
     if ((optIsSome(mTl) && !labPaused) || pTrail1 != pTrail0 || eTrail1 != eTrail0 || pAp1 != pAp0 || eAp1 != eAp0
       || pFlash0 > 0.0 || eFlash0 > 0.0 || optIsSome(prevBanner) || !listIsEmpty(prevParts) || !listIsEmpty(liveParts)
       || (shockPower0 > 0.05 && shockAge0 < 0.44) || tickSyncDue || camMoving || prevSwitchRem > 0.0 || mapSwitchedNow)
-    markDirty(m) else ();
+      markDirty(m) else ();
     vecToList(cmds)
   }
 }
