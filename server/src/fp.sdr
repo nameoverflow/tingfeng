@@ -21,13 +21,13 @@ pub def compareStr(a: String, b: String): Int =
   if (a == b) 0
   else {
     let na = strLen(a); let nb = strLen(b); let lim = minInt(na, nb);
-    let i = cell 0; let res = cell 0;
-    while (@i < lim && @res == 0) {
-      let d = (strByteAt(a, @i) & 255) - (strByteAt(b, @i) & 255);
-      if (d != 0) { res <- d; break };
-      i <- @i + 1
+    let res = for (i = 0) {
+      if (i < lim) {
+        let d = (strByteAt(a, i) & 255) - (strByteAt(b, i) & 255);
+        if (d != 0) d else continue(i + 1)
+      } else 0
     };
-    if (@res != 0) @res else na - nb
+    if (res != 0) res else na - nb
   }
 
 def mergeSorted(xs: List a, ys: List a, cmp: (a, a) -> Int): List a = match (xs, ys) {
@@ -98,7 +98,13 @@ pub def (Hash k) => setFromList(xs: List k): Set k = {
 pub def (Hash k) => setInsert(s: Set k, k: k): Void = mapInsert(s, k, ())
 pub def (Hash k) => setRemove(s: Set k, k: k): Void = { let _ = mapRemove(s, k); () }
 pub def setToSortedStrList(s: Set String): List String = mapKeysSortedStr(s)
-pub def vecTruncate(v: Vec a, targetLen: Int): Void = while (vecLen(v) > targetLen) { let _ = vecPop(v); () }
+pub def vecTruncate(v: Vec a, targetLen: Int): Void =
+  for (step = 0) {
+    if (vecLen(v) > targetLen) {
+      let _ = vecPop(v);
+      continue(step)
+    } else ()
+  }
 
 pub def asObj(v: Value): Result (List (String, Value)) DecodeErr = match v { VObj(fs) -> Ok(fs), _ -> Err(makeErr("$", "expected object")) }
 

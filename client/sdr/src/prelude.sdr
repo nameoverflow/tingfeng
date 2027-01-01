@@ -89,76 +89,84 @@ pub def utf8Trim(s: String): String = {
   let n = strLen(s);
   if (n == 0) ""
   else {
-    let start = cellNew(0); let scan = cellNew(true);
-    while (cellGet(start) < n && cellGet(scan)) {
-      let (cp, nxt) = utf8DecodeAt(s, cellGet(start));
-      if (isUnicodeSpace(cp)) cellSet(start, nxt) else cellSet(scan, false)
+    let st = for (cur = 0) {
+      if (cur < n) {
+        let (cp, nxt) = utf8DecodeAt(s, cur);
+        if (isUnicodeSpace(cp)) continue(nxt) else cur
+      } else cur
     };
-    let st = cellGet(start);
     if (st >= n) ""
     else {
-      let cur = cellNew(st); let ed = cellNew(st);
-      while (cellGet(cur) < n) {
-        let (cp, nxt) = utf8DecodeAt(s, cellGet(cur));
-        if (!isUnicodeSpace(cp)) cellSet(ed, nxt) else ();
-        cellSet(cur, nxt)
+      let endIdx = for (cur = st, ed = st) {
+        if (cur < n) {
+          let (cp, nxt) = utf8DecodeAt(s, cur);
+          continue(nxt, if (!isUnicodeSpace(cp)) nxt else ed)
+        } else ed
       };
-      let endIdx = cellGet(ed);
       if (st == 0 && endIdx == n) s else ptrSliceFromStr(s, st, endIdx - st)
     }
   }
 }
 pub def utf8CharCount(s: String): Int = {
-  let n = strLen(s); let c = cellNew(0); let i = cellNew(0);
-  while (cellGet(i) < n) {
-    if ((strByteAt(s, cellGet(i)) & 192) != 128) cellSet(c, cellGet(c) + 1) else ();
-    cellSet(i, cellGet(i) + 1)
-  };
-  cellGet(c)
+  let n = strLen(s);
+  for (i = 0, c = 0) {
+    if (i < n) {
+      let nextC = if ((strByteAt(s, i) & 192) != 128) c + 1 else c;
+      continue(i + 1, nextC)
+    } else c
+  }
 }
 pub def utf8FoldCodepoints(s: String, init: a, step: (a, Int) -> a): a = {
-  let n = strLen(s); let cur = cellNew(0); let acc = cellNew(init);
-  while (cellGet(cur) < n) {
-    let (cp, nxt) = utf8DecodeAt(s, cellGet(cur));
-    cellSet(acc, step(cellGet(acc), cp)); cellSet(cur, nxt)
-  };
-  cellGet(acc)
+  let n = strLen(s);
+  for (cur = 0, acc = init) {
+    if (cur < n) {
+      let (cp, nxt) = utf8DecodeAt(s, cur);
+      continue(nxt, step(acc, cp))
+    } else acc
+  }
 }
 pub def strToLowerAscii(s: String): String = {
-  let n = strLen(s); let hasU = cellNew(false); let k = cellNew(0);
-  while (cellGet(k) < n && !cellGet(hasU)) {
-    let c = strByteAt(s, cellGet(k));
-    if (c >= 65 && c <= 90) cellSet(hasU, true) else ();
-    cellSet(k, cellGet(k) + 1)
+  let n = strLen(s);
+  let hasU = for (k = 0) {
+    if (k < n) {
+      let c = strByteAt(s, k);
+      if (c >= 65 && c <= 90) true else continue(k + 1)
+    } else false
   };
-  if (!cellGet(hasU)) s
+  if (!hasU) s
   else {
-    let b = bufNew(); let i = cellNew(0);
-    while (cellGet(i) < n) {
-      let c = strByteAt(s, cellGet(i));
-      bufPushByte(b, if (c >= 65 && c <= 90) c + 32 else c); cellSet(i, cellGet(i) + 1)
+    let b = bufNew();
+    for (i = 0) {
+      if (i < n) {
+        let c = strByteAt(s, i);
+        bufPushByte(b, if (c >= 65 && c <= 90) c + 32 else c);
+        continue(i + 1)
+      } else ()
     };
     bufToString(b)
   }
 }
-def matchesAt(hay: String, needle: String, start: Int, nlen: Int): Bool = {
-  let i = cellNew(0); let ok = cellNew(true);
-  while (cellGet(i) < nlen && cellGet(ok)) {
-    let k = cellGet(i);
-    if (strByteAt(hay, start + k) != strByteAt(needle, k)) cellSet(ok, false) else ();
-    cellSet(i, k + 1)
-  };
-  cellGet(ok)
-}
+def matchesAt(hay: String, needle: String, start: Int, nlen: Int): Bool =
+  for (k = 0) {
+    if (k < nlen) {
+      if (strByteAt(hay, start + k) != strByteAt(needle, k)) false else continue(k + 1)
+    } else true
+  }
 pub def strReplace(haystack: String, needle: String, replacement: String): String = {
   let hl = strLen(haystack); let nl = strLen(needle);
   if (nl == 0 || nl > hl || !strContains(haystack, needle)) haystack
   else {
-    let b = bufNew(); let limit = hl - nl; let i = cellNew(0);
-    while (cellGet(i) < hl) {
-      let cur = cellGet(i);
-      if (cur <= limit && matchesAt(haystack, needle, cur, nl)) { bufPushStr(b, replacement); cellSet(i, cur + nl) }
-      else { bufPushByte(b, strByteAt(haystack, cur)); cellSet(i, cur + 1) }
+    let b = bufNew(); let limit = hl - nl;
+    for (cur = 0) {
+      if (cur < hl) {
+        if (cur <= limit && matchesAt(haystack, needle, cur, nl)) {
+          bufPushStr(b, replacement);
+          continue(cur + nl)
+        } else {
+          bufPushByte(b, strByteAt(haystack, cur));
+          continue(cur + 1)
+        }
+      } else ()
     };
     bufToString(b)
   }

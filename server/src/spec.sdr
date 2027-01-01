@@ -115,14 +115,12 @@ def strContains(haystack: String, needle: String): Bool = {
   if (nl == 0) true
   else if (nl > hl) false
   else {
-    let i = cell 0;
-    let found = cell false;
-    while (@i <= hl - nl && !@found) {
-      let off = @i;
-      if (strSlice(haystack, off, off + nl) == needle) found <- true
-      else i <- off + 1
-    };
-    @found
+    for (i = 0) {
+      if (i <= hl - nl) {
+        if (strSlice(haystack, i, i + nl) == needle) true
+        else continue(i + 1)
+      } else false
+    }
   }
 }
 
@@ -1295,20 +1293,15 @@ def testKaifengRegionalAndEconomy(tr: TestRunner, baseGs: GameState): Void = {
 // Live End-to-End WebSocket + `Actor` Hub Loopback Integration Tests
 // ============================================================================
 
-def recvWsTextContaining(conn: WsConn TcpStream, maxMsgs: Int, needle: String): Option String = {
-  let i = cell 0;
-  let found: Cell (Option String) = cell None;
-  while (@i < maxMsgs && match @found { None -> true, _ -> false }) {
-    match wsRecv(conn) {
-      Ok(WsText(txt)) -> {
-        if (strContains(txt, needle)) found <- Some(txt);
-        i <- @i + 1
-      },
-      _ -> i <- maxMsgs,
-    }
-  };
-  @found
-}
+def recvWsTextContaining(conn: WsConn TcpStream, maxMsgs: Int, needle: String): Option String =
+  for (i = 0) {
+    if (i < maxMsgs) {
+      match wsRecv(conn) {
+        Ok(WsText(txt)) -> if (strContains(txt, needle)) Some(txt) else continue(i + 1),
+        _ -> None,
+      }
+    } else None
+  }
 
 def testWebSocketActorHubLoopback(tr: TestRunner, baseGs: GameState): Void = {
   let wsSaveDir = "server/build/test-ws-saves";

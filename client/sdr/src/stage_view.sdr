@@ -56,15 +56,16 @@ def forEachIdx(xs: List a, f: (Int, a) -> Void): Void = forEachIdxLoop(xs, 0, f)
 
 // 1. Parallax Ink-Wash Mountains & Xuan-Paper Dust Motes
 def drawMountainRidge(dl: DrawList, vp: Rect, yBase: Float, amp: Float, parallax: Float, camShiftX: Float, col: Color): Void = {
-  let step = 32.0; let ptsRev: Cell(List Vec2) = cellNew([vec2(vp.rx, vp.ry + vp.rh)]); let xCell = cellNew(vp.rx);
-  while (cellGet(xCell) <= vp.rx + vp.rw + step) {
-    let x = minFloat(vp.rx + vp.rw, cellGet(xCell));
-    let wx = (x + camShiftX * parallax) * 0.0052;
-    let wave = sin(wx) * 0.52 + sin(wx * 2.1 + 1.3) * 0.30 + cos(wx * 3.7 + 0.6) * 0.18;
-    cellSet(ptsRev, Cons(vec2(x, yBase - wave * amp), cellGet(ptsRev)));
-    cellSet(xCell, cellGet(xCell) + step)
+  let step = 32.0;
+  let ptsRev = for (xCur = vp.rx, acc = [vec2(vp.rx, vp.ry + vp.rh)]) {
+    if (xCur <= vp.rx + vp.rw + step) {
+      let x = minFloat(vp.rx + vp.rw, xCur);
+      let wx = (x + camShiftX * parallax) * 0.0052;
+      let wave = sin(wx) * 0.52 + sin(wx * 2.1 + 1.3) * 0.30 + cos(wx * 3.7 + 0.6) * 0.18;
+      continue(xCur + step, Cons(vec2(x, yBase - wave * amp), acc))
+    } else acc
   };
-  drawPolygon(dl, listRev(Cons(vec2(vp.rx + vp.rw, vp.ry + vp.rh), cellGet(ptsRev))), col, 0, 0.0)
+  drawPolygon(dl, listRev(Cons(vec2(vp.rx + vp.rw, vp.ry + vp.rh), ptsRev)), col, 0, 0.0)
 }
 
 pub def drawAtmosphere(dl: DrawList, vp: Rect, m: ClientModel): Void = {
@@ -81,13 +82,14 @@ pub def drawAtmosphere(dl: DrawList, vp: Rect, m: ClientModel): Void = {
   drawMountainRidge(dl, vp, h * 0.74, 20.0, 0.17, camShiftX + 560.0, rgba(102, 95, 84, 38));
   drawFillRect(dl, rect(vp.rx, vp.ry + h * 0.78, w, h * 0.22), 0.0, rgba(235, 226, 208, 52));
   if (!cellGet(m.cmVp.vpReducedMotion)) {
-    let i = cellNew(1);
-    while (cellGet(i) <= 12) {
-      let idx = cellGet(i); let fi = intToFloat(idx);
-      let mx = fmodPos(fi * 211.3 - camShiftX * 0.16 + tSec * (5.5 + intToFloat(idx % 3) * 2.2), w);
-      let my = fmodPos(fi * 137.7 - camShiftY * 0.10 + sin(tSec * 0.52 + fi) * 12.0, h * 0.74);
-      drawCircle(dl, mx, my, 1.0 + intToFloat(idx % 3) * 0.6, withAlpha(colDust, 0.06 + 0.03 * sin(tSec * 0.85 + fi)), 0, 0.0);
-      cellSet(i, idx + 1)
+    for (idx = 1) {
+      if (idx <= 12) {
+        let fi = intToFloat(idx);
+        let mx = fmodPos(fi * 211.3 - camShiftX * 0.16 + tSec * (5.5 + intToFloat(idx % 3) * 2.2), w);
+        let my = fmodPos(fi * 137.7 - camShiftY * 0.10 + sin(tSec * 0.52 + fi) * 12.0, h * 0.74);
+        drawCircle(dl, mx, my, 1.0 + intToFloat(idx % 3) * 0.6, withAlpha(colDust, 0.06 + 0.03 * sin(tSec * 0.85 + fi)), 0, 0.0);
+        continue(idx + 1)
+      } else ()
     }
   } else ()
 }
@@ -271,10 +273,18 @@ pub def renderMapStage(stageRect: Rect, _ptr: Vec2, hoveredKey: String, dl: Draw
 
   // Subtle Song-dynasty cartographic grid & compass watermark
   let gridStep = 64.0 * clampFloat(0.65, 1.4, effZoom); let gridCol = rgba(116, 102, 82, 18);
-  let gx = cellNew(vx + fmodPos(centerX - vx, gridStep));
-  while (cellGet(gx) < vx + vw) { drawLine(dl, cellGet(gx), vy, cellGet(gx), vy + vh, 0.7, gridCol, false); cellSet(gx, cellGet(gx) + gridStep) };
-  let gy = cellNew(vy + fmodPos(centerY - vy, gridStep));
-  while (cellGet(gy) < vy + vh) { drawLine(dl, vx, cellGet(gy), vx + vw, cellGet(gy), 0.7, gridCol, false); cellSet(gy, cellGet(gy) + gridStep) };
+  for (gx = vx + fmodPos(centerX - vx, gridStep)) {
+    if (gx < vx + vw) {
+      drawLine(dl, gx, vy, gx, vy + vh, 0.7, gridCol, false);
+      continue(gx + gridStep)
+    } else ()
+  };
+  for (gy = vy + fmodPos(centerY - vy, gridStep)) {
+    if (gy < vy + vh) {
+      drawLine(dl, vx, gy, vx + vw, gy, 0.7, gridCol, false);
+      continue(gy + gridStep)
+    } else ()
+  };
   let compX = vx + 36.0; let compY = vy + vh - 36.0; let compCol = rgba(108, 95, 76, 62);
   drawCircle(dl, compX, compY, 16.0, 0, compCol, 0.85); drawCircle(dl, compX, compY, 2.2, compCol, 0, 0.0);
   drawLine(dl, compX, compY - 20.0, compX, compY + 20.0, 0.8, compCol, false);

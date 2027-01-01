@@ -379,47 +379,44 @@ def sendCreationConfig(conn: WsConn TcpStream, scriptsDir: String): Void =
     Err(e) -> sendImmediateResp(conn, ErrorMsg(makeErrDetail("character_creation_config_load_failed", "error", e))),
   }
 
-def runAuthenticatedLoop(hub: Actor HubState, user: String, conn: WsConn TcpStream, handle: ClientHandle): Void = {
-  let active = cell true;
-  while (@active && atomicLoad(handle.connected) != 0) {
-    match wsRecv(conn) {
-      Err(_) -> active <- false,
-      Ok(WsClose(_, _)) -> active <- false,
-      Ok(WsPing(payload)) -> sendControlFrame(handle, true, payload),
-      Ok(WsPong(_)) -> (),
-      Ok(WsText(raw)) -> match decodeNetEventJson(raw) {
-        Ok(Logout) -> { logInfo(user + " logging out..."); hubLogout(hub, handle); active <- false },
-        Ok(Disconnect) -> { logInfo(user + " disconnecting..."); active <- false },
-        Ok(NetPlayerAction(action)) -> { waitForClientIdle(handle); hubProcessAction(hub, user, handle, action) },
-        Ok(_) -> logError(user + " sent unexpected pre-login event while logged in"),
-        Err(de) -> logError(user + " invalid JSON message (" + formatErr(de) + "), continuing..."),
-      },
-    }
+def runAuthenticatedLoop(hub: Actor HubState, user: String, conn: WsConn TcpStream, handle: ClientHandle): Void =
+  for (step = 0) {
+    if (atomicLoad(handle.connected) != 0) {
+      match wsRecv(conn) {
+        Err(_) -> (),
+        Ok(WsClose(_, _)) -> (),
+        Ok(WsPing(payload)) -> { sendControlFrame(handle, true, payload); continue(step) },
+        Ok(WsPong(_)) -> continue(step),
+        Ok(WsText(raw)) -> match decodeNetEventJson(raw) {
+          Ok(Logout) -> { logInfo(user + " logging out..."); hubLogout(hub, handle) },
+          Ok(Disconnect) -> logInfo(user + " disconnecting..."),
+          Ok(NetPlayerAction(action)) -> { waitForClientIdle(handle); hubProcessAction(hub, user, handle, action); continue(step) },
+          Ok(_) -> { logError(user + " sent unexpected pre-login event while logged in"); continue(step) },
+          Err(de) -> { logError(user + " invalid JSON message (" + formatErr(de) + "), continuing..."); continue(step) },
+        },
+      }
+    } else ()
   }
-}
 
 pub def handleClientStream(hub: Actor HubState, scriptsDir: String, stream: TcpStream): Void =
   match wsAccept(stream) {
     Err(e) -> { if (e != "connection closed during HTTP upgrade handshake") logError("WebSocket handshake failed: " + e); tcpClose(stream) },
     Ok(conn) -> {
       logInfo("Accepted WebSocket connection");
-      let preLoginLoop = cell true;
-      while (@preLoginLoop) {
+      for (step = 0) {
         match wsRecv(conn) {
-          Err(_) -> preLoginLoop <- false,
-          Ok(WsClose(_, _)) -> preLoginLoop <- false,
-          Ok(WsPing(payload)) -> { let _ = wsSendPong(conn, payload); () },
-          Ok(WsPong(_)) -> (),
+          Err(_) -> (),
+          Ok(WsClose(_, _)) -> (),
+          Ok(WsPing(payload)) -> { let _ = wsSendPong(conn, payload); continue(step) },
+          Ok(WsPong(_)) -> continue(step),
           Ok(WsText(raw)) -> match decodeNetEventJson(raw) {
-            Ok(RequestCharacterCreationConfig) -> sendCreationConfig(conn, scriptsDir),
-            Ok(Login { username: loginUser, password: pw, creation: creationChoice, authMode: authMode, token: tok, remember: rem, replaceSession: rep }) -> {
-              preLoginLoop <- false;
+            Ok(RequestCharacterCreationConfig) -> { sendCreationConfig(conn, scriptsDir); continue(step) },
+            Ok(Login { username: loginUser, password: pw, creation: creationChoice, authMode: authMode, token: tok, remember: rem, replaceSession: rep }) ->
               match hubTryLoginEx(hub, loginUser, pw, creationChoice, authMode, tok, rem, rep, conn) {
                 Err(errSum) -> { sendImmediateResp(conn, ErrorMsg(errSum)); let _ = wsSendClose(conn, 1000, ""); () },
                 Ok(handle) -> { runAuthenticatedLoop(hub, loginUser, conn, handle); hubDisconnect(hub, handle) },
-              }
-            },
-            _ -> { preLoginLoop <- false; sendImmediateResp(conn, ErrorMsg(makeErrSummary("not_logged_in"))); let _ = wsSendClose(conn, 1000, ""); () },
+              },
+            _ -> { sendImmediateResp(conn, ErrorMsg(makeErrSummary("not_logged_in"))); let _ = wsSendClose(conn, 1000, ""); () },
           },
         }
       };
@@ -430,25 +427,29 @@ pub def handleClientStream(hub: Actor HubState, scriptsDir: String, stream: TcpS
 pub def startTickLoops(hub: Actor HubState, runningFlag: AtomicInt): Void = {
   let persist = hubPersistActor(hub);
   let _ = spawnDaemon(() -> {
-    let lastMs = cell monotonicMs(); let pingTicks = cell 0; let flushTicks = cell 0;
     sleepMs(100);
-    while (atomicLoad(runningFlag) != 0) {
-      let now = monotonicMs(); let dtMs = now - @lastMs; lastMs <- now;
-      hubGameTick(hub, if (dtMs <= 0) 0.1 else intToFloat(dtMs) / 1000.0);
-      let ft = @flushTicks + 1;
-      if (ft >= 20) { flushTicks <- 0; persistFlushPendingAsync(persist) } else flushTicks <- ft;
-      let pt = @pingTicks + 1;
-      if (pt >= 300) { pingTicks <- 0; hubPingOnlineClients(hub) } else pingTicks <- pt;
-      sleepMs(100)
+    for (lastMs = monotonicMs(), pingTicks = 0, flushTicks = 0) {
+      if (atomicLoad(runningFlag) != 0) {
+        let now = monotonicMs(); let dtMs = now - lastMs;
+        hubGameTick(hub, if (dtMs <= 0) 0.1 else intToFloat(dtMs) / 1000.0);
+        let ft = flushTicks + 1;
+        let nextFt = if (ft >= 20) { persistFlushPendingAsync(persist); 0 } else ft;
+        let pt = pingTicks + 1;
+        let nextPt = if (pt >= 300) { hubPingOnlineClients(hub); 0 } else pt;
+        sleepMs(100);
+        continue(now, nextPt, nextFt)
+      } else ()
     }
   });
   let _ = spawnDaemon(() -> {
-    let lastMs = cell monotonicMs();
     sleepMs(50);
-    while (atomicLoad(runningFlag) != 0) {
-      let now = monotonicMs(); let dtMs = now - @lastMs; lastMs <- now;
-      hubBattleTick(hub, if (dtMs <= 0) 0.05 else intToFloat(dtMs) / 1000.0);
-      sleepMs(50)
+    for (lastMs = monotonicMs()) {
+      if (atomicLoad(runningFlag) != 0) {
+        let now = monotonicMs(); let dtMs = now - lastMs;
+        hubBattleTick(hub, if (dtMs <= 0) 0.05 else intToFloat(dtMs) / 1000.0);
+        sleepMs(50);
+        continue(now)
+      } else ()
     }
   });
   ()
@@ -456,11 +457,14 @@ pub def startTickLoops(hub: Actor HubState, runningFlag: AtomicInt): Void = {
 
 pub def serveOnListener(listener: TcpListener, hub: Actor HubState, scriptsDir: String, runningFlag: AtomicInt): Void = {
   startTickLoops(hub, runningFlag);
-  while (atomicLoad(runningFlag) != 0) {
-    match tcpAccept(listener) {
-      Err(e) -> if (atomicLoad(runningFlag) != 0) logError("tcpAccept error: " + e),
-      Ok(stream) -> { let _ = spawnDaemon(() -> handleClientStream(hub, scriptsDir, stream)); () },
-    }
+  for (step = 0) {
+    if (atomicLoad(runningFlag) != 0) {
+      match tcpAccept(listener) {
+        Err(e) -> if (atomicLoad(runningFlag) != 0) logError("tcpAccept error: " + e),
+        Ok(stream) -> { let _ = spawnDaemon(() -> handleClientStream(hub, scriptsDir, stream)); () },
+      };
+      continue(step)
+    } else ()
   }
 }
 

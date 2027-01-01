@@ -68,47 +68,41 @@ pub def runPortraitSpec(rootDir: String): Result Void String = {
       rootDir + "/client/public/portraits/"
     else rootDir + "/public/portraits/";
 
-  let gCur = cellNew(genders);
-  let errOpt: Cell (Option String) = cellNew(None);
-  while (match cellGet(gCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
-    match cellGet(gCur) {
+  let errOpt: Option String = for (gCur = genders) {
+    match gCur {
+      Nil -> None,
       Cons(gender, gRest) -> {
-        let sCur = cellNew(scores);
-        while (match cellGet(sCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
-          match cellGet(sCur) {
+        let sErr: Option String = for (sCur = scores) {
+          match sCur {
+            Nil -> None,
             Cons(score, sRest) -> {
               let ids: Map String Bool = mapNew();
               let _ = foldl(names, (), (_, nm) -> mapInsert(ids, portraitScoreFile(gender, score, nm), true));
               let expectedCount = if (score >= 8) 3 else 1;
               if (mapLen(ids) != expectedCount) {
-                cellSet(errOpt, Some("wrong number of variants for " + gender + ", " + intToStr(score)))
+                Some("wrong number of variants for " + gender + ", " + intToStr(score))
               } else {
-                let pCur = cellNew(vecToList(mapKeys(ids)));
-                while (match cellGet(pCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
-                  match cellGet(pCur) {
+                let pErr: Option String = for (pCur = vecToList(mapKeys(ids))) {
+                  match pCur {
+                    Nil -> None,
                     Cons(pid, pRest) -> {
                       let fpath = portraitDir + pid + ".webp";
-                      if (!fileExists(fpath)) {
-                        cellSet(errOpt, Some("missing portrait: " + fpath))
-                      } else ();
-                      cellSet(pCur, pRest)
+                      if (!fileExists(fpath)) Some("missing portrait: " + fpath)
+                      else continue(pRest)
                     },
-                    Nil -> (),
                   }
-                }
-              };
-              cellSet(sCur, sRest)
+                };
+                match pErr { Some(e) -> Some(e), None -> continue(sRest) }
+              }
             },
-            Nil -> (),
           }
         };
-        cellSet(gCur, gRest)
+        match sErr { Some(e) -> Some(e), None -> continue(gRest) }
       },
-      Nil -> (),
     }
   };
 
-  match cellGet(errOpt) {
+  match errOpt {
     Some(e) -> Err(e),
     None -> {
       printLn("Portrait selection: stable name mapping, score boundaries, fallback and 20 assets passed");
@@ -143,10 +137,9 @@ pub def runBattleSpec(rootDir: String): Result Void String = {
   );
 
   // 1. Every contact lands fist, foot or blade tip on target within 1e-5
-  let errOpt: Cell (Option String) = cellNew(None);
-  let aCur = cellNew(attacks);
-  while (match cellGet(aCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
-    match cellGet(aCur) {
+  let errOpt1: Option String = for (aCur = attacks) {
+    match aCur {
+      Nil -> None,
       Cons(act, aRest) -> {
         let ev = CombatEvt {
           ceKind: "normal",
@@ -173,12 +166,10 @@ pub def runBattleSpec(rootDir: String): Result Void String = {
           actorWpn, WeaponJian
         );
         let pinned = listFilter(tl.tlActor.raPoseKeys, (pk) -> optIsSome(pk.pkPin));
-        let hCur = cellNew(tl.tlHits);
-        let idxCell = cellNew(0);
-        while (match cellGet(hCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
-          match cellGet(hCur) {
+        let hErr: Option String = for (hCur = tl.tlHits, idx = 0) {
+          match hCur {
+            Nil -> None,
             Cons(hit, hRest) -> {
-              let idx = cellGet(idxCell);
               let key = listNthOr(pinned, idx, PoseKey {
                 pkAtMs: 0.0, pkPose: "idle", pkPin: None, pkReach: None, pkContactY: None,
               });
@@ -192,35 +183,31 @@ pub def runBattleSpec(rootDir: String): Result Void String = {
               let expX = optOr(key.pkReach, tl.tlChoreography.chReach);
               let expY = optOr(key.pkContactY, tl.tlChoreography.chContactY) - 176.0;
               if (absFloat(wx - expX) >= 0.00001) {
-                cellSet(errOpt, Some(act.adId + " hit " + intToStr(idx) + " reach diff=" + floatToStr(absFloat(wx - expX))))
+                Some(act.adId + " hit " + intToStr(idx) + " reach diff=" + floatToStr(absFloat(wx - expX)))
               } else if (absFloat(wy - expY) >= 0.00001) {
-                cellSet(errOpt, Some(act.adId + " hit " + intToStr(idx) + " height diff=" + floatToStr(absFloat(wy - expY))))
-              } else ();
-              cellSet(idxCell, idx + 1);
-              cellSet(hCur, hRest)
+                Some(act.adId + " hit " + intToStr(idx) + " height diff=" + floatToStr(absFloat(wy - expY)))
+              } else continue(hRest, idx + 1)
             },
-            Nil -> (),
           }
         };
-        cellSet(aCur, aRest)
+        match hErr { Some(e) -> Some(e), None -> continue(aRest) }
       },
-      Nil -> (),
     }
   };
-  match cellGet(errOpt) {
+  match errOpt1 {
     Some(e) -> returnErr(e)?,
     None -> (),
   };
   printLn("✓ Every contact lands fist, foot or blade tip on target (< 1e-5)");
 
   // 2. Server durations scale presentation and dash cleanly
-  let aCur2 = cellNew(attacks);
-  while (match cellGet(aCur2) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
-    match cellGet(aCur2) {
+  let errOpt2: Option String = for (aCur2 = attacks) {
+    match aCur2 {
+      Nil -> None,
       Cons(act, aRest) -> {
-        let fCur = cellNew([0.6, 1.8]);
-        while (match cellGet(fCur) { Nil -> false, _ -> match cellGet(errOpt) { None -> true, Some(_) -> false } }) {
-          match cellGet(fCur) {
+        let fErr: Option String = for (fCur = [0.6, 1.8]) {
+          match fCur {
+            Nil -> None,
             Cons(factor, fRest) -> {
               let scaledDur = intToFloat(jsRound(act.adDurationMs * factor));
               let ev = CombatEvt {
@@ -250,23 +237,20 @@ pub def runBattleSpec(rootDir: String): Result Void String = {
               let delayMs = tl.tlActor.raActionDelayMs;
               let hitsInside = listAll(tl.tlHits, (h) -> h.rhAtMs > delayMs && h.rhAtMs < tl.tlDurationMs);
               if (absFloat((tl.tlDurationMs - delayMs) - scaledDur) >= 0.000001) {
-                cellSet(errOpt, Some("duration scaling failed for " + act.adId))
+                Some("duration scaling failed for " + act.adId)
               } else if (delayMs <= 0.0) {
-                cellSet(errOpt, Some("positive dash delay failed for " + act.adId))
+                Some("positive dash delay failed for " + act.adId)
               } else if (!hitsInside) {
-                cellSet(errOpt, Some("hits inside window failed for " + act.adId))
-              } else ();
-              cellSet(fCur, fRest)
+                Some("hits inside window failed for " + act.adId)
+              } else continue(fRest)
             },
-            Nil -> (),
           }
         };
-        cellSet(aCur2, aRest)
+        match fErr { Some(e) -> Some(e), None -> continue(aRest) }
       },
-      Nil -> (),
     }
   };
-  match cellGet(errOpt) {
+  match errOpt2 {
     Some(e) -> returnErr(e)?,
     None -> (),
   };
@@ -349,30 +333,16 @@ def returnErr(msg: String): Result Void String = Err(msg)
 
 pub def runClientCli(): Void = {
   let argc = argCount();
-  let mode = cellNew("all");
-  let rootDir = cellNew(".");
-  let i = cellNew(1);
-  while (cellGet(i) < argc) {
-    let a = argAt(cellGet(i));
-    if (a == "--portraits") {
-      cellSet(mode, "portraits");
-      cellSet(i, cellGet(i) + 1)
-    } else if (a == "--battle") {
-      cellSet(mode, "battle");
-      cellSet(i, cellGet(i) + 1)
-    } else if (a == "--all") {
-      cellSet(mode, "all");
-      cellSet(i, cellGet(i) + 1)
-    } else if (a == "--root" && cellGet(i) + 1 < argc) {
-      cellSet(rootDir, argAt(cellGet(i) + 1));
-      cellSet(i, cellGet(i) + 2)
-    } else {
-      cellSet(i, cellGet(i) + 1)
-    }
+  let (m, root) = for (i = 1, mode = "all", rootDir = ".") {
+    if (i < argc) {
+      let a = argAt(i);
+      if (a == "--portraits") continue(i + 1, "portraits", rootDir)
+      else if (a == "--battle") continue(i + 1, "battle", rootDir)
+      else if (a == "--all") continue(i + 1, "all", rootDir)
+      else if (a == "--root" && i + 1 < argc) continue(i + 2, mode, argAt(i + 1))
+      else continue(i + 1, mode, rootDir)
+    } else (mode, rootDir)
   };
-
-  let m = cellGet(mode);
-  let root = cellGet(rootDir);
   let res =
     if (m == "portraits") runPortraitSpec(root)
     else if (m == "battle") runBattleSpec(root)

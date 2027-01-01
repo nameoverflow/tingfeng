@@ -253,13 +253,14 @@ def resolveOnePose(posesDefs: Map String PoseDef, rigsMap: RigPartials, basePara
 def compareStrAscii(a: String, b: String): Int =
   if (a == b) 0
   else {
-    let na = strLen(a); let nb = strLen(b); let lim = minInt(na, nb); let i = cellNew(0); let res = cellNew(0);
-    while (cellGet(i) < lim && cellGet(res) == 0) {
-      let d = (strByteAt(a, cellGet(i)) & 255) - (strByteAt(b, cellGet(i)) & 255);
-      if (d != 0) cellSet(res, d);
-      cellSet(i, cellGet(i) + 1)
+    let na = strLen(a); let nb = strLen(b); let lim = minInt(na, nb);
+    let res = for (i = 0) {
+      if (i < lim) {
+        let d = (strByteAt(a, i) & 255) - (strByteAt(b, i) & 255);
+        if (d != 0) d else continue(i + 1)
+      } else 0
     };
-    if (cellGet(res) != 0) cellGet(res) else na - nb
+    if (res != 0) res else na - nb
   }
 def insertSortedUniqueStr(xs: List String, x: String): List String = match xs {
   Nil -> Cons(x, Nil),
@@ -368,12 +369,14 @@ def sCircle(c: (Float, Float), r: Float): ShapePrim = match c { (x, y) -> SCircl
 def sPoly(pts: List Vec2): ShapePrim = SPoly(pts, None, 1.0)
 
 def listToArray(xs: List a, n: Int, d: a): MutArray a = {
-  let arr = arrayNew(maxInt(1, n), d); let cur = cellNew(xs); let i = cellNew(0);
-  while (cellGet(i) < n) {
-    match cellGet(cur) {
-      Cons(v, rest) -> { arraySet(arr, cellGet(i), v); cellSet(i, cellGet(i) + 1); cellSet(cur, rest) },
-      Nil -> cellSet(i, n),
-    }
+  let arr = arrayNew(maxInt(1, n), d);
+  for (i = 0, cur = xs) {
+    if (i < n) {
+      match cur {
+        Cons(v, rest) -> { arraySet(arr, i, v); continue(i + 1, rest) },
+        Nil -> (),
+      }
+    } else ()
   };
   arr
 }
@@ -421,30 +424,30 @@ def ribbonPts(pts: List (Float, Float), leftW: List Float, rightW: List Float): 
     let atL = (i: Int) -> if (nl <= 0) 1.0 else arrayGet(lwArr, clampInt(0, nl - 1, i));
     let atR = (i: Int) -> if (nr <= 0) 1.0 else arrayGet(rwArr, clampInt(0, nr - 1, i));
     let m = (n - 1) * 8 + 1; let sampArr = arrayNew(m, ((0.0, 0.0), 1.0, 1.0));
-    let si = cellNew(0); let segI = cellNew(0);
-    while (cellGet(segI) <= n - 2) {
-      let i = cellGet(segI);
-      let (x0, y0) = atPt(i - 1); let (x1, y1) = atPt(i); let (x2, y2) = atPt(i + 1); let (x3, y3) = atPt(i + 2);
-      let l0 = atL(i); let dl = atL(i + 1) - l0; let r0 = atR(i); let dr = atR(i + 1) - r0;
-      let k = cellNew(0);
-      while (cellGet(k) < 8) {
-        let kk = cellGet(k); let t = intToFloat(kk) / 8.0; let e = smoothStep(t);
-        arraySet(sampArr, cellGet(si), ((catmull(x0, x1, x2, x3, t), catmull(y0, y1, y2, y3, t)), l0 + dl * e, r0 + dr * e));
-        cellSet(si, cellGet(si) + 1); cellSet(k, kk + 1)
-      };
-      cellSet(segI, i + 1)
+    let _ = for (i = 0, si = 0) {
+      if (i <= n - 2) {
+        let (x0, y0) = atPt(i - 1); let (x1, y1) = atPt(i); let (x2, y2) = atPt(i + 1); let (x3, y3) = atPt(i + 2);
+        let l0 = atL(i); let dl = atL(i + 1) - l0; let r0 = atR(i); let dr = atR(i + 1) - r0;
+        let nextSi = for (kk = 0, curSi = si) {
+          if (kk < 8) {
+            let t = intToFloat(kk) / 8.0; let e = smoothStep(t);
+            arraySet(sampArr, curSi, ((catmull(x0, x1, x2, x3, t), catmull(y0, y1, y2, y3, t)), l0 + dl * e, r0 + dr * e));
+            continue(kk + 1, curSi + 1)
+          } else curSi
+        };
+        continue(i + 1, nextSi)
+      } else si
     };
     arraySet(sampArr, m - 1, (atPt(n - 1), atL(n - 1), atR(n - 1)));
     let centerAt = (j: Int) -> { let (cp, _, _) = arrayGet(sampArr, clampInt(0, m - 1, j)); cp };
-    let leftRev = cellNew(Nil); let rightAcc = cellNew(Nil); let idx = cellNew(0);
-    while (cellGet(idx) < m) {
-      let k = cellGet(idx); let ((px, py), hl, hr) = arrayGet(sampArr, k);
-      let (dx, dy) = ptUnit(ptSub(centerAt(k + 1), centerAt(k - 1)));
-      cellSet(leftRev, Cons(vec2(px - dy * hl, py + dx * hl), cellGet(leftRev)));
-      cellSet(rightAcc, Cons(vec2(px + dy * hr, py - dx * hr), cellGet(rightAcc)));
-      cellSet(idx, k + 1)
+    let (leftRev, rightAcc) = for (k = 0, leftRev = Nil, rightAcc = Nil) {
+      if (k < m) {
+        let ((px, py), hl, hr) = arrayGet(sampArr, k);
+        let (dx, dy) = ptUnit(ptSub(centerAt(k + 1), centerAt(k - 1)));
+        continue(k + 1, Cons(vec2(px - dy * hl, py + dx * hl), leftRev), Cons(vec2(px + dy * hr, py - dx * hr), rightAcc))
+      } else (leftRev, rightAcc)
     };
-    listAppend(listRev(cellGet(leftRev)), cellGet(rightAcc))
+    listAppend(listRev(leftRev), rightAcc)
   }
 }
 def symRibbon(pts: List (Float, Float), ws: List Float): ShapePrim = sPoly(ribbonPts(pts, ws, ws))
